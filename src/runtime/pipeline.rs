@@ -948,7 +948,7 @@ fn check_unknown_fields(
             check_subtable(
                 root,
                 "header",
-                &["enabled", "show_clock", "show_date", "show_indicators", "show_fps"],
+                &["enabled", "show_clock", "show_date", "show_indicators", "show_fps", "format"],
                 path,
                 raw,
                 diags,
