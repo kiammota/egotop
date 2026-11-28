@@ -387,7 +387,8 @@ impl Default for ComponentAnimationConfig {
 
 /// Dumped Lua bytecode callbacks for inline container `init` / `update` / `render` / `resize` functions.
 /// Loaded into an isolated per-container Lua VM so scripts can never access other containers' canvases.
-#[derive(Debug, Clone, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, Default)]
+#[serde(default)]
 pub struct InlineLuaScript {
     pub init_chunk: Option<Vec<u8>>,
     pub update_chunk: Option<Vec<u8>>,
@@ -430,7 +431,6 @@ pub struct ContainerConfig {
     pub content: ComponentContent,
     pub animation: Option<ComponentAnimationConfig>,
     pub refresh_ms: Option<u64>,
-    #[serde(skip)]
     pub inline_lua: Option<InlineLuaScript>,
 }
 

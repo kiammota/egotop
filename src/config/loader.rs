@@ -1,7 +1,11 @@
 use crate::config::paths;
 use crate::config::schema::{Config, ConfigError};
-use std::fs;
+use std::fs::{self, OpenOptions};
+use std::io::Write;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
+
+static TEMP_SEQUENCE: AtomicU64 = AtomicU64::new(0);
 
 #[derive(Debug, Clone)]
 pub struct ConfigLoadResult {
@@ -93,17 +97,71 @@ pub fn save_config_to_path(path: &Path, config: &Config) -> Result<(), ConfigErr
         })?;
     }
     let serialized = if path.extension().and_then(|e| e.to_str()) == Some("lua") {
-        crate::lua::serialize_config_to_lua(config)
+        crate::lua::serialize_config_to_lua(config).map_err(|message| ConfigError::Parse {
+            path: path.to_path_buf(),
+            message,
+        })?
     } else {
         toml::to_string_pretty(config).map_err(|err| ConfigError::Parse {
             path: path.to_path_buf(),
             message: err.to_string(),
         })?
     };
-    fs::write(path, serialized).map_err(|source| ConfigError::Io {
-        path: path.to_path_buf(),
-        source,
-    })
+    write_atomic(path, serialized.as_bytes())
+}
+
+/// Writes beside the destination and renames only after the complete file is synced.
+/// A failed serialization or write therefore leaves the previous configuration intact.
+fn write_atomic(path: &Path, contents: &[u8]) -> Result<(), ConfigError> {
+    let parent = path
+        .parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .unwrap_or(Path::new("."));
+    let file_name = path
+        .file_name()
+        .and_then(|name| name.to_str())
+        .unwrap_or("egotop-config");
+    let sequence = TEMP_SEQUENCE.fetch_add(1, Ordering::Relaxed);
+    let temp_path = parent.join(format!(".{file_name}.{}.{}.tmp", std::process::id(), sequence));
+
+    let result = (|| {
+        let mut file = OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&temp_path)
+            .map_err(|source| ConfigError::Io {
+                path: temp_path.clone(),
+                source,
+            })?;
+        if let Ok(metadata) = fs::metadata(path) {
+            file.set_permissions(metadata.permissions())
+                .map_err(|source| ConfigError::Io {
+                    path: temp_path.clone(),
+                    source,
+                })?;
+        }
+        file.write_all(contents)
+            .map_err(|source| ConfigError::Io {
+                path: temp_path.clone(),
+                source,
+            })?;
+        file.sync_all()
+            .map_err(|source| ConfigError::Io { path: temp_path.clone(), source })?;
+        drop(file);
+        fs::rename(&temp_path, path).map_err(|source| ConfigError::Io {
+            path: path.to_path_buf(),
+            source,
+        })?;
+        if let Ok(directory) = OpenOptions::new().read(true).open(parent) {
+            let _ = directory.sync_all();
+        }
+        Ok(())
+    })();
+
+    if result.is_err() {
+        let _ = fs::remove_file(&temp_path);
+    }
+    result
 }
 
 pub fn load_layout_names() -> Vec<String> {

@@ -2091,7 +2091,7 @@ fn cli_commands_parse_and_execute_with_appropriate_exit_codes() {
     assert!(String::from_utf8_lossy(&ver_out.stdout).contains("egotop"));
 
     let cfg_path = temp_config_path("cli_subcmds");
-    std::fs::write(&cfg_path, egotop::lua::serialize_config_to_lua(&Config::default())).unwrap();
+    std::fs::write(&cfg_path, egotop::lua::serialize_config_to_lua(&Config::default()).unwrap()).unwrap();
 
     let summary_out = Command::new(bin)
         .args(["config", "--config", cfg_path.to_str().unwrap()])
@@ -2105,7 +2105,7 @@ fn cli_commands_parse_and_execute_with_appropriate_exit_codes() {
         .output()
         .unwrap();
     assert!(show_out.status.success());
-    assert!(String::from_utf8_lossy(&show_out.stdout).contains("egotop.config"));
+    assert!(String::from_utf8_lossy(&show_out.stdout).contains("egotop.restore_config"));
 
     let path_out = Command::new(bin)
         .args(["--config", cfg_path.to_str().unwrap(), "config", "path"])

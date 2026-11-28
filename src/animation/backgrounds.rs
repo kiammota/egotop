@@ -541,7 +541,7 @@ pub struct BackgroundPipeline {
 
 impl BackgroundPipeline {
     pub fn from_config(cfg: &BackgroundConfig, width: u16, height: u16) -> Self {
-        Self::from_config_and_lua(cfg, &[], width, height, None)
+        Self::from_config_and_lua(cfg, &cfg.lua_effects, width, height, None)
     }
 
     pub fn from_config_and_lua(

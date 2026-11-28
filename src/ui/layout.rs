@@ -37,6 +37,14 @@ impl ExclusionMask {
         Self::from_layout_with_styles(layout, &BTreeMap::new())
     }
 
+    /// Protects every container surface, including transparent panels, from post-layout
+    /// overlays and transition effects. Background transparency is handled separately.
+    pub fn all_containers(layout: &ComputedLayout) -> Self {
+        Self {
+            rects: layout.containers.iter().map(|container| container.outer_rect).collect(),
+        }
+    }
+
     pub fn from_layout_with_styles(
         layout: &ComputedLayout,
         styles: &BTreeMap<String, ContainerStyle>,
@@ -47,15 +55,13 @@ impl ExclusionMask {
                 .get(&c.name)
                 .map(|s| s.effects)
                 .unwrap_or(c.config.effects);
-            let transparent = styles
-                .get(&c.name)
-                .map(|s| {
-                    matches!(
-                        s.background,
-                        crate::ui::container::BackgroundFill::Transparent
-                    )
-                })
-                .unwrap_or(c.config.transparent);
+            let transparent = match styles.get(&c.name).map(|style| &style.background) {
+                Some(crate::ui::container::BackgroundFill::Transparent) => true,
+                Some(crate::ui::container::BackgroundFill::Solid(_)) => false,
+                Some(crate::ui::container::BackgroundFill::Inherit) | None => {
+                    c.config.transparent
+                }
+            };
             // Transparent containers intentionally reveal the background canvas
             // across their whole rectangle; opaque containers remain isolated.
             if policy != EffectPolicy::Allow && !transparent {
@@ -107,7 +113,11 @@ pub fn compute_dashboard_layout(screen: Rect, cfg: &Config, view_mode: ViewMode)
         ui.padding = 0;
         ui.gap = 0;
         for c in &mut ui.containers {
-            c.min_height = Some(c.min_height.unwrap_or(0).min(3));
+            // Only relax the implicit minimum for compact terminals. An explicit per-container
+            // minimum remains a hard constraint and is handled by mosaic fallback.
+            if c.min_height.is_none() {
+                c.min_height = Some(3);
+            }
         }
     }
 
@@ -134,11 +144,15 @@ pub fn compute_dashboard_layout(screen: Rect, cfg: &Config, view_mode: ViewMode)
             && c.graph_style.unwrap_or(crate::config::GraphStyle::Sparkline)
                 == crate::config::GraphStyle::Sparkline
         {
-            let bordered = c.border.enabled && c.border.style != Some(BorderStyle::None);
-            let titled = c.border.title.as_deref().or(c.content.title.as_deref()).is_some();
-            let decoration = if bordered { 2 } else if titled { 1 } else { 0 };
-            let padding = if bordered { c.padding.saturating_mul(2) } else { (c.padding.saturating_mul(2)).max(u16::from(titled)) };
-            c.min_height = Some(c.min_height.unwrap_or(0).max(6u16.saturating_add(decoration).saturating_add(padding)));
+            // Reserve the same widget geometry regardless of whether its border is drawn.
+            // Border visibility is a paint-only choice and must not change mosaic allocation.
+            let decoration = 2;
+            let padding = c.padding.saturating_mul(2);
+            c.min_height = Some(
+                c.min_height
+                    .unwrap_or(0)
+                    .max(6u16.saturating_add(decoration).saturating_add(padding)),
+            );
         }
     }
 
@@ -333,6 +347,7 @@ fn place_middle_band(
                             gap,
                             cell_aspect.clamp(0.2, 1.0),
                             &available,
+                            min_col_w,
                             viewport,
                             out,
                         );
@@ -385,14 +400,53 @@ fn place_mosaic_node(
     gap: u16,
     cell_aspect: f32,
     available: &std::collections::HashMap<&str, &ContainerConfig>,
+    min_container_width: u16,
     viewport: Rect,
     out: &mut ComputedLayout,
 ) {
+    let placements = try_mosaic_layout(
+        tree,
+        rect,
+        gap,
+        cell_aspect,
+        available,
+        min_container_width,
+    )
+    .unwrap_or_else(|| {
+        // If the complete tree cannot fit, keep the largest usable branch in the full region.
+        // This avoids rendering sliver-sized panels merely to preserve every leaf.
+        fallback_mosaic_layout(tree, rect, gap, cell_aspect, available, min_container_width)
+    });
+
+    for (id, panel_rect) in placements {
+        if let Some(container) = available.get(id.as_str()) {
+            let clipped = panel_rect.intersection(viewport);
+            if clipped.width > 0 && clipped.height > 0 {
+                push_placed_container(container, clipped, out);
+            }
+        }
+    }
+}
+
+fn try_mosaic_layout(
+    tree: &MosaicNode,
+    rect: Rect,
+    gap: u16,
+    cell_aspect: f32,
+    available: &std::collections::HashMap<&str, &ContainerConfig>,
+    min_container_width: u16,
+) -> Option<Vec<(String, Rect)>> {
+    if rect.width == 0 || rect.height == 0 {
+        return None;
+    }
+
     match tree {
         MosaicNode::Leaf { id } => {
-            if let Some(container) = available.get(id.as_str()) {
-                push_placed_container(container, rect.intersection(viewport), out);
-            }
+            let container = available.get(id.as_str())?;
+            let min_width = container.min_width.unwrap_or(min_container_width).max(1);
+            let min_height = container.min_height.unwrap_or(4).max(1);
+            (rect.width >= min_width && rect.height >= min_height)
+                .then(|| vec![(id.clone(), rect)])
         }
         MosaicNode::Split {
             direction,
@@ -400,73 +454,147 @@ fn place_mosaic_node(
             first,
             second,
         } => {
-            let direction = match direction {
+            let preferred = match direction {
                 MosaicDirection::Horizontal => MosaicDirection::Horizontal,
                 MosaicDirection::Vertical => MosaicDirection::Vertical,
                 MosaicDirection::Auto => {
-                    if rect.width as f32 * cell_aspect >= rect.height as f32 {
+                    if rect.width as f32 * cell_aspect.max(0.2) >= rect.height as f32 {
                         MosaicDirection::Horizontal
                     } else {
                         MosaicDirection::Vertical
                     }
                 }
             };
-            let ratio = ratio.clamp(0.05, 0.95);
-            let (first_rect, second_rect) = match direction {
-                MosaicDirection::Horizontal => {
-                    let split_gap = gap.min(rect.width.saturating_sub(2));
-                    let usable = rect.width.saturating_sub(split_gap);
-                    let first_width = ((usable as f32 * ratio).round() as u16)
-                        .clamp(1, usable.saturating_sub(1).max(1));
-                    let second_x = rect.x.saturating_add(first_width).saturating_add(split_gap);
-                    (
-                        Rect::new(rect.x, rect.y, first_width, rect.height),
-                        Rect::new(
-                            second_x,
-                            rect.y,
-                            usable.saturating_sub(first_width),
-                            rect.height,
-                        ),
-                    )
-                }
-                MosaicDirection::Vertical | MosaicDirection::Auto => {
-                    let split_gap = gap.min(rect.height.saturating_sub(2));
-                    let usable = rect.height.saturating_sub(split_gap);
-                    let first_height = ((usable as f32 * ratio).round() as u16)
-                        .clamp(1, usable.saturating_sub(1).max(1));
-                    let second_y = rect
-                        .y
-                        .saturating_add(first_height)
-                        .saturating_add(split_gap);
-                    (
-                        Rect::new(rect.x, rect.y, rect.width, first_height),
-                        Rect::new(
-                            rect.x,
-                            second_y,
-                            rect.width,
-                            usable.saturating_sub(first_height),
-                        ),
-                    )
-                }
+            let alternate = match preferred {
+                MosaicDirection::Horizontal => MosaicDirection::Vertical,
+                MosaicDirection::Vertical | MosaicDirection::Auto => MosaicDirection::Horizontal,
             };
-            place_mosaic_node(
+
+            for axis in [preferred, alternate] {
+                let total = if axis == MosaicDirection::Horizontal {
+                    rect.width
+                } else {
+                    rect.height
+                };
+                // Keep the configured gap exact. If it cannot fit with two non-empty cells,
+                // this split is not viable and fallback chooses a larger branch instead.
+                if total <= gap.saturating_add(1) {
+                    continue;
+                }
+                let usable = total - gap;
+                if usable < 2 {
+                    continue;
+                }
+                let target = ((usable as f32) * ratio.clamp(0.05, 0.95)).round() as u16;
+                let mut candidates: Vec<u16> = (1..usable).collect();
+                candidates.sort_by_key(|size| size.abs_diff(target));
+
+                for first_size in candidates {
+                    let second_size = usable - first_size;
+                    let (first_rect, second_rect) = if axis == MosaicDirection::Horizontal {
+                        (
+                            Rect::new(rect.x, rect.y, first_size, rect.height),
+                            Rect::new(
+                                rect.x.saturating_add(first_size).saturating_add(gap),
+                                rect.y,
+                                second_size,
+                                rect.height,
+                            ),
+                        )
+                    } else {
+                        (
+                            Rect::new(rect.x, rect.y, rect.width, first_size),
+                            Rect::new(
+                                rect.x,
+                                rect.y.saturating_add(first_size).saturating_add(gap),
+                                rect.width,
+                                second_size,
+                            ),
+                        )
+                    };
+
+                    if let (Some(mut first_layout), Some(second_layout)) = (
+                        try_mosaic_layout(
+                            first,
+                            first_rect,
+                            gap,
+                            cell_aspect,
+                            available,
+                            min_container_width,
+                        ),
+                        try_mosaic_layout(
+                            second,
+                            second_rect,
+                            gap,
+                            cell_aspect,
+                            available,
+                            min_container_width,
+                        ),
+                    ) {
+                        first_layout.extend(second_layout);
+                        return Some(first_layout);
+                    }
+                }
+            }
+            None
+        }
+    }
+}
+
+fn fallback_mosaic_layout(
+    tree: &MosaicNode,
+    rect: Rect,
+    gap: u16,
+    cell_aspect: f32,
+    available: &std::collections::HashMap<&str, &ContainerConfig>,
+    min_container_width: u16,
+) -> Vec<(String, Rect)> {
+    if let Some(layout) = try_mosaic_layout(
+        tree,
+        rect,
+        gap,
+        cell_aspect,
+        available,
+        min_container_width,
+    ) {
+        return layout;
+    }
+
+    match tree {
+        MosaicNode::Leaf { id } => {
+            let Some(container) = available.get(id.as_str()) else {
+                return Vec::new();
+            };
+            let min_width = container.min_width.unwrap_or(min_container_width).max(1);
+            let min_height = container.min_height.unwrap_or(4).max(1);
+            if rect.width >= min_width && rect.height >= min_height {
+                vec![(id.clone(), rect)]
+            } else {
+                Vec::new()
+            }
+        }
+        MosaicNode::Split { first, second, .. } => {
+            let first_layout = fallback_mosaic_layout(
                 first,
-                first_rect,
+                rect,
                 gap,
                 cell_aspect,
                 available,
-                viewport,
-                out,
+                min_container_width,
             );
-            place_mosaic_node(
+            let second_layout = fallback_mosaic_layout(
                 second,
-                second_rect,
+                rect,
                 gap,
                 cell_aspect,
                 available,
-                viewport,
-                out,
+                min_container_width,
             );
+            if first_layout.len() >= second_layout.len() {
+                first_layout
+            } else {
+                second_layout
+            }
         }
     }
 }

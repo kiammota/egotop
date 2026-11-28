@@ -9,7 +9,7 @@ use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
 use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
-use ratatui::widgets::{Block, Borders, Clear};
+use ratatui::widgets::{Block, Borders, Clear, Widget};
 use std::sync::{Arc, Mutex};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -837,11 +837,16 @@ impl LuaAnimationRuntime {
     /// Renders a `Boxed` animation cleanly inside an isolated, bordered modal panel
     /// so zero characters can ever bleed over other dashboard containers or borders.
     pub fn render_boxed(&self, frame: &mut Frame, screen: Rect, theme: &Theme) {
-        let popup = self.boxed_rect(screen).intersection(screen);
+        self.render_boxed_to_buffer(frame.buffer_mut(), screen, theme);
+    }
+
+    /// Draws the boxed layer into the caller's isolated buffer, never directly onto the frame.
+    pub fn render_boxed_to_buffer(&self, buf: &mut Buffer, screen: Rect, theme: &Theme) {
+        let popup = self.boxed_rect(screen).intersection(screen).intersection(*buf.area());
         if popup.width < 6 || popup.height < 5 {
             return;
         }
-        frame.render_widget(Clear, popup);
+        Clear.render(popup, buf);
         let title_str = self
             .shared
             .box_title
@@ -861,9 +866,9 @@ impl LuaAnimationRuntime {
             )))
             .style(Style::default().fg(theme.text).bg(theme.panel_background));
         let inner = block.inner(popup);
-        frame.render_widget(block, popup);
+        block.render(popup, buf);
         if inner.width > 0 && inner.height > 0 {
-            self.render(frame.buffer_mut(), inner);
+            self.render(buf, inner);
         }
     }
 }

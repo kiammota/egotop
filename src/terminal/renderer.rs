@@ -128,7 +128,7 @@ pub fn draw_frame_with_lua(
     if let Some(la) = lua_anim
         && la.layer() == AnimationLayer::Background
     {
-        render_lua_animation_background(frame, bg_area, config, ctx, la);
+        render_lua_animation_background(frame, bg_area, &mask, la);
     }
 
     if !intro_active && !transition.finished && transition.has_scene_tracks() {
@@ -139,14 +139,21 @@ pub fn draw_frame_with_lua(
 
     render_containers(frame, &layout, anim_store, ctx);
 
+    // Scene-wide post-processors operate on a private copy. Their output is composited only
+    // outside every container rectangle, so titles, borders and canvas contents stay intact.
+    let protected = ExclusionMask::all_containers(&layout);
     if !intro_active && !transition.finished {
-        transition.apply_to_buffer(frame.buffer_mut(), layout.area, ctx.theme);
+        let frame_area = frame.area();
+        let mut transformed = frame.buffer_mut().clone();
+        transition.apply_to_buffer(&mut transformed, layout.area, ctx.theme);
+        composite_full_layer(frame.buffer_mut(), &transformed, frame_area, &protected);
     }
 
     if let Some(la) = lua_anim
         && la.layer() != AnimationLayer::Background
     {
-        render_lua_animation_overlay(frame, layout.area, la, ctx.theme);
+        let frame_area = frame.area();
+        render_lua_animation_overlay(frame, frame_area, la, ctx.theme, &protected);
     }
 
     if customizer.open {
@@ -172,22 +179,64 @@ pub fn render_lua_animation_overlay(
     area: Rect,
     lua_anim: &LuaAnimationRuntime,
     theme: &crate::ui::theme::Theme,
+    protected: &ExclusionMask,
 ) {
     if lua_anim.is_finished() || lua_anim.is_intro() {
         return;
     }
+    let mut surface = Buffer::empty(area);
     match lua_anim.layer() {
-        AnimationLayer::Background => {}
-        AnimationLayer::Boxed => lua_anim.render_boxed(frame, area, theme),
-        AnimationLayer::Overlay => lua_anim.render(frame.buffer_mut(), area),
+        AnimationLayer::Background => return,
+        AnimationLayer::Boxed => lua_anim.render_boxed_to_buffer(&mut surface, area, theme),
+        AnimationLayer::Overlay => lua_anim.render(&mut surface, area),
+    }
+    composite_nonempty_layer(frame.buffer_mut(), &surface, area, protected);
+}
+
+fn composite_full_layer(dest: &mut Buffer, src: &Buffer, area: Rect, protected: &ExclusionMask) {
+    let area = area.intersection(*dest.area()).intersection(*src.area());
+    for y in area.y..area.bottom() {
+        for x in area.x..area.right() {
+            if protected.contains(x, y) {
+                continue;
+            }
+            if let (Some(source), Some(target)) = (src.cell((x, y)), dest.cell_mut((x, y))) {
+                *target = source.clone();
+            }
+        }
+    }
+}
+
+fn composite_nonempty_layer(
+    dest: &mut Buffer,
+    src: &Buffer,
+    area: Rect,
+    protected: &ExclusionMask,
+) {
+    let area = area.intersection(*dest.area()).intersection(*src.area());
+    for y in area.y..area.bottom() {
+        for x in area.x..area.right() {
+            if protected.contains(x, y) {
+                continue;
+            }
+            let Some(source) = src.cell((x, y)) else {
+                continue;
+            };
+            let has_content = source.symbol() != " "
+                || source.fg != Color::Reset
+                || source.bg != Color::Reset
+                || !source.modifier.is_empty();
+            if has_content && let Some(target) = dest.cell_mut((x, y)) {
+                *target = source.clone();
+            }
+        }
     }
 }
 
 pub fn render_lua_animation_background(
     frame: &mut Frame,
     area: Rect,
-    config: &Config,
-    ctx: &RenderContext,
+    mask: &ExclusionMask,
     lua_anim: &LuaAnimationRuntime,
 ) {
     if lua_anim.is_finished()
@@ -196,9 +245,7 @@ pub fn render_lua_animation_background(
     {
         return;
     }
-    let layout = compute_dashboard_layout(area, config, ctx.view_mode);
-    let mask = ExclusionMask::from_layout_with_styles(&layout, &config.container_styles);
-    render_background_canvas_with_mask(frame, area, &mask, |buf, a| {
+    render_background_canvas_with_mask(frame, area, mask, |buf, a| {
         lua_anim.render(buf, a);
     });
 }
@@ -361,4 +408,55 @@ fn render_cursor_startup(
         ),
         cell_rect,
     );
+}
+
+#[cfg(test)]
+mod surface_isolation_tests {
+    use super::*;
+    use crate::ui::layout::ExclusionMask;
+
+    #[test]
+    fn overlay_compositor_never_overwrites_container_content_or_title() {
+        let area = Rect::new(0, 0, 14, 6);
+        let protected = ExclusionMask {
+            rects: vec![Rect::new(4, 1, 6, 4)],
+        };
+        let mut destination = Buffer::empty(area);
+        destination[(4, 1)].set_symbol("T").set_fg(Color::Yellow);
+        destination[(6, 3)].set_symbol("C").set_fg(Color::Green);
+
+        let mut overlay = Buffer::empty(area);
+        overlay[(4, 1)].set_symbol("X").set_fg(Color::Red);
+        overlay[(6, 3)].set_symbol("Y").set_fg(Color::Red);
+        overlay[(1, 2)].set_symbol("A").set_fg(Color::Blue);
+
+        composite_nonempty_layer(&mut destination, &overlay, area, &protected);
+
+        assert_eq!(destination[(4, 1)].symbol(), "T");
+        assert_eq!(destination[(6, 3)].symbol(), "C");
+        assert_eq!(destination[(1, 2)].symbol(), "A");
+    }
+
+    #[test]
+    fn full_frame_transitions_are_composited_only_outside_container_rectangles() {
+        let area = Rect::new(0, 0, 12, 5);
+        let protected = ExclusionMask {
+            rects: vec![Rect::new(3, 1, 5, 3)],
+        };
+        let mut destination = Buffer::empty(area);
+        destination[(4, 2)].set_symbol("B").set_bg(Color::Green);
+        let mut transformed = destination.clone();
+        for y in area.y..area.bottom() {
+            for x in area.x..area.right() {
+                transformed[(x, y)].set_symbol("F").set_bg(Color::Blue);
+            }
+        }
+
+        composite_full_layer(&mut destination, &transformed, area, &protected);
+
+        assert_eq!(destination[(4, 2)].symbol(), "B");
+        assert_eq!(destination[(4, 2)].bg, Color::Green);
+        assert_eq!(destination[(1, 2)].symbol(), "F");
+        assert_eq!(destination[(1, 2)].bg, Color::Blue);
+    }
 }

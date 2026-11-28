@@ -7,12 +7,35 @@ use crate::ui::container::{
     ContainerConfig, ContainerGradient, ContainerSize, EffectPolicy, GradientDirection,
     InlineLuaScript, LayoutRegion, MosaicDirection, MosaicNode,
 };
-use mlua::{Function, Lua, Table, Value};
+use mlua::{Function, Lua, LuaSerdeExt, Table, Value};
 use std::collections::HashSet;
 use std::sync::{Arc, Mutex};
 
 pub fn register_egotop_api(lua: &Lua, state: Arc<Mutex<LuaConfigBundle>>) -> mlua::Result<()> {
     let egotop = lua.create_table()?;
+
+    // Restores the complete Config schema emitted by :write. Keep this separate from the
+    // ergonomic setup APIs, whose partial-update semantics are intended for user Lua files.
+    {
+        let st = Arc::clone(&state);
+        egotop.set(
+            "restore_config",
+            lua.create_function(move |lua, tbl: Table| {
+                let config: crate::config::Config = lua.from_value(Value::Table(tbl))?;
+                config.validate().map_err(|error| {
+                    mlua::Error::RuntimeError(format!("Invalid saved configuration: {error}"))
+                })?;
+                let mut bundle = st.lock().unwrap();
+                bundle.theme_config = config.theme.clone();
+                bundle.theme = crate::ui::theme::Theme::from_config(&config.theme);
+                bundle.wait_animation = (!config.general.startup_animation.is_empty())
+                    .then(|| config.general.startup_animation.clone());
+                bundle.effect_specs = config.background.lua_effects.clone();
+                bundle.config = config;
+                Ok(())
+            })?,
+        )?;
+    }
 
     // egotop.config({ ... })
     {
@@ -780,6 +803,7 @@ fn apply_background_config(tbl: &Table, bundle: &mut LuaConfigBundle) {
             bg.preset = None;
             bg.effect = crate::config::EffectKind::None;
         }
+        bg.lua_effects = bundle.effect_specs.clone();
     }
     if let Ok(btbl) = tbl.get::<Table>("border") {
         bg.border = parse_border_table(&btbl);

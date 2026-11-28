@@ -137,8 +137,8 @@ impl App {
         };
         let lua_specs = lua_bundle
             .as_ref()
-            .map(|b| b.effect_specs.clone())
-            .unwrap_or_default();
+            .map(|bundle| bundle.effect_specs.clone())
+            .unwrap_or_else(|| config.background.lua_effects.clone());
         let lua_anim = if !wait_init
             && !config.general.startup_animation.trim().is_empty()
             && !config
@@ -618,7 +618,7 @@ impl App {
         if bg_changed {
             self.effect = BackgroundPipeline::from_config_and_lua(
                 &self.config.background,
-                &[],
+                &self.config.background.lua_effects,
                 viewport.width,
                 viewport.height,
                 Some(&self.theme),
@@ -888,7 +888,7 @@ impl App {
 
     fn save_main_config(&mut self) {
         self.config.general.view_mode = self.view_mode;
-        self.config.theme.borders = self.theme.borders.to_config();
+        sync_theme_config(&mut self.config.theme, &self.theme);
         match save_config_to_path(&self.config_path, &self.config) {
             Ok(()) => self.set_toast("Saved configuration to ~/.config/egotop/egotop.toml"),
             Err(e) => self.set_toast(format!("Save error: {e}")),
@@ -1661,6 +1661,7 @@ impl App {
                 self.config.background.enabled = false;
                 self.config.background.effect = EffectKind::None;
                 self.config.background.layers.clear();
+                self.config.background.lua_effects.clear();
                 self.config.background.preset = None;
                 self.set_toast("Background stopped");
             }
@@ -1677,6 +1678,7 @@ impl App {
                 self.config.background.enabled = target;
                 if target {
                     if self.effect.layer_count() == 0 {
+                        self.config.background.lua_effects.clear();
                         let fallback = self
                             .config
                             .background
@@ -1722,15 +1724,23 @@ impl App {
                         if idx > 0 && idx <= self.config.background.layers.len() {
                             self.config.background.layers.remove(idx - 1);
                         }
+                        if idx > 0 && idx <= self.config.background.lua_effects.len() {
+                            self.config.background.lua_effects.remove(idx - 1);
+                        }
                     } else {
                         let target_clean = crate::lua::normalize_animation_alias(&target);
-                        if let Some(pos) = self.config.background.layers.iter().position(|l| {
-                            l.asset.as_deref().is_some_and(|a| {
-                                crate::lua::normalize_animation_alias(a) == target_clean
-                            }) || crate::lua::normalize_animation_alias(l.effect.label())
+                        if let Some(pos) = self.config.background.layers.iter().position(|layer| {
+                            layer.asset.as_deref().is_some_and(|asset| {
+                                crate::lua::normalize_animation_alias(asset) == target_clean
+                            }) || crate::lua::normalize_animation_alias(layer.effect.label())
                                 == target_clean
                         }) {
                             self.config.background.layers.remove(pos);
+                        }
+                        if let Some(pos) = self.config.background.lua_effects.iter().position(|spec| {
+                            crate::lua::normalize_animation_alias(&spec.name) == target_clean
+                        }) {
+                            self.config.background.lua_effects.remove(pos);
                         }
                     }
                     self.config.background.enabled = self.effect.layer_count() > 0;
@@ -1741,9 +1751,16 @@ impl App {
                         self.config.background.preset = self
                             .config
                             .background
-                            .layers
+                            .lua_effects
                             .first()
-                            .and_then(|l| l.asset.clone().or_else(|| Some(l.effect.label().to_string())));
+                            .map(|spec| spec.name.clone())
+                            .or_else(|| {
+                                self.config
+                                    .background
+                                    .layers
+                                    .first()
+                                    .and_then(|layer| layer.asset.clone().or_else(|| Some(layer.effect.label().to_string())))
+                            });
                         self.config.background.effect = self.effect.primary_effect_kind();
                     }
                     self.set_toast(format!(
@@ -1777,6 +1794,7 @@ impl App {
                     self.config.background.enabled = false;
                     self.config.background.preset = None;
                     self.config.background.layers.clear();
+                    self.config.background.lua_effects.clear();
                     self.config.background.effect = EffectKind::None;
                     self.set_toast("Background set to 'none'");
                     return;
@@ -1795,6 +1813,7 @@ impl App {
                         ..BackgroundLayerSpec::default()
                     };
                     self.config.background.enabled = true;
+                    self.config.background.lua_effects.clear();
                     self.config.background.preset = Some(canon.clone());
                     self.config.background.layers = vec![spec.clone()];
                     self.effect.set_single_with_theme(
@@ -1811,6 +1830,7 @@ impl App {
                     let pkg = self.animations.resolve_package(&name);
                     if !pkg.definition.backgrounds.is_empty() {
                         self.config.background.enabled = true;
+                        self.config.background.lua_effects.clear();
                         self.config.background.preset = Some(pkg.definition.name.clone());
                         self.config.background.layers = pkg.definition.backgrounds.clone();
                         self.effect.set_specs(
@@ -1850,10 +1870,25 @@ impl App {
                         ..BackgroundLayerSpec::default()
                     };
                     self.config.background.enabled = true;
-                    if self.config.background.preset.is_none() {
-                        self.config.background.preset = Some(canon.clone());
+                    if self.config.background.lua_effects.is_empty() {
+                        if self.config.background.preset.is_none() {
+                            self.config.background.preset = Some(canon.clone());
+                        }
+                        self.config.background.layers.push(spec.clone());
+                    } else {
+                        self.config.background.lua_effects.push(crate::lua::LuaEffectSpec {
+                            name: canon.clone(),
+                            fps: 30,
+                            density: self.config.background.density,
+                            speed: self.config.background.speed,
+                            color: None,
+                            head_color: None,
+                            charset: None,
+                            spacing: None,
+                            char_glyph: None,
+                            count: None,
+                        });
                     }
-                    self.config.background.layers.push(spec.clone());
                     self.effect.add_layer_with_theme(
                         spec,
                         width,
@@ -1910,11 +1945,73 @@ fn resolve_active_theme(cfg: &Config, themes_map: &BTreeMap<String, ThemeEntry>)
     Theme::from_config(&cfg.theme)
 }
 
+fn sync_theme_config(config: &mut crate::config::ThemeConfig, theme: &Theme) {
+    config.name = theme.name.clone();
+    config.background = theme_color_to_config(theme.background);
+    config.panel_background = theme_color_to_config(theme.panel_background);
+    config.primary = theme_color_to_config(theme.primary);
+    config.secondary = theme_color_to_config(theme.secondary);
+    config.accent = theme_color_to_config(theme.accent);
+    config.text = theme_color_to_config(theme.text);
+    config.muted = theme_color_to_config(theme.muted);
+    config.border = theme_color_to_config(theme.border);
+    config.danger = theme_color_to_config(theme.danger);
+    config.background_transparent = theme.background == ratatui::style::Color::Reset;
+    config.borders = theme.borders.to_config();
+}
+
+fn theme_color_to_config(color: ratatui::style::Color) -> String {
+    use ratatui::style::Color;
+    match color {
+        Color::Reset => "transparent".to_string(),
+        Color::Rgb(r, g, b) => format!("#{r:02X}{g:02X}{b:02X}"),
+        Color::Indexed(index) => {
+            let (r, g, b) = crate::ui::theme::ansi256_to_rgb(index);
+            format!("#{r:02X}{g:02X}{b:02X}")
+        }
+        Color::Black => "black".to_string(),
+        Color::Red => "red".to_string(),
+        Color::Green => "green".to_string(),
+        Color::Yellow => "yellow".to_string(),
+        Color::Blue => "blue".to_string(),
+        Color::Magenta => "magenta".to_string(),
+        Color::Cyan => "cyan".to_string(),
+        Color::Gray => "gray".to_string(),
+        Color::DarkGray => "darkgray".to_string(),
+        Color::LightRed => "lightred".to_string(),
+        Color::LightGreen => "lightgreen".to_string(),
+        Color::LightYellow => "lightyellow".to_string(),
+        Color::LightBlue => "lightblue".to_string(),
+        Color::LightMagenta => "lightmagenta".to_string(),
+        Color::LightCyan => "lightcyan".to_string(),
+        Color::White => "white".to_string(),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::config::BorderStyle;
     use crate::ui::BackgroundFill;
+
+    #[test]
+    fn save_syncs_effective_runtime_theme_colors_into_config() {
+        let mut config = Config::default().theme;
+        let mut theme = Theme::from_config(&config);
+        theme.set_brightness_mode(false);
+        theme.primary = ratatui::style::Color::Rgb(12, 34, 56);
+        theme.panel_background = ratatui::style::Color::Reset;
+
+        sync_theme_config(&mut config, &theme);
+
+        assert_eq!(config.background, "#F2F6F3");
+        assert_eq!(config.panel_background, "transparent");
+        assert_eq!(config.primary, "#0C2238");
+        assert!(!config.background_transparent);
+        assert_eq!(Theme::from_config(&config).background, theme.background);
+        assert_eq!(Theme::from_config(&config).primary, theme.primary);
+        assert_eq!(Theme::from_config(&config).panel_background, theme.panel_background);
+    }
 
     fn test_app() -> App {
         let tmp = std::env::temp_dir().join(format!(

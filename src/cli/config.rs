@@ -102,7 +102,11 @@ fn show_command(config_override: Option<&Path>) -> Result<i32> {
         let serialized = toml::to_string_pretty(&cfg).context("failed to serialize configuration")?;
         print!("{serialized}");
     } else {
-        print!("{}", crate::lua::serialize_config_to_lua(&cfg));
+        print!(
+            "{}",
+            crate::lua::serialize_config_to_lua(&cfg)
+                .context("failed to serialize Lua configuration")?
+        );
     }
     Ok(0)
 }

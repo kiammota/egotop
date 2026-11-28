@@ -442,6 +442,9 @@ pub struct BackgroundConfig {
     pub preset: Option<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub layers: Vec<BackgroundLayerSpec>,
+    /// Lua-defined effect options retained by :write and restored when loading a Lua entrypoint.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub lua_effects: Vec<crate::lua::LuaEffectSpec>,
     #[serde(
         default,
         skip_serializing_if = "crate::ui::container::ContainerBorderConfig::is_default"
@@ -466,6 +469,7 @@ impl Default for BackgroundConfig {
             region: None,
             preset: None,
             layers: Vec::new(),
+            lua_effects: Vec::new(),
             border: crate::ui::container::ContainerBorderConfig::default(),
             matrix: MatrixConfig::default(),
             water: WaterConfig::default(),
