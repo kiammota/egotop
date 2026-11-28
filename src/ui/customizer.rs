@@ -269,8 +269,8 @@ pub fn render_customizer(
         }
         CustomizerTab::Animations => {
             let active_startup = &config.general.startup_animation;
-            let max_name_w = animations
-                .entries
+            let entries: Vec<_> = animations.user_entries().collect();
+            let max_name_w = entries
                 .iter()
                 .map(|e| e.display_name.width())
                 .max()
@@ -278,8 +278,7 @@ pub fn render_customizer(
             let pref_name_w = (max_name_w + 1).clamp(12, 24);
             let (name_w, tag_w, desc_w) =
                 allocate_three_column_widths(content_budget, pref_name_w, 10, 9);
-            let items: Vec<ListItem> = animations
-                .entries
+            let items: Vec<ListItem> = entries
                 .iter()
                 .map(|entry| {
                     let is_startup = entry.id.eq_ignore_ascii_case(active_startup);
@@ -357,7 +356,7 @@ pub fn render_customizer(
 
     let hint = match state.tab {
         CustomizerTab::Themes => "↑/↓ navigate • Enter apply • s save • Tab switch tab • Esc close",
-        CustomizerTab::Animations => "↑/↓ navigate • p preview • Enter set startup • Tab switch tab • Esc close",
+        CustomizerTab::Animations => "↑/↓ navigate • p preview • Enter play • Tab switch tab • Esc close",
         CustomizerTab::Layout => "↑/↓ navigate • Enter/Space toggle • s save egotop.toml • Esc close",
     };
     frame.render_widget(
@@ -431,7 +430,7 @@ pub fn render_help_overlay(frame: &mut Frame, screen: Rect, theme: &Theme) {
         kv(":", "Open command line (Neovim-style)"),
         kv(":colorscheme <name>", "Switch colorscheme (built-in or ~/.config/egotop/themes/)"),
         kv(":set border.<prop> <v>", "Customize border chars/style live in runtime"),
-        kv(":animation [name]", "Open picker or run startup animation"),
+        kv(":animation [name]", "Open picker or play a user scene"),
         kv(":layout [mode]", "Switch view mode (dashboard, compact, minimal) or preset"),
         kv(":write [target] / :w", "Write runtime changes to ~/.config/egotop/"),
         kv(":reload", "Reload configs from ~/.config/egotop/"),

@@ -174,6 +174,9 @@ pub fn parse_resource(
                 gap: raw_layout.gap.unwrap_or(1),
                 min_container_width: raw_layout.min_container_width.unwrap_or(22),
                 containers: raw_layout.containers,
+                active_containers: None,
+                mosaic: None,
+                cell_aspect: 0.5,
             };
             let id = ResourceId::new(ResourceKind::Layout, &name);
             Ok(ParsedResource {

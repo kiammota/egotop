@@ -161,6 +161,7 @@ impl App {
 
         let mut collector = SystemCollector::new();
         let snapshot = collector.collect(width, height);
+        crate::lua::metrics::publish(&snapshot);
         let effect = BackgroundPipeline::from_config_and_lua(
             &config.background,
             &lua_specs,
@@ -238,6 +239,7 @@ impl App {
             {
                 let sz = guard.terminal.size()?;
                 self.snapshot = self.collector.collect(sz.width, sz.height);
+                crate::lua::metrics::publish(&self.snapshot);
                 last_sys_refresh = now;
             }
 
@@ -367,6 +369,7 @@ impl App {
     fn trigger_cursor_startup(&mut self, origin: (u16, u16), viewport: Rect) {
         self.startup_cursor.pending = false;
         self.snapshot = self.collector.collect(viewport.width, viewport.height);
+        crate::lua::metrics::publish(&self.snapshot);
         self.transition.restart_from_origin(
             &self.config.startup.animation,
             &self.animations,
@@ -433,6 +436,7 @@ impl App {
                     la.resize(w, h);
                 }
                 self.snapshot = self.collector.collect(w, h);
+                crate::lua::metrics::publish(&self.snapshot);
                 let layout = compute_dashboard_layout(
                     Rect::new(0, 0, w, h),
                     &self.config,
@@ -590,7 +594,6 @@ impl App {
             ParsedCommand::Animation { action, .. } => matches!(
                 action,
                 AnimationAction::Play
-                    | AnimationAction::SetStartup
                     | AnimationAction::Pause
                     | AnimationAction::Resume
                     | AnimationAction::Stop
@@ -694,10 +697,11 @@ impl App {
                 self.execute_background_command_with_size(bcmd, viewport.width, viewport.height);
             }
             ParsedCommand::Animation { action, name } => match action {
-                AnimationAction::Play | AnimationAction::SetStartup => {
+                AnimationAction::Play => {
                     if let Some(anim_name) = name {
-                        if action == AnimationAction::SetStartup {
-                            self.config.general.startup_animation = anim_name.clone();
+                        let is_user_scene = self.animations.user_entries().any(|entry| entry.id.eq_ignore_ascii_case(&anim_name));
+                        if !is_user_scene {
+                            return;
                         }
                         self.transition.restart(
                             &anim_name,
@@ -788,7 +792,7 @@ impl App {
     fn customizer_list_len(&self) -> usize {
         match self.customizer.tab {
             CustomizerTab::Themes => self.theme_list.len(),
-            CustomizerTab::Animations => self.animations.entries.len(),
+            CustomizerTab::Animations => self.animations.user_entries().count(),
             CustomizerTab::Layout => layout_items_summary(&self.config).len(),
         }
     }
@@ -807,7 +811,8 @@ impl App {
                 }
             }
             CustomizerTab::Animations => {
-                if let Some(entry) = self.animations.entries.get(idx).cloned() {
+                let entry = self.animations.user_entries().nth(idx).cloned();
+                if let Some(entry) = entry {
                     if preview_only {
                         self.transition.restart(
                             &entry.id,
@@ -828,7 +833,6 @@ impl App {
                         self.customizer.close();
                         self.set_toast(format!("Playing '{}'", entry.display_name));
                     } else {
-                        self.config.general.startup_animation = entry.id.clone();
                         self.transition.restart(
                             &entry.id,
                             &self.animations,
@@ -844,10 +848,8 @@ impl App {
                                 &self.transition.package.assets,
                             );
                         }
-                        self.set_toast(format!(
-                            "Startup animation set to '{}' (use :write to persist)",
-                            entry.display_name
-                        ));
+                        self.customizer.close();
+                        self.set_toast(format!("Playing '{}'", entry.display_name));
                     }
                 }
             }
@@ -940,6 +942,7 @@ impl App {
             KeyCode::Char('r') | KeyCode::Char('R') => {
                 let sz = guard.terminal.size()?;
                 self.snapshot = self.collector.collect(sz.width, sz.height);
+                crate::lua::metrics::publish(&self.snapshot);
                 *last_sys_refresh = Instant::now();
                 self.set_toast("System metrics refreshed");
             }
@@ -1038,41 +1041,25 @@ impl App {
                 }
                 AnimationAction::Play => {
                     if let Some(anim_name) = name {
-                        let sz = guard.terminal.size()?;
-                        self.lua_anim = Some(LuaAnimationRuntime::start(
-                            &anim_name,
-                            sz.width,
-                            sz.height,
-                            self.config.general.animation_fps,
-                        ));
-                        self.transition.restart(
-                            &anim_name,
-                            &self.animations,
-                            self.config.general.startup_duration_ms,
-                        );
-                        self.reveal = RevealState::new(0.65);
-                        self.set_toast(format!("Playing Lua animation '{anim_name}'"));
-                    }
-                }
-                AnimationAction::SetStartup => {
-                    if let Some(anim_name) = name {
-                        self.config.general.startup_animation = anim_name.clone();
-                        let sz = guard.terminal.size()?;
-                        self.lua_anim = Some(LuaAnimationRuntime::start(
-                            &anim_name,
-                            sz.width,
-                            sz.height,
-                            self.config.general.animation_fps,
-                        ));
-                        self.transition.restart(
-                            &anim_name,
-                            &self.animations,
-                            self.config.general.startup_duration_ms,
-                        );
-                        self.reveal = RevealState::new(0.65);
-                        self.set_toast(format!(
-                            "Startup animation set to '{anim_name}' (use :write to persist)"
-                        ));
+                        let is_user_scene = self.animations.user_entries().any(|entry| entry.id.eq_ignore_ascii_case(&anim_name));
+                        if is_user_scene {
+                            let sz = guard.terminal.size()?;
+                            self.lua_anim = Some(LuaAnimationRuntime::start(
+                                &anim_name,
+                                sz.width,
+                                sz.height,
+                                self.config.general.animation_fps,
+                            ));
+                            self.transition.restart(
+                                &anim_name,
+                                &self.animations,
+                                self.config.general.startup_duration_ms,
+                            );
+                            self.reveal = RevealState::new(0.65);
+                            self.set_toast(format!("Playing animation '{anim_name}'"));
+                        } else {
+                            self.set_toast(format!("'{anim_name}' is an intro transition; use :intro {anim_name}"));
+                        }
                     }
                 }
                 AnimationAction::Pause => {
@@ -1273,7 +1260,7 @@ impl App {
                     .ui
                     .containers
                     .iter()
-                    .position(|c| c.region == LayoutRegion::Bottom || c.name == "status_spinner")
+                    .position(|c| c.region == LayoutRegion::Bottom)
                     .unwrap_or(self.config.ui.containers.len());
                 self.config.ui.containers.insert(insert_pos, new_container);
                 self.refresh_container_ids();

@@ -34,6 +34,8 @@ pub const BUILTIN_LUA_MODULES: &[(&str, &str, &str)] = &[
     ("effects.christmas_tree", "effects/christmas_tree.lua", include_str!("../../lua/effects/christmas_tree.lua")),
     ("effects.delorean", "effects/delorean.lua", include_str!("../../lua/effects/delorean.lua")),
     ("effects.none", "effects/none.lua", include_str!("../../lua/effects/none.lua")),
+    // Panels (pure Lua presentation)
+    ("panels.telemetry", "panels/telemetry.lua", include_str!("../../lua/panels/telemetry.lua")),
     // Animations
     ("animations.matrix_boot", "animations/matrix_boot.lua", include_str!("../../lua/animations/matrix_boot.lua")),
     ("animations.cyber_boot", "animations/cyber_boot.lua", include_str!("../../lua/animations/cyber_boot.lua")),

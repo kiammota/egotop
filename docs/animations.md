@@ -50,7 +50,7 @@ Preview any animation live:
 :animation speed 1.5
 :animation stop
 ```
-Or press `F2` → **Animations**, `p` to play, `Enter` to set startup default, or `Esc` to dismiss an active foreground scene.
+Or press `F2` → **Animations**, `p` to preview, `Enter` to play, or `Esc` to dismiss an active foreground scene. Startup transitions are listed and controlled through `:intro`, separately from user scene packages.
 
 ---
 

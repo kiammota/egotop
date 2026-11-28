@@ -74,11 +74,11 @@ impl CommandRegistry {
                     name: "animation",
                     aliases: &["anim"],
                     description: "Play, pause, resume, stop, speed-scale, or pick animations",
-                    usage: ":animation [play|set|pause|resume|stop|restart|speed|list] [arg]",
+                    usage: ":animation [play|pause|resume|stop|restart|speed|list] [arg]",
                     args: &[CommandArgSpec {
                         name: "[action] [arg]",
                         required: false,
-                        description: "Action (play, pause, resume, stop, speed, set) or name",
+                        description: "Action (play, pause, resume, stop, speed) or scene name",
                     }],
                     provider: CompletionProviderKind::Animation,
                 },

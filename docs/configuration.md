@@ -146,7 +146,7 @@ Note on `background.mode = "transparent"`: this sets terminal cell background to
 
 ## Temporary vs. Persistent Changes
 
-- **Runtime changes** made via `:colorscheme`, `:set border.*`, `:set background`, `:window ...`, `:layout ...`, or `:animation set` apply **immediately in memory** without overwriting your TOML files.
+- **Runtime changes** made via `:colorscheme`, `:set border.*`, `:set background`, `:window ...`, `:layout ...`, or `:intro` apply **immediately in memory** without overwriting your configuration files.
 - **Persisting changes** requires an explicit command or action:
   - `:write` or `:w` (or `:write all`) writes both `~/.config/egotop/egotop.toml` and `~/.config/egotop/window.toml`.
   - `:write config` / `:write theme` writes `egotop.toml`.

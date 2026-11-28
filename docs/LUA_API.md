@@ -1,6 +1,6 @@
 # EgoTop Lua API Reference
 
-All configuration, visual styling, effects, animations, fonts, and flat container layouts in **EgoTop** are written in **Lua 5.4** under `~/.config/egotop/`.
+All configuration, visual styling, effects, animations, fonts, container definitions, and mosaic layouts in **EgoTop** are written in **Lua 5.4** under `~/.config/egotop/`.
 
 ---
 
@@ -103,62 +103,52 @@ egotop.background({
 
 ---
 
-## 5. Flat Containers & Automatic Layout: `egotop.layout(tbl)`
+## 5. Container Registry & Mosaic Layout
 
-Containers are **independent, non-nestable units** (`children` is forbidden). Each container has `name`, `description`, an exclusive isolated canvas, optional layout hints (`region`, `order`, `row`, `width`, `height`), and visual/content settings.
+The registry separates three operations: `register` stores an inert definition, `layout` declares spatial relationships, and `start` activates the selected IDs. Registration does not create a renderer or run callbacks. Only active, visible containers get layout space and animation instances.
 
-Egotop distributes containers left-to-right in a linear queue, automatically computing dimensions, balancing rows on resize, and preventing overlap:
+Lua describes the tree; Rust calculates all positions and dimensions, reclaims branches with no active containers, and recomputes geometry when the terminal resizes. Splits accept `direction = "auto" | "horizontal" | "vertical"`, `ratio`, and a `children` list. Lists longer than two are normalized into binary splits by the engine-facing API.
 
 ```lua
-egotop.layout({
-    padding = 1,
+local containers = egotop.container_registry()
+containers:register("system", {
+    title = "System",
+    content = egotop.telemetry({ "os", "host", "cpu", "ram" }),
+})
+containers:register("processes", { title = "Processes", type = "processes" })
+containers:register("network", { title = "Network", type = "network" })
+containers:register("clock", { title = "Clock", text = "local clock widget" })
+
+containers:layout({
     gap = 1,
-    min_container_width = 22,
-    containers = {
-        egotop.container({
-            name = "header",
-            description = "Top status bar",
-            region = "top",
-            kind = "header",
-            width = "100%",
-            height = 1,
-            transparent = true,
-        }),
-        egotop.container({
-            name = "system",
-            description = "System overview",
-            region = "main", -- "top" | "left" | "main" | "right" | "bottom"
-            kind = "system",
-            border = { enabled = true, style = "rounded", title = "System" },
-        }),
-        egotop.container({
-            name = "tree_panel",
-            description = "Procedural 3D Christmas tree canvas",
-            region = "main",
-            kind = "canvas",
-            script = "effects.christmas_tree",
-            border = { enabled = true, style = "rounded", title = "Christmas" },
-        }),
+    split = "auto",
+    default_ratio = 0.5,
+    children = {
+        "system",
+        { direction = "vertical", children = { "processes", "network", "clock" } },
     },
 })
+containers:start({ "system", "processes" }) -- network and clock remain registered but inactive
 ```
+
+`egotop.mosaic({ containers = { ... }, split = "auto", default_ratio = 0.5, gap = 1 })` is shorthand for a simple recursive tile. A nested split may set its own direction and ratio. `auto` chooses the split axis using the terminal cell aspect ratio.
 
 ### Inline Isolated Lua Canvas Containers
 
 A container can define `init(ctx)`, `update(dt, t, ctx)`, `resize(ctx)`, and `render(canvas, ctx)` directly. Each inline script runs in an **isolated Lua VM** bound exclusively to that container's `canvas`:
 
 ```lua
-egotop.container({
-    name = "custom_widget",
+containers:register("custom_widget", {
+    title = "Custom",
     description = "Self-contained Lua canvas widget",
-    region = "main",
-    border = { enabled = true, style = "rounded", title = "Custom" },
     render = function(canvas, ctx)
         canvas:clear(" ", nil, nil)
         canvas:text(0, 0, canvas.name .. " (" .. canvas.width .. "x" .. canvas.height .. ")", ctx.theme.primary)
         canvas:text(0, 1, canvas.description, ctx.theme.muted)
     end,
 })
+containers:layout({ children = { "custom_widget" } })
+containers:start({ "custom_widget" })
 ```
 
 ---
@@ -232,3 +222,65 @@ end
 
 return animation
 ```
+
+---
+
+## System Metrics API (Lua)
+
+```lua
+local sys = egotop.sys()   -- alias: egotop.metrics()
+
+sys.os.distro / .kernel / .hostname / .shell / .terminal
+sys.cpu.model / .cores / .usage / .temp / .per_core
+sys.memory.usage / .used_human / .total_human
+sys.activity.uptime_human / .load1 / .processes
+sys.session.wm / .type / .display
+sys.network.rx_bps / .interfaces[name]
+sys.disks["/"]  -- mount-indexed
+sys.cpu_history / sys.mem_history  -- for graphs
+sys.time / sys.date
+sys.format_bytes(n) / sys.format_uptime(n)
+```
+
+Rust only collects; Lua presents.
+
+## Header / Footer
+
+```lua
+egotop.header({
+  enabled = true,
+  format = "{name} | {time} | CPU {cpu}%",
+  show_clock = true,
+})
+
+egotop.footer({
+  enabled = true,
+  text = "status line",
+  color = "#39FF88",
+  align = "left",
+})
+```
+
+Or implement as `region = "top"` / `"bottom"` canvas containers with an inline `render` function.
+
+## Pure-Lua Panels
+
+```lua
+local telemetry = require("panels.telemetry").setup({
+  "os", "host", "cpu", "cpu_usage", "ram", "storage:/",
+})
+
+registry:register("system", {
+  title = "System",
+  border = { enabled = true },
+  init = telemetry.init,
+  update = telemetry.update,
+  render = telemetry.render,  -- draws via canvas + egotop.sys()
+})
+```
+
+Inline `render(canvas, ctx)` sets `kind = Canvas` automatically.
+
+## Complete Example
+
+See bundled `lua/egotop.lua` — the default dashboard is defined entirely in Lua using the registry, mosaic layout, header/footer, telemetry panel, and canvas scripts.

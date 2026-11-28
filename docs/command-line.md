@@ -62,12 +62,13 @@ All commands are registered in `CommandRegistry` (`src/command/registry.rs`), pa
 ### `:animation`
 
 - **Aliases:** `:anim`
-- **Description:** Play, pause, resume, stop, restart, speed-scale, or select bundled and community animations.
-- **Syntax:** `:animation [play|set|pause|resume|stop|restart|speed|list] [arg]`
+- **Description:** Play and control user scene/composite animations.
+- **Syntax:** `:animation [play|pause|resume|stop|restart|speed|list] [arg]`
 - **Arguments:**
   - `list` or omitted: opens the **Animations** tab in the visual customizer.
-  - `play <name>`: plays the specified transition or scene animation immediately (also applies declared `[[backgrounds]]`).
-  - `set <name>` or `<name>`: sets `general.startup_animation` in runtime and plays it.
+  - `play <name>`: plays a registered scene/composite animation immediately (also applies declared `[[backgrounds]]`).
+  - A bare animation name is shorthand for `play <name>`.
+  - Startup and intro transitions are controlled by `:intro`; `:animation set` is rejected to keep the catalogs separate.
   - `pause` / `resume` / `stop` / `restart`: non-blocking playback controls for the active timeline.
   - `speed <factor>`: scales playback speed (`0.05..=10.0`).
 - **Examples:**
@@ -77,9 +78,15 @@ All commands are registered in `CommandRegistry` (`src/command/registry.rs`), pa
   :animation resume
   :animation speed 1.5
   :animation stop
-  :animation set cyber_boot
+  :intro set cyber_boot
   ```
-- **Expected behavior:** Runs the selected transition or multi-layer scene without blocking TUI input (press `Esc` or `:animation stop` to dismiss an active foreground loop; use `:write` to persist `startup_animation`).
+- **Expected behavior:** Runs the selected multi-layer scene without blocking TUI input (press `Esc` or `:animation stop` to dismiss an active foreground loop).
+
+### `:intro`
+
+- **Description:** Select, replay, or disable the finite startup intro.
+- **Syntax:** `:intro <set <name>|replay|off>` or `:intro <name>` to play immediately.
+- Intro script names come only from Lua modules declared as `type = "intro"`. Startup transitions do not appear in the `:animation` scene list.
 
 ### `:background`
 

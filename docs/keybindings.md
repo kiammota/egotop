@@ -47,7 +47,7 @@ Egotop routes keyboard and mouse events by active application context so inputs 
 | `Tab` / `ArrowRight` | Next tab (`Themes` → `Animations` → `Window` → `Layout`) |
 | `Shift+Tab` / `ArrowLeft` | Previous tab |
 | `ArrowUp` / `k`, `ArrowDown` / `j` | Move selection |
-| `Enter` / `Space` | Apply theme, set startup animation, or toggle window/layout setting |
+| `Enter` / `Space` | Apply theme, play selected animation, or toggle window/layout setting |
 | `p` (Animations tab) | Live-preview the selected animation on the main window |
 | `s` | Persist the active tab's settings to `~/.config/egotop/` |
 | `Esc` / `q` | Close customizer modal |

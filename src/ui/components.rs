@@ -108,6 +108,17 @@ impl ComponentAnimationStore {
         config: &Config,
         _catalog: &AnimationCatalog,
     ) {
+        let active: std::collections::HashSet<&str> = layout
+            .containers
+            .iter()
+            .map(|placed| placed.name.as_str())
+            .collect();
+        // Runtime state belongs to active instances. Unstarted/hidden containers allocate
+        // nothing, and stopping one releases its canvas and callback state.
+        self.states.retain(|name, _| active.contains(name.as_str()));
+        self.canvas_overlays
+            .retain(|name, _| active.contains(name.as_str()));
+
         for placed in &layout.containers {
             let cont = &placed.config;
             let anim_cfg = cont.animation.clone().unwrap_or_default();

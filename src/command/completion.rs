@@ -438,8 +438,7 @@ fn complete_animation(
         let mut items = complete_from_pairs(
             &p,
             &[
-                ("play", "Play an animation or scene"),
-                ("set", "Set the startup animation"),
+                ("play", "Play a user scene or composite animation"),
                 ("pause", "Pause active animation playback"),
                 ("resume", "Resume paused animation playback"),
                 ("stop", "Stop active animation playback"),
@@ -449,7 +448,7 @@ fn complete_animation(
             ],
             Some("<arg>"),
         );
-        for entry in &catalog.entries {
+        for entry in catalog.user_entries() {
             if entry.id.to_ascii_lowercase().starts_with(&p) {
                 items.push(CompletionItem {
                     insert_text: entry.id.clone(),
@@ -464,10 +463,9 @@ fn complete_animation(
 
     if prev_args.len() == 1 {
         let sub = prev_args[0].to_ascii_lowercase();
-        if matches!(sub.as_str(), "play" | "set") {
+        if sub == "play" {
             return catalog
-                .entries
-                .iter()
+                .user_entries()
                 .filter(|e| {
                     let id_l = e.id.to_ascii_lowercase();
                     id_l.starts_with(&p) || (!p.is_empty() && id_l.contains(&p))
@@ -480,6 +478,7 @@ fn complete_animation(
                 })
                 .collect();
         }
+
         if sub == "speed" {
             return complete_from_pairs(
                 &p,

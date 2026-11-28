@@ -58,6 +58,14 @@ impl<'a> RenderContext<'a> {
     }
 }
 
+fn to_alignment(align: crate::config::Align) -> ratatui::layout::Alignment {
+    match align {
+        crate::config::Align::Left => ratatui::layout::Alignment::Left,
+        crate::config::Align::Center => ratatui::layout::Alignment::Center,
+        crate::config::Align::Right => ratatui::layout::Alignment::Right,
+    }
+}
+
 pub fn render_containers(
     frame: &mut Frame,
     layout: &ComputedLayout,
@@ -82,7 +90,9 @@ fn render_placed_container(
     }
 
     let mut cont = placed.config.clone();
-    if cont.name == "status_spinner" {
+    if cont.region == crate::ui::container::LayoutRegion::Bottom
+        && cont.kind == ComponentKind::Spinner
+    {
         if !ctx.config.footer.enabled {
             return;
         }
@@ -391,49 +401,30 @@ fn render_static_to_canvas(
     buf: &mut Buffer,
     area: Rect,
     cont: &ContainerConfig,
-    anim_store: &ComponentAnimationStore,
+    _anim_store: &ComponentAnimationStore,
     ctx: &RenderContext,
 ) {
+    // Only generic text remains in Rust. Logos/greetings are pure Lua panels.
     match cont.kind {
-        ComponentKind::Greeting => render_greeting_to_canvas(buf, area, cont, anim_store, ctx),
-        ComponentKind::AsciiLogo => render_logo_to_canvas(buf, area, cont, ctx),
-        ComponentKind::Separator => render_separator_to_canvas(buf, area, cont, ctx),
-        _ => render_text_to_canvas(buf, area, cont, ctx),
+        ComponentKind::Text | ComponentKind::Separator => {
+            if cont.content.text.is_some() {
+                render_text_to_canvas(buf, area, cont, ctx);
+            }
+        }
+        _ => {}
     }
 }
 
 fn render_dynamic_to_canvas(
-    buf: &mut Buffer,
-    area: Rect,
+    _buf: &mut Buffer,
+    _area: Rect,
     cont: &ContainerConfig,
-    ctx: &RenderContext,
+    _ctx: &RenderContext,
 ) {
-    match cont.kind {
-        ComponentKind::Header => render_header_to_canvas(buf, area, ctx),
-        ComponentKind::System => render_system_to_canvas(buf, area, cont, ctx),
-        ComponentKind::Hardware => render_hardware_to_canvas(buf, area, ctx),
-        ComponentKind::Environment => render_environment_to_canvas(buf, area, ctx),
-        ComponentKind::Terminal => render_terminal_to_canvas(buf, area, ctx),
-        ComponentKind::Storage => render_storage_to_canvas(buf, area, ctx),
-        ComponentKind::Activity => render_activity_to_canvas(buf, area, cont, ctx),
-        ComponentKind::Session => render_session_to_canvas(buf, area, ctx),
-        ComponentKind::Cpu => render_cpu_to_canvas(buf, area, ctx),
-        ComponentKind::Memory => render_memory_to_canvas(buf, area, ctx),
-        ComponentKind::Temperature => render_temperature_to_canvas(buf, area, ctx),
-        ComponentKind::Processes => render_processes_to_canvas(buf, area, ctx),
-        ComponentKind::Network => render_network_to_canvas(buf, area, ctx),
-        ComponentKind::Uptime => render_uptime_to_canvas(buf, area, ctx),
-        ComponentKind::Graph => render_graph_to_canvas(buf, area, cont, ctx),
-        _ => render_text_to_canvas(buf, area, cont, ctx),
-    }
-}
-
-fn to_alignment(align: Align) -> Alignment {
-    match align {
-        Align::Left => Alignment::Left,
-        Align::Center => Alignment::Center,
-        Align::Right => Alignment::Right,
-    }
+    // Visual presentation for system/telemetry/hardware/cpu/memory/etc. lives in Lua.
+    // Containers should use kind=Canvas with inline render or a panel script.
+    // Legacy kinds intentionally render nothing so no presentation remains in Rust.
+    let _ = cont;
 }
 
 fn render_text_to_canvas(
@@ -466,8 +457,13 @@ fn render_text_to_canvas(
         .lines()
         .map(|l| Line::from(Span::styled(l.to_string(), span_style)))
         .collect();
+    let align = match cont.align {
+        crate::config::Align::Left => ratatui::layout::Alignment::Left,
+        crate::config::Align::Center => ratatui::layout::Alignment::Center,
+        crate::config::Align::Right => ratatui::layout::Alignment::Right,
+    };
     Paragraph::new(lines)
-        .alignment(to_alignment(cont.align))
+        .alignment(align)
         .wrap(Wrap { trim: true })
         .render(area, buf);
 }
@@ -746,176 +742,227 @@ fn render_header_to_canvas(buf: &mut Buffer, area: Rect, ctx: &RenderContext) {
     }
 }
 
-fn render_system_to_canvas(
+enum HardwareRow {
+    Kv(String, String),
+    Bar(String, f32, String),
+}
+
+fn compact_rate(bps: u64) -> String {
+    if bps >= 1_000_000 {
+        format!("{:.1}M", bps as f64 / 1_000_000.0)
+    } else if bps >= 1_000 {
+        format!("{:.0}K", bps as f64 / 1_000.0)
+    } else {
+        format!("{bps}B")
+    }
+}
+
+fn push_telemetry_value(
+    rows: &mut Vec<HardwareRow>,
+    hide: bool,
+    label: String,
+    value: Option<String>,
+) {
+    if let Some(value) = value {
+        rows.push(HardwareRow::Kv(label, value));
+    } else if !hide {
+        rows.push(HardwareRow::Kv(label, "N/A".into()));
+    }
+}
+
+fn render_telemetry_to_canvas(
     buf: &mut Buffer,
     area: Rect,
     cont: &ContainerConfig,
     ctx: &RenderContext,
 ) {
-    let icons = IconSet::from_config(&ctx.config.typography);
-    let os = &ctx.snapshot.os;
-    let sess = &ctx.snapshot.session;
-    let hide = ctx.config.general.hide_unavailable;
-    let hw = &ctx.snapshot.hardware;
-    let mut rows: Vec<HardwareRow> = Vec::new();
-    let os_name = os.distro_name.as_deref().unwrap_or("N/A").to_string();
-    rows.push(HardwareRow::Kv(format!("{} OS", icons.os()), os_name));
-    if let Some(host) = os.hostname.as_ref().or(os.host_model.as_ref()) {
-        rows.push(HardwareRow::Kv(
-            format!("{} Host", icons.host()),
-            host.clone(),
-        ));
-    } else if !hide {
-        rows.push(HardwareRow::Kv(
-            format!("{} Host", icons.host()),
-            "N/A".into(),
-        ));
-    }
-    if let Some(kernel) = &os.kernel {
-        rows.push(HardwareRow::Kv(
-            format!("{} Kernel", icons.kernel()),
-            kernel.clone(),
-        ));
-    } else if !hide {
-        rows.push(HardwareRow::Kv("Kernel".into(), "N/A".into()));
-    }
-    if let Some(uptime) = ctx.snapshot.activity.uptime_secs {
-        rows.push(HardwareRow::Kv("Uptime".into(), format_uptime(uptime)));
-    } else if !hide {
-        rows.push(HardwareRow::Kv("Uptime".into(), "N/A".into()));
-    }
-
-    if let Some(pct) = hw.cpu.usage_percent {
-        let suffix = match hw.cpu.temp_celsius {
-            Some(temp) => format!("{pct:.0}% {temp:.0}c"),
-            None => format!("{pct:.0}%"),
-        };
-        rows.push(HardwareRow::Bar(
-            format!("CPU {}c", hw.cpu.cores),
-            pct,
-            suffix,
-        ));
-    } else if !hide {
-        rows.push(HardwareRow::Kv(
-            format!("CPU {}c", hw.cpu.cores),
-            "N/A".into(),
-        ));
-    }
-    if let (Some(_used), Some(_total), Some(pct)) = (
-        hw.memory.used_bytes,
-        hw.memory.total_bytes,
-        hw.memory.usage_percent(),
-    ) {
-        rows.push(HardwareRow::Bar(
-            format!("{} RAM", icons.memory()),
-            pct,
-            format!("{pct:.0}%"),
-        ));
-    } else if !hide {
-        rows.push(HardwareRow::Kv(format!("{} RAM", icons.memory()), "N/A".into()));
-    }
-
-    let wm = sess
-        .window_manager
-        .as_deref()
-        .or(sess.desktop_env.as_deref())
-        .unwrap_or("N/A");
-    let protocol = sess.session_type.as_deref().unwrap_or("N/A");
-    rows.push(HardwareRow::Kv("WM".into(), format!("{wm} · {protocol}")));
-    let display = os
-        .displays
-        .iter()
-        .find(|display| display.is_internal)
-        .or_else(|| os.displays.first())
-        .map(|display| match &display.resolution {
-            Some(resolution) => format!("{} {resolution}", display.name),
-            None => display.name.clone(),
-        })
-        .or_else(|| sess.display.clone());
-    if let Some(display) = display {
-        rows.push(HardwareRow::Kv("Display".into(), display));
-    } else if !hide {
-        rows.push(HardwareRow::Kv("Display".into(), "N/A".into()));
-    }
-    let terminal = os
-        .terminal
-        .as_deref()
-        .and_then(|name| name.split_whitespace().next())
-        .unwrap_or("N/A");
-    let shell = os
-        .shell
-        .as_deref()
-        .and_then(|name| name.split_whitespace().next())
-        .unwrap_or("N/A");
-    rows.push(HardwareRow::Kv(
-        "Terminal".into(),
-        format!("{terminal} · {shell}"),
-    ));
-    if let Some(disk) = hw
-        .disks
-        .iter()
-        .find(|disk| disk.mount_point == "/")
-        .or(hw.disks.first())
-    {
-        let pct = disk.usage_percent();
-        rows.push(HardwareRow::Bar(
-            format!("{} {}", icons.disk(), disk.mount_point),
-            pct,
-            format!("{pct:.0}%"),
-        ));
-    } else if !hide {
-        rows.push(HardwareRow::Kv(format!("{} /", icons.disk()), "N/A".into()));
-    }
-    let iface = ctx
-        .snapshot
-        .network
-        .interfaces
-        .iter()
-        .find(|iface| iface.name == "wlan0")
-        .or_else(|| ctx.snapshot.network.interfaces.first());
-    let compact_rate = |bps: u64| {
-        if bps >= 1_000_000 {
-            format!("{:.1}M", bps as f64 / 1_000_000.0)
-        } else if bps >= 1_000 {
-            format!("{:.0}K", bps as f64 / 1_000.0)
-        } else {
-            format!("{bps}B")
-        }
+    let Some(fields) = cont.content.fields.as_deref() else {
+        return;
     };
-    if let Some(iface) = iface {
-        rows.push(HardwareRow::Kv(
-            iface.name.clone(),
-            format!(
-                "{} ↓{} ↑{}",
-                iface.ipv4.as_deref().unwrap_or("no IP"),
-                compact_rate(iface.rx_bytes_per_sec),
-                compact_rate(iface.tx_bytes_per_sec)
+    let icons = IconSet::from_config(&ctx.config.typography);
+    let snapshot = ctx.snapshot;
+    let hide = ctx.config.general.hide_unavailable;
+    let mut rows: Vec<HardwareRow> = Vec::new();
+
+    for field in fields {
+        let key = field.trim().to_ascii_lowercase();
+        match key.as_str() {
+            "os" => push_telemetry_value(
+                &mut rows,
+                hide,
+                format!("{} OS", icons.os()),
+                snapshot.os.distro_name.clone(),
             ),
-        ));
-    } else {
-        rows.push(HardwareRow::Kv(
-            "NET".into(),
-            format!(
-                "no link · ↓{} ↑{}",
-                compact_rate(ctx.snapshot.network.total_rx_bps),
-                compact_rate(ctx.snapshot.network.total_tx_bps)
+            "host" => push_telemetry_value(
+                &mut rows,
+                hide,
+                format!("{} Host", icons.host()),
+                snapshot
+                    .os
+                    .hostname
+                    .clone()
+                    .or_else(|| snapshot.os.host_model.clone()),
             ),
-        ));
+            "kernel" => push_telemetry_value(
+                &mut rows,
+                hide,
+                format!("{} Kernel", icons.kernel()),
+                snapshot.os.kernel.clone(),
+            ),
+            "uptime" => push_telemetry_value(
+                &mut rows,
+                hide,
+                "Uptime".into(),
+                snapshot.activity.uptime_secs.map(format_uptime),
+            ),
+            "cpu" => push_telemetry_value(
+                &mut rows,
+                hide,
+                "CPU".into(),
+                snapshot
+                    .hardware
+                    .cpu
+                    .model
+                    .clone()
+                    .or_else(|| Some(format!("{} cores", snapshot.hardware.cpu.cores))),
+            ),
+            "cpu_usage" | "cpu-usage" => {
+                if let Some(pct) = snapshot.hardware.cpu.usage_percent {
+                    let temp = snapshot
+                        .hardware
+                        .cpu
+                        .temp_celsius
+                        .map(|v| format!(" {v:.0}c"))
+                        .unwrap_or_default();
+                    rows.push(HardwareRow::Bar(
+                        "CPU use".into(),
+                        pct,
+                        format!("{pct:.0}%{temp}"),
+                    ));
+                } else if !hide {
+                    rows.push(HardwareRow::Kv("CPU use".into(), "N/A".into()));
+                }
+            }
+            "ram" | "memory" => {
+                if let Some(pct) = snapshot.hardware.memory.usage_percent() {
+                    rows.push(HardwareRow::Bar(
+                        format!("{} RAM", icons.memory()),
+                        pct,
+                        format!("{pct:.0}%"),
+                    ));
+                } else if !hide {
+                    rows.push(HardwareRow::Kv(
+                        format!("{} RAM", icons.memory()),
+                        "N/A".into(),
+                    ));
+                }
+            }
+            "wm" | "de" => push_telemetry_value(
+                &mut rows,
+                hide,
+                "WM/DE".into(),
+                snapshot
+                    .session
+                    .window_manager
+                    .clone()
+                    .or_else(|| snapshot.session.desktop_env.clone()),
+            ),
+            "protocol" | "session_type" => push_telemetry_value(
+                &mut rows,
+                hide,
+                "Protocol".into(),
+                snapshot.session.session_type.clone(),
+            ),
+            "display" => {
+                let display = snapshot
+                    .os
+                    .displays
+                    .iter()
+                    .find(|d| d.is_internal)
+                    .or_else(|| snapshot.os.displays.first())
+                    .map(|d| {
+                        d.resolution
+                            .as_ref()
+                            .map(|r| format!("{} {r}", d.name))
+                            .unwrap_or_else(|| d.name.clone())
+                    })
+                    .or_else(|| snapshot.session.display.clone());
+                push_telemetry_value(&mut rows, hide, "Display".into(), display);
+            }
+            "terminal" => push_telemetry_value(
+                &mut rows,
+                hide,
+                "Terminal".into(),
+                snapshot
+                    .os
+                    .terminal
+                    .as_deref()
+                    .and_then(|v| v.split_whitespace().next())
+                    .map(str::to_string),
+            ),
+            "shell" => push_telemetry_value(
+                &mut rows,
+                hide,
+                "Shell".into(),
+                snapshot
+                    .os
+                    .shell
+                    .as_deref()
+                    .and_then(|v| v.split_whitespace().next())
+                    .map(str::to_string),
+            ),
+            _ if key.starts_with("storage:") => {
+                let mount = field.split_once(':').map(|(_, v)| v).unwrap_or("/");
+                if let Some(disk) = snapshot
+                    .hardware
+                    .disks
+                    .iter()
+                    .find(|d| d.mount_point == mount)
+                {
+                    let pct = disk.usage_percent();
+                    rows.push(HardwareRow::Bar(
+                        format!("{} {mount}", icons.disk()),
+                        pct,
+                        format!("{pct:.0}%"),
+                    ));
+                } else if !hide {
+                    rows.push(HardwareRow::Kv(
+                        format!("{} {mount}", icons.disk()),
+                        "N/A".into(),
+                    ));
+                }
+            }
+            _ if key.starts_with("network:") => {
+                let requested = field.split_once(':').map(|(_, v)| v).unwrap_or("");
+                let iface = snapshot
+                    .network
+                    .interfaces
+                    .iter()
+                    .find(|n| n.name.eq_ignore_ascii_case(requested));
+                if let Some(iface) = iface {
+                    rows.push(HardwareRow::Kv(
+                        iface.name.clone(),
+                        format!(
+                            "{} ↓{} ↑{}",
+                            iface.ipv4.as_deref().unwrap_or("no IP"),
+                            compact_rate(iface.rx_bytes_per_sec),
+                            compact_rate(iface.tx_bytes_per_sec)
+                        ),
+                    ));
+                } else if !hide {
+                    rows.push(HardwareRow::Kv(
+                        requested.to_string(),
+                        "no interface".into(),
+                    ));
+                }
+            }
+            _ => {
+                // Unknown telemetry keys are omitted; the API remains extensible without
+                // introducing renderer-side panel or field lists.
+            }
+        }
     }
 
-    // Respect explicit field filtering while the default view remains a compact full summary.
-    if let Some(fields) = &cont.content.fields {
-        rows.retain(|row| {
-            let label = match row {
-                HardwareRow::Kv(label, _) | HardwareRow::Bar(label, _, _) => label,
-            };
-            fields.iter().any(|field| {
-                label
-                    .to_ascii_lowercase()
-                    .contains(&field.to_ascii_lowercase())
-            })
-        });
-    }
     let label_w = compute_label_width(rows.iter().map(|row| match row {
         HardwareRow::Kv(label, _) | HardwareRow::Bar(label, _, _) => label.as_str(),
     }));
@@ -934,10 +981,6 @@ fn render_system_to_canvas(
     Paragraph::new(lines).render(area, buf);
 }
 
-enum HardwareRow {
-    Kv(String, String),
-    Bar(String, f32, String),
-}
 
 fn render_hardware_to_canvas(buf: &mut Buffer, area: Rect, ctx: &RenderContext) {
     let icons = IconSet::from_config(&ctx.config.typography);

@@ -103,6 +103,43 @@ impl LayoutRegion {
     }
 }
 
+/// Logical binary tile tree. The tree stores only IDs and split policy; terminal rectangles are
+/// always calculated by the Rust layout engine at render time.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(tag = "node", rename_all = "snake_case")]
+pub enum MosaicNode {
+    Leaf {
+        id: String,
+    },
+    Split {
+        direction: MosaicDirection,
+        ratio: f32,
+        first: Box<MosaicNode>,
+        second: Box<MosaicNode>,
+    },
+}
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Default)]
+#[serde(rename_all = "lowercase")]
+pub enum MosaicDirection {
+    #[default]
+    Auto,
+    Horizontal,
+    Vertical,
+}
+
+impl MosaicNode {
+    pub fn collect_ids(&self, ids: &mut Vec<String>) {
+        match self {
+            Self::Leaf { id } => ids.push(id.clone()),
+            Self::Split { first, second, .. } => {
+                first.collect_ids(ids);
+                second.collect_ids(ids);
+            }
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum ContainerSize {
     #[default]
@@ -235,6 +272,7 @@ pub enum ComponentKind {
     Activity,
     Session,
     Header,
+    Telemetry,
     // Animated / Procedural / Lua Canvas
     Spinner,
     Typewriter,
@@ -266,6 +304,7 @@ impl ComponentKind {
             | Self::Activity
             | Self::Session
             | Self::Header => ComponentCategory::Dynamic,
+            Self::Telemetry => ComponentCategory::Dynamic,
             Self::Spinner
             | Self::Typewriter
             | Self::Matrix
@@ -279,6 +318,7 @@ impl ComponentKind {
     pub fn label(self) -> &'static str {
         match self {
             Self::Header => "header",
+            Self::Telemetry => "telemetry",
             Self::Greeting => "greeting",
             Self::System => "system",
             Self::Hardware => "hardware",
@@ -460,113 +500,4 @@ pub fn toggle_container_visible(containers: &mut [ContainerConfig], name: &str) 
     } else {
         None
     }
-}
-
-pub fn default_containers() -> Vec<ContainerConfig> {
-    vec![
-        ContainerConfig {
-            name: "header".to_string(),
-            description: "Top status bar with brand, active mode, background, and clock"
-                .to_string(),
-            visible: true,
-            region: LayoutRegion::Top,
-            row: Some(0),
-            width: ContainerSize::Percent(100),
-            height: ContainerSize::Fixed(1),
-            transparent: true,
-            category: ComponentCategory::Dynamic,
-            kind: ComponentKind::Header,
-            ..ContainerConfig::default()
-        },
-        ContainerConfig {
-            name: "distro".to_string(),
-            description: "Arch Linux mark and command shortcuts".to_string(),
-            visible: true,
-            region: LayoutRegion::Left,
-            row: Some(0),
-            width: ContainerSize::Fill(1),
-            height: ContainerSize::Fixed(6),
-            min_width: Some(32),
-            max_width: Some(40),
-            padding: 0,
-            category: ComponentCategory::Static,
-            kind: ComponentKind::Text,
-            content: ComponentContent {
-                text: Some(
-                    r#"    /\
-   /__\
-:canvas :background
-:intro :write :quit"#
-                        .to_string(),
-                ),
-                ..ComponentContent::default()
-            },
-            border: ContainerBorderConfig::titled("Arch Linux"),
-            ..ContainerConfig::default()
-        },
-        ContainerConfig {
-            name: "system".to_string(),
-            description: "System, hardware, environment, storage, and network summary".to_string(),
-            visible: true,
-            region: LayoutRegion::Left,
-            row: Some(0),
-            width: ContainerSize::Fill(1),
-            height: ContainerSize::Fill(1),
-            min_height: Some(10),
-            padding: 1,
-            border: ContainerBorderConfig::titled("System"),
-            category: ComponentCategory::Dynamic,
-            kind: ComponentKind::System,
-            ..ContainerConfig::default()
-        },
-        ContainerConfig {
-            name: "delorian.gif".to_string(),
-            description: "Responsive ASCII DeLorean canvas".to_string(),
-            visible: true,
-            region: LayoutRegion::Main,
-            row: Some(0),
-            width: ContainerSize::Fill(1),
-            height: ContainerSize::Fill(1),
-            min_width: Some(24),
-            min_height: Some(10),
-            padding: 0,
-            border: ContainerBorderConfig::titled("DeLorean DMC-12"),
-            category: ComponentCategory::Animated,
-            kind: ComponentKind::Canvas,
-            content: ComponentContent {
-                script: Some("delorean".to_string()),
-                ..ComponentContent::default()
-            },
-            ..ContainerConfig::default()
-        },
-        ContainerConfig {
-            name: "status_spinner".to_string(),
-            description: "Footer activity spinner and command-line bar".to_string(),
-            visible: true,
-            region: LayoutRegion::Bottom,
-            row: Some(0),
-            width: ContainerSize::Percent(100),
-            height: ContainerSize::Fixed(3),
-            border: ContainerBorderConfig {
-                enabled: true,
-                style: None,
-                color: None,
-                title: None,
-            },
-            category: ComponentCategory::Animated,
-            kind: ComponentKind::Spinner,
-            content: ComponentContent {
-                text: Some("Monitoring system telemetry".to_string()),
-                ..ComponentContent::default()
-            },
-            animation: Some(ComponentAnimationConfig {
-                fps: Some(12),
-                speed: 1.0,
-                loop_anim: true,
-                style: Some("braille".to_string()),
-                ..ComponentAnimationConfig::default()
-            }),
-            ..ContainerConfig::default()
-        },
-    ]
 }

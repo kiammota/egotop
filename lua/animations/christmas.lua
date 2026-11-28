@@ -1,13 +1,10 @@
 -- Festive 3D Procedural ASCII Christmas Tree animation (Lua Canvas / Shader API).
--- Runs cleanly isolated inside its own bordered window (`layer = "boxed"`) without leaking
--- onto neighboring panels, borders, or the status bar.
 local tree_effect = require("effects.christmas_tree")
 
-animation.type = "intro"
 local animation = {}
+animation.type = "intro"
 
 function animation.setup(api)
-    -- Keep dashboard revealed underneath while showcasing the boxed 3D Christmas tree
     if api and api.ui and api.ui.reveal then
         api.ui.reveal(1.0)
     end

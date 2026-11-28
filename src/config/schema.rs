@@ -1,7 +1,7 @@
 use crate::animation::BackgroundLayerSpec;
 use crate::ui::borders::BorderCharsConfig;
 use crate::ui::container::{
-    BackgroundFill, ContainerConfig, ContainerGradient, ContainerStyle, default_containers,
+    BackgroundFill, ContainerConfig, ContainerGradient, ContainerStyle, MosaicNode,
 };
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -29,6 +29,11 @@ pub struct UiConfig {
     pub gap: u16,
     pub min_container_width: u16,
     pub containers: Vec<ContainerConfig>,
+    /// None means all entries use the legacy layout behavior. Registry-based Lua configs set an
+    /// explicit active list; registration itself never activates a container.
+    pub active_containers: Option<Vec<String>>,
+    pub mosaic: Option<MosaicNode>,
+    pub cell_aspect: f32,
 }
 
 impl Default for UiConfig {
@@ -37,7 +42,10 @@ impl Default for UiConfig {
             padding: 0,
             gap: 1,
             min_container_width: 22,
-            containers: default_containers(),
+            containers: Vec::new(),
+            active_containers: None,
+            mosaic: None,
+            cell_aspect: 0.5,
         }
     }
 }
@@ -104,6 +112,19 @@ pub struct Config {
 
 impl Default for Config {
     fn default() -> Self {
+        crate::lua::load_lua_config_str(
+            crate::lua::builtins::DEFAULT_EGOTOP_LUA,
+            "embedded egotop.lua",
+            None,
+        )
+        .map(|bundle| bundle.config)
+        .unwrap_or_else(|_| Self::base_default())
+    }
+}
+
+impl Config {
+    /// Non-recursive defaults used while evaluating the declarative embedded Lua config.
+    pub(crate) fn base_default() -> Self {
         Self {
             general: GeneralConfig::default(),
             init: InitConfig::default(),
@@ -356,6 +377,8 @@ pub struct HeaderConfig {
     pub show_date: bool,
     pub show_indicators: bool,
     pub show_fps: bool,
+    /// Optional Lua-style format string, e.g. "{name} | {time} | CPU {cpu}%"
+    pub format: Option<String>,
 }
 
 impl Default for HeaderConfig {
@@ -366,6 +389,7 @@ impl Default for HeaderConfig {
             show_date: true,
             show_indicators: true,
             show_fps: false,
+            format: None,
         }
     }
 }
@@ -418,7 +442,10 @@ pub struct BackgroundConfig {
     pub preset: Option<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub layers: Vec<BackgroundLayerSpec>,
-    #[serde(default, skip_serializing_if = "crate::ui::container::ContainerBorderConfig::is_default")]
+    #[serde(
+        default,
+        skip_serializing_if = "crate::ui::container::ContainerBorderConfig::is_default"
+    )]
     pub border: crate::ui::container::ContainerBorderConfig,
     pub matrix: MatrixConfig,
     pub water: WaterConfig,
@@ -454,7 +481,12 @@ impl BackgroundConfig {
         if !self.enabled {
             return "none".to_string();
         }
-        if let Some(p) = self.preset.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+        if let Some(p) = self
+            .preset
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+        {
             return p.to_ascii_lowercase();
         }
         if let Some(first) = self
@@ -728,7 +760,9 @@ impl Config {
             if !is_valid_color_spec(color) {
                 return Err(ConfigError::Validation {
                     field: field.to_string(),
-                    message: format!("invalid color '{color}' (use #RRGGBB, named color, or 'reset')"),
+                    message: format!(
+                        "invalid color '{color}' (use #RRGGBB, named color, or 'reset')"
+                    ),
                 });
             }
         }

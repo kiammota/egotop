@@ -4,6 +4,7 @@ pub mod builtins;
 pub mod canvas;
 pub mod effects;
 pub mod fonts;
+pub mod metrics;
 pub mod serializer;
 
 use crate::config::{Config, ThemeConfig, ThemeEntry, paths};
@@ -33,7 +34,7 @@ pub struct LuaConfigBundle {
 
 impl Default for LuaConfigBundle {
     fn default() -> Self {
-        let cfg = Config::default();
+        let cfg = Config::base_default();
         let theme = Theme::from_config(&cfg.theme);
         let theme_config = cfg.theme.clone();
         Self {

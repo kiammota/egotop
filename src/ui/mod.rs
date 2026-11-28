@@ -13,8 +13,8 @@ pub use components::ComponentAnimationStore;
 pub use container::{
     BackgroundFill, ComponentAnimationConfig, ComponentCategory, ComponentContent, ComponentKind,
     ContainerBorderConfig, ContainerConfig, ContainerGradient, ContainerSize, ContainerStyle,
-    EffectPolicy, GradientDirection, InlineLuaScript, LayoutRegion, collect_container_names,
-    default_containers, find_container, has_container, remove_container, toggle_container_visible,
+    EffectPolicy, GradientDirection, InlineLuaScript, LayoutRegion, MosaicDirection, MosaicNode,
+    collect_container_names, find_container, has_container, remove_container, toggle_container_visible,
 };
 pub use layout::{
     ComputedLayout, ExclusionMask, PlacedContainer, compute_dashboard_layout, compute_inner_rect,

@@ -2,7 +2,7 @@ use crate::config::schema::BackgroundBaseType;
 use crate::config::{Config, StartupTrigger};
 use crate::ui::container::{
     ComponentCategory, ContainerConfig, ContainerSize, EffectPolicy, GradientDirection,
-    LayoutRegion,
+    LayoutRegion, MosaicDirection, MosaicNode,
 };
 use std::fmt::Write;
 
@@ -36,7 +36,7 @@ fn size_to_lua(sz: ContainerSize) -> String {
 fn write_container(out: &mut String, c: &ContainerConfig, indent: usize) {
     let pad = " ".repeat(indent);
     let ip = " ".repeat(indent + 4);
-    let _ = writeln!(out, "{pad}egotop.container({{");
+    let _ = writeln!(out, "{pad}registry:register({}, {{", lua_str(&c.name));
     let _ = writeln!(out, "{ip}name = {},", lua_str(&c.name));
     if !c.description.is_empty() {
         let _ = writeln!(out, "{ip}description = {},", lua_str(&c.description));
@@ -105,6 +105,13 @@ fn write_container(out: &mut String, c: &ContainerConfig, indent: usize) {
     if let Some(t) = &c.content.text {
         let _ = writeln!(out, "{ip}text = {},", lua_str(t));
     }
+    if let Some(t) = &c.content.title {
+        let _ = writeln!(out, "{ip}title = {},", lua_str(t));
+    }
+    if let Some(fields) = &c.content.fields {
+        let vals = fields.iter().map(|v| lua_str(v)).collect::<Vec<_>>();
+        let _ = writeln!(out, "{ip}fields = {{ {} }},", vals.join(", "));
+    }
     if let Some(s) = &c.content.script {
         let _ = writeln!(out, "{ip}script = {},", lua_str(s));
     }
@@ -148,7 +155,38 @@ fn write_container(out: &mut String, c: &ContainerConfig, indent: usize) {
             c.border.enabled,
         );
     }
-    let _ = writeln!(out, "{pad}}}),");
+    let _ = writeln!(out, "{pad}}})");
+}
+
+fn write_mosaic_node(out: &mut String, node: &MosaicNode, indent: usize) {
+    let pad = " ".repeat(indent);
+    match node {
+        MosaicNode::Leaf { id } => {
+            let _ = write!(out, "{}", lua_str(id));
+        }
+        MosaicNode::Split {
+            direction,
+            ratio,
+            first,
+            second,
+        } => {
+            let dir = match direction {
+                MosaicDirection::Auto => "auto",
+                MosaicDirection::Horizontal => "horizontal",
+                MosaicDirection::Vertical => "vertical",
+            };
+            let _ = writeln!(
+                out,
+                "{{ direction = \"{dir}\", ratio = {ratio:.3}, children = {{"
+            );
+            let _ = write!(out, "{}", " ".repeat(indent + 4));
+            write_mosaic_node(out, first, indent + 4);
+            let _ = writeln!(out, ",");
+            let _ = write!(out, "{}", " ".repeat(indent + 4));
+            write_mosaic_node(out, second, indent + 4);
+            let _ = writeln!(out, "\n{pad}}} }}");
+        }
+    }
 }
 
 /// Serializes `Config` into an idiomatic `egotop.lua` script that cleanly round-trips
@@ -163,11 +201,27 @@ pub fn serialize_config_to_lua(cfg: &Config) -> String {
         let _ = writeln!(out, "    user_override = {},", lua_str(u));
     }
     let _ = writeln!(out, "    message = {},", lua_str(&cfg.general.message));
-    let _ = writeln!(out, "    refresh_rate_ms = {},", cfg.general.refresh_rate_ms);
+    let _ = writeln!(
+        out,
+        "    refresh_rate_ms = {},",
+        cfg.general.refresh_rate_ms
+    );
     let _ = writeln!(out, "    animation_fps = {},", cfg.general.animation_fps);
-    let _ = writeln!(out, "    time_format = {},", lua_str(&cfg.general.time_format));
-    let _ = writeln!(out, "    date_format = {},", lua_str(&cfg.general.date_format));
-    let _ = writeln!(out, "    hide_unavailable = {},", cfg.general.hide_unavailable);
+    let _ = writeln!(
+        out,
+        "    time_format = {},",
+        lua_str(&cfg.general.time_format)
+    );
+    let _ = writeln!(
+        out,
+        "    date_format = {},",
+        lua_str(&cfg.general.date_format)
+    );
+    let _ = writeln!(
+        out,
+        "    hide_unavailable = {},",
+        cfg.general.hide_unavailable
+    );
     let _ = writeln!(
         out,
         "    view_mode = \"{}\",",
@@ -383,15 +437,86 @@ pub fn serialize_config_to_lua(cfg: &Config) -> String {
         let _ = writeln!(out, "}})\n");
     }
 
-    let _ = writeln!(out, "egotop.layout({{");
-    let _ = writeln!(out, "    padding = {},", cfg.ui.padding);
-    let _ = writeln!(out, "    gap = {},", cfg.ui.gap);
-    let _ = writeln!(out, "    min_container_width = {},", cfg.ui.min_container_width);
-    let _ = writeln!(out, "    containers = {{");
+    let _ = writeln!(out, "local registry = egotop.container_registry()");
     for c in &cfg.ui.containers {
-        write_container(&mut out, c, 8);
+        write_container(&mut out, c, 0);
     }
-    let _ = writeln!(out, "    }},");
-    let _ = writeln!(out, "}})");
+    let generated_tree;
+    let tree = if let Some(tree) = &cfg.ui.mosaic {
+        Some(tree)
+    } else {
+        let mut main: Vec<_> = cfg
+            .ui
+            .containers
+            .iter()
+            .filter(|c| c.visible && c.region == LayoutRegion::Main)
+            .map(|c| c.name.clone())
+            .collect();
+        if main.is_empty() {
+            None
+        } else {
+            let mut node = MosaicNode::Leaf {
+                id: main.pop().unwrap(),
+            };
+            while let Some(id) = main.pop() {
+                node = MosaicNode::Split {
+                    direction: MosaicDirection::Auto,
+                    ratio: 0.5,
+                    first: Box::new(MosaicNode::Leaf { id }),
+                    second: Box::new(node),
+                };
+            }
+            generated_tree = node;
+            Some(&generated_tree)
+        }
+    };
+    if let Some(tree) = tree {
+        let _ = writeln!(out, "registry:layout({{");
+        let _ = writeln!(out, "    padding = {},", cfg.ui.padding);
+        let _ = writeln!(out, "    gap = {},", cfg.ui.gap);
+        let _ = writeln!(out, "    cell_aspect = {:.3},", cfg.ui.cell_aspect);
+        match tree {
+            MosaicNode::Leaf { id } => {
+                let _ = writeln!(out, "    id = {},", lua_str(id));
+            }
+            MosaicNode::Split {
+                direction,
+                ratio,
+                first,
+                second,
+            } => {
+                let dir = match direction {
+                    MosaicDirection::Auto => "auto",
+                    MosaicDirection::Horizontal => "horizontal",
+                    MosaicDirection::Vertical => "vertical",
+                };
+                let _ = writeln!(out, "    direction = \"{dir}\",");
+                let _ = writeln!(out, "    ratio = {ratio:.3},");
+                let _ = writeln!(out, "    children = {{");
+                let _ = write!(&mut out, "        ");
+                write_mosaic_node(&mut out, first, 8);
+                let _ = writeln!(out, ",");
+                let _ = write!(&mut out, "        ");
+                write_mosaic_node(&mut out, second, 8);
+                let _ = writeln!(out, "\n    }},");
+            }
+        }
+        let _ = writeln!(out, "}})");
+    }
+    let active: Vec<_> = cfg
+        .ui
+        .active_containers
+        .as_ref()
+        .map(|v| v.clone())
+        .unwrap_or_else(|| {
+            cfg.ui
+                .containers
+                .iter()
+                .filter(|c| c.visible)
+                .map(|c| c.name.clone())
+                .collect()
+        });
+    let active = active.iter().map(|id| lua_str(id)).collect::<Vec<_>>();
+    let _ = writeln!(out, "registry:start({{ {} }})", active.join(", "));
     out
 }

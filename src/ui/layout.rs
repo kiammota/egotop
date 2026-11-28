@@ -1,6 +1,7 @@
 use crate::config::{BorderStyle, Config, UiConfig, ViewMode};
 use crate::ui::container::{
-    ContainerConfig, ContainerSize, ContainerStyle, EffectPolicy, LayoutRegion,
+    ContainerConfig, ContainerSize, ContainerStyle, EffectPolicy, LayoutRegion, MosaicDirection,
+    MosaicNode,
 };
 use ratatui::layout::Rect;
 use std::collections::BTreeMap;
@@ -48,7 +49,12 @@ impl ExclusionMask {
                 .unwrap_or(c.config.effects);
             let transparent = styles
                 .get(&c.name)
-                .map(|s| matches!(s.background, crate::ui::container::BackgroundFill::Transparent))
+                .map(|s| {
+                    matches!(
+                        s.background,
+                        crate::ui::container::BackgroundFill::Transparent
+                    )
+                })
                 .unwrap_or(c.config.transparent);
             // Transparent containers intentionally reveal the background canvas
             // across their whole rectangle; opaque containers remain isolated.
@@ -66,11 +72,7 @@ impl ExclusionMask {
     }
 }
 
-pub fn compute_dashboard_layout(
-    screen: Rect,
-    cfg: &Config,
-    view_mode: ViewMode,
-) -> ComputedLayout {
+pub fn compute_dashboard_layout(screen: Rect, cfg: &Config, view_mode: ViewMode) -> ComputedLayout {
     let mut ui = match view_mode {
         ViewMode::Dashboard => cfg.ui.clone(),
         ViewMode::Compact => {
@@ -88,16 +90,12 @@ pub fn compute_dashboard_layout(
                 gap: cfg.ui.gap,
                 min_container_width: cfg.ui.min_container_width,
                 containers: Vec::new(),
+                active_containers: None,
+                mosaic: None,
+                cell_aspect: cfg.ui.cell_aspect,
             };
-            for target_name in ["greeting", "status_spinner"] {
-                if let Some(c) = cfg
-                    .ui
-                    .containers
-                    .iter()
-                    .find(|c| c.name == target_name && c.visible)
-                {
-                    minimal.containers.push(c.clone());
-                }
+            if let Some(c) = cfg.ui.containers.iter().find(|c| c.visible) {
+                minimal.containers.push(c.clone());
             }
             minimal
         }
@@ -109,21 +107,7 @@ pub fn compute_dashboard_layout(
         ui.padding = 0;
         ui.gap = 0;
         for c in &mut ui.containers {
-            match c.region {
-                LayoutRegion::Top if c.row == Some(1) => {
-                    c.height = ContainerSize::Fixed(5);
-                    c.min_height = Some(5);
-                }
-                LayoutRegion::Bottom => {
-                    c.height = ContainerSize::Fixed(1);
-                    c.min_height = Some(1);
-                    c.border.enabled = false;
-                }
-                LayoutRegion::Main if c.row != Some(2) => {
-                    c.min_height = Some(c.min_height.unwrap_or(0).min(3));
-                }
-                _ => {}
-            }
+            c.min_height = Some(c.min_height.unwrap_or(0).min(3));
         }
     }
 
@@ -143,21 +127,16 @@ pub fn compute_dashboard_layout(
         } else if cfg.theme.border_type == BorderStyle::None {
             c.border.enabled = false;
         }
-        // Activity uses three information rows, a graph heading, and two chart
-        // rows. Reserve enough outer height for that content plus its frame.
+        // Activity's information block, chart heading, and two history graphs form one
+        // indivisible widget. Keep its full content readable by reserving the minimum in
+        // the generic layout pass, including the frame and title when present.
         if c.kind == crate::ui::container::ComponentKind::Activity
             && c.graph_style.unwrap_or(crate::config::GraphStyle::Sparkline)
                 == crate::config::GraphStyle::Sparkline
         {
             let bordered = c.border.enabled && c.border.style != Some(BorderStyle::None);
             let titled = c.border.title.as_deref().or(c.content.title.as_deref()).is_some();
-            let decoration = if bordered {
-                2
-            } else if titled {
-                1
-            } else {
-                0
-            };
+            let decoration = if bordered { 2 } else if titled { 1 } else { 0 };
             let padding = if bordered { c.padding.saturating_mul(2) } else { (c.padding.saturating_mul(2)).max(u16::from(titled)) };
             c.min_height = Some(c.min_height.unwrap_or(0).max(6u16.saturating_add(decoration).saturating_add(padding)));
         }
@@ -203,7 +182,13 @@ pub fn compute_layout(viewport: Rect, ui: &UiConfig) -> ComputedLayout {
         .containers
         .iter()
         .enumerate()
-        .filter(|(_, c)| c.visible)
+        .filter(|(_, c)| {
+            c.visible
+                && ui
+                    .active_containers
+                    .as_ref()
+                    .is_none_or(|active| active.iter().any(|id| id == &c.name))
+        })
         .collect();
     ordered.sort_by_key(|(idx, c)| (c.order, *idx));
 
@@ -276,6 +261,8 @@ pub fn compute_layout(viewport: Rect, ui: &UiConfig) -> ComputedLayout {
                 min_col_w,
                 viewport,
                 &mut out,
+                ui.mosaic.as_ref(),
+                ui.cell_aspect,
             );
         }
         band_cursor += 1;
@@ -301,6 +288,8 @@ fn place_middle_band(
     min_col_w: u16,
     viewport: Rect,
     out: &mut ComputedLayout,
+    mosaic: Option<&MosaicNode>,
+    cell_aspect: f32,
 ) {
     let mut regions: Vec<(u8, AxisSpec)> = Vec::new();
     if !left_items.is_empty() {
@@ -334,14 +323,150 @@ fn place_middle_band(
         match tag {
             0 => place_vertical_column(left_items, rect, gap, viewport, out),
             1 => {
-                let rows = group_into_rows(main_items, rect.width, gap, min_col_w);
-                let row_specs: Vec<AxisSpec> = rows.iter().map(|r| row_vertical_spec(r)).collect();
-                let row_rects = allocate_vertical_bands(rect, gap, &row_specs);
-                for (row, rrect) in rows.iter().zip(row_rects) {
-                    place_row(row, rrect, gap, viewport, out);
+                if let Some(tree) = mosaic {
+                    let available: std::collections::HashMap<&str, &ContainerConfig> =
+                        main_items.iter().map(|c| (c.name.as_str(), *c)).collect();
+                    if let Some(tree) = prune_mosaic(tree, &available) {
+                        place_mosaic_node(
+                            &tree,
+                            rect,
+                            gap,
+                            cell_aspect.clamp(0.2, 1.0),
+                            &available,
+                            viewport,
+                            out,
+                        );
+                    }
+                } else {
+                    let rows = group_into_rows(main_items, rect.width, gap, min_col_w);
+                    let row_specs: Vec<AxisSpec> =
+                        rows.iter().map(|r| row_vertical_spec(r)).collect();
+                    let row_rects = allocate_vertical_bands(rect, gap, &row_specs);
+                    for (row, rrect) in rows.iter().zip(row_rects) {
+                        place_row(row, rrect, gap, viewport, out);
+                    }
                 }
             }
             _ => place_vertical_column(right_items, rect, gap, viewport, out),
+        }
+    }
+}
+
+fn prune_mosaic(
+    tree: &MosaicNode,
+    available: &std::collections::HashMap<&str, &ContainerConfig>,
+) -> Option<MosaicNode> {
+    match tree {
+        MosaicNode::Leaf { id } => available.contains_key(id.as_str()).then(|| tree.clone()),
+        MosaicNode::Split {
+            direction,
+            ratio,
+            first,
+            second,
+        } => match (
+            prune_mosaic(first, available),
+            prune_mosaic(second, available),
+        ) {
+            (Some(first), Some(second)) => Some(MosaicNode::Split {
+                direction: *direction,
+                ratio: *ratio,
+                first: Box::new(first),
+                second: Box::new(second),
+            }),
+            (Some(only), None) | (None, Some(only)) => Some(only),
+            (None, None) => None,
+        },
+    }
+}
+
+fn place_mosaic_node(
+    tree: &MosaicNode,
+    rect: Rect,
+    gap: u16,
+    cell_aspect: f32,
+    available: &std::collections::HashMap<&str, &ContainerConfig>,
+    viewport: Rect,
+    out: &mut ComputedLayout,
+) {
+    match tree {
+        MosaicNode::Leaf { id } => {
+            if let Some(container) = available.get(id.as_str()) {
+                push_placed_container(container, rect.intersection(viewport), out);
+            }
+        }
+        MosaicNode::Split {
+            direction,
+            ratio,
+            first,
+            second,
+        } => {
+            let direction = match direction {
+                MosaicDirection::Horizontal => MosaicDirection::Horizontal,
+                MosaicDirection::Vertical => MosaicDirection::Vertical,
+                MosaicDirection::Auto => {
+                    if rect.width as f32 * cell_aspect >= rect.height as f32 {
+                        MosaicDirection::Horizontal
+                    } else {
+                        MosaicDirection::Vertical
+                    }
+                }
+            };
+            let ratio = ratio.clamp(0.05, 0.95);
+            let (first_rect, second_rect) = match direction {
+                MosaicDirection::Horizontal => {
+                    let split_gap = gap.min(rect.width.saturating_sub(2));
+                    let usable = rect.width.saturating_sub(split_gap);
+                    let first_width = ((usable as f32 * ratio).round() as u16)
+                        .clamp(1, usable.saturating_sub(1).max(1));
+                    let second_x = rect.x.saturating_add(first_width).saturating_add(split_gap);
+                    (
+                        Rect::new(rect.x, rect.y, first_width, rect.height),
+                        Rect::new(
+                            second_x,
+                            rect.y,
+                            usable.saturating_sub(first_width),
+                            rect.height,
+                        ),
+                    )
+                }
+                MosaicDirection::Vertical | MosaicDirection::Auto => {
+                    let split_gap = gap.min(rect.height.saturating_sub(2));
+                    let usable = rect.height.saturating_sub(split_gap);
+                    let first_height = ((usable as f32 * ratio).round() as u16)
+                        .clamp(1, usable.saturating_sub(1).max(1));
+                    let second_y = rect
+                        .y
+                        .saturating_add(first_height)
+                        .saturating_add(split_gap);
+                    (
+                        Rect::new(rect.x, rect.y, rect.width, first_height),
+                        Rect::new(
+                            rect.x,
+                            second_y,
+                            rect.width,
+                            usable.saturating_sub(first_height),
+                        ),
+                    )
+                }
+            };
+            place_mosaic_node(
+                first,
+                first_rect,
+                gap,
+                cell_aspect,
+                available,
+                viewport,
+                out,
+            );
+            place_mosaic_node(
+                second,
+                second_rect,
+                gap,
+                cell_aspect,
+                available,
+                viewport,
+                out,
+            );
         }
     }
 }
@@ -416,7 +541,8 @@ fn group_into_rows<'a>(
     let mut prev_row: Option<u16> = items[0].row;
 
     for &item in items {
-        if !cur_seg.is_empty() && (item.row.is_some() || prev_row.is_some()) && item.row != prev_row {
+        if !cur_seg.is_empty() && (item.row.is_some() || prev_row.is_some()) && item.row != prev_row
+        {
             segments.push(std::mem::take(&mut cur_seg));
         }
         prev_row = item.row;
@@ -429,9 +555,7 @@ fn group_into_rows<'a>(
     // Step 2: Wrap each segment cleanly left-to-right based on percentage saturation or min width.
     let mut rows: Vec<Vec<&'a ContainerConfig>> = Vec::new();
     for seg in segments {
-        let all_auto = seg
-            .iter()
-            .all(|c| matches!(c.width, ContainerSize::Auto));
+        let all_auto = seg.iter().all(|c| matches!(c.width, ContainerSize::Auto));
 
         if all_auto {
             // Balanced wrapping for pure Auto queues: compute how many fit per row, then balance evenly.
@@ -483,7 +607,9 @@ fn group_into_rows<'a>(
                     .chain(std::iter::once(&item))
                     .map(|c| c.min_width.unwrap_or(min_col_w).max(4))
                     .sum();
-                avail_width > 0 && needed_min.saturating_add(total_gap) > avail_width && next_pct.is_none()
+                avail_width > 0
+                    && needed_min.saturating_add(total_gap) > avail_width
+                    && next_pct.is_none()
             } else {
                 false
             };
@@ -621,7 +747,11 @@ fn push_placed_container(c: &ContainerConfig, outer: Rect, out: &mut ComputedLay
         .as_deref()
         .or(c.content.title.as_deref())
         .is_some_and(|t| !t.is_empty());
-    let padding = if c.kind == crate::ui::container::ComponentKind::Canvas { 0 } else { c.padding };
+    let padding = if c.kind == crate::ui::container::ComponentKind::Canvas {
+        0
+    } else {
+        c.padding
+    };
     let inner = compute_inner_rect_with_title(outer, has_border, has_title, padding);
     out.containers.push(PlacedContainer {
         name: c.name.clone(),
@@ -681,7 +811,9 @@ fn allocate_axis(total_avail: u16, gap: u16, specs: &[AxisSpec]) -> (u16, Vec<u1
         return (0, vec![0; specs.len()]);
     }
     let gap_count = specs.len().saturating_sub(1) as u16;
-    let total_gap = gap.saturating_mul(gap_count).min(total_avail.saturating_sub(specs.len().min(total_avail as usize) as u16));
+    let total_gap = gap
+        .saturating_mul(gap_count)
+        .min(total_avail.saturating_sub(specs.len().min(total_avail as usize) as u16));
     let eff_gap = if gap_count > 0 {
         total_gap / gap_count
     } else {
@@ -697,8 +829,16 @@ fn allocate_axis(total_avail: u16, gap: u16, specs: &[AxisSpec]) -> (u16, Vec<u1
     // Pass 1: compute desired Fixed and Percent lengths
     let mut desired_fixed_sum: u32 = 0;
     let mut desired = vec![0u16; specs.len()];
-    let percent_total: u32 = specs.iter().map(|s| match s.size { ContainerSize::Percent(p) => p.min(100) as u32, _ => 0 }).sum();
-    let last_percent = specs.iter().rposition(|s| matches!(s.size, ContainerSize::Percent(_)));
+    let percent_total: u32 = specs
+        .iter()
+        .map(|s| match s.size {
+            ContainerSize::Percent(p) => p.min(100) as u32,
+            _ => 0,
+        })
+        .sum();
+    let last_percent = specs
+        .iter()
+        .rposition(|s| matches!(s.size, ContainerSize::Percent(_)));
     for (idx, spec) in specs.iter().enumerate() {
         match spec.size {
             ContainerSize::Fixed(n) => {
@@ -730,7 +870,10 @@ fn allocate_axis(total_avail: u16, gap: u16, specs: &[AxisSpec]) -> (u16, Vec<u1
     // If Fixed+Percent items exceed usable space, scale them proportionally so later bands aren't starved to 0.
     if desired_fixed_sum > usable as u32 && desired_fixed_sum > 0 {
         for (idx, spec) in specs.iter().enumerate() {
-            if matches!(spec.size, ContainerSize::Fixed(_) | ContainerSize::Percent(_)) {
+            if matches!(
+                spec.size,
+                ContainerSize::Fixed(_) | ContainerSize::Percent(_)
+            ) {
                 let scaled = ((desired[idx] as u32 * usable as u32) / desired_fixed_sum) as u16;
                 let alloc = scaled.min(remaining);
                 sizes[idx] = alloc;
@@ -739,7 +882,10 @@ fn allocate_axis(total_avail: u16, gap: u16, specs: &[AxisSpec]) -> (u16, Vec<u1
         }
     } else {
         for (idx, spec) in specs.iter().enumerate() {
-            if matches!(spec.size, ContainerSize::Fixed(_) | ContainerSize::Percent(_)) {
+            if matches!(
+                spec.size,
+                ContainerSize::Fixed(_) | ContainerSize::Percent(_)
+            ) {
                 let alloc = desired[idx].min(remaining);
                 sizes[idx] = alloc;
                 remaining = remaining.saturating_sub(alloc);

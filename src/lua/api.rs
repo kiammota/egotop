@@ -5,7 +5,7 @@ use crate::ui::borders::parse_border_style;
 use crate::ui::container::{
     ComponentAnimationConfig, ComponentCategory, ComponentKind, ContainerBorderConfig,
     ContainerConfig, ContainerGradient, ContainerSize, EffectPolicy, GradientDirection,
-    InlineLuaScript, LayoutRegion,
+    InlineLuaScript, LayoutRegion, MosaicDirection, MosaicNode,
 };
 use mlua::{Function, Lua, Table, Value};
 use std::collections::HashSet;
@@ -68,6 +68,19 @@ pub fn register_egotop_api(lua: &Lua, state: Arc<Mutex<LuaConfigBundle>>) -> mlu
         )?;
     }
 
+    // egotop.header({ enabled = ..., format = "...", show_clock = ... })
+    {
+        let st = Arc::clone(&state);
+        egotop.set(
+            "header",
+            lua.create_function(move |_, tbl: Table| {
+                let mut bundle = st.lock().unwrap();
+                apply_header_config(&tbl, &mut bundle);
+                Ok(())
+            })?,
+        )?;
+    }
+
     // egotop.footer({ enabled = ..., text = ..., icon = ..., color = ... })
     {
         let st = Arc::clone(&state);
@@ -98,6 +111,9 @@ pub fn register_egotop_api(lua: &Lua, state: Arc<Mutex<LuaConfigBundle>>) -> mlu
                     gap: tbl.get::<u16>("gap").unwrap_or(1),
                     min_container_width: tbl.get::<u16>("min_container_width").unwrap_or(22),
                     containers: Vec::new(),
+                    active_containers: None,
+                    mosaic: None,
+                    cell_aspect: tbl.get::<f32>("cell_aspect").unwrap_or(0.5),
                 };
 
                 let list_tbl = if let Ok(ctbl) = tbl.get::<Table>("containers") {
@@ -125,6 +141,203 @@ pub fn register_egotop_api(lua: &Lua, state: Arc<Mutex<LuaConfigBundle>>) -> mlu
             })?,
         )?;
     }
+
+    // Registry definitions are inert. Only registry:start() selects instances for rendering.
+    {
+        let st = Arc::clone(&state);
+        egotop.set(
+            "container_registry",
+            lua.create_function(move |lua, ()| {
+                {
+                    let mut bundle = st.lock().unwrap();
+                    // Entering the registry model opts into explicit activation. Existing
+                    // definitions remain registered, but start() is the only operation that
+                    // makes them render participants.
+                    if bundle.config.ui.active_containers.is_none() {
+                        bundle.config.ui.active_containers = Some(Vec::new());
+                    }
+                }
+                let registry = lua.create_table()?;
+                let register_state = Arc::clone(&st);
+                registry.set(
+                    "register",
+                    lua.create_function(move |_, (_registry, id, def): (Table, String, Table)| {
+                        if id.trim().is_empty() {
+                            return Err(mlua::Error::RuntimeError(
+                                "Container ID cannot be empty".into(),
+                            ));
+                        }
+                        def.set("id", id.as_str())?;
+                        let mut bundle = register_state.lock().unwrap();
+                        if bundle.config.ui.containers.iter().any(|c| c.name == id) {
+                            return Err(mlua::Error::RuntimeError(format!(
+                                "Container '{id}' is already registered"
+                            )));
+                        }
+                        let container =
+                            parse_container_table(&def, bundle.config.ui.containers.len())?;
+                        bundle.config.ui.containers.push(container);
+                        Ok(id)
+                    })?,
+                )?;
+
+                let layout_state = Arc::clone(&st);
+                registry.set(
+                    "layout",
+                    lua.create_function(move |_, (_registry, tree): (Table, Table)| {
+                        let gap = tree.get::<u16>("gap").ok();
+                        let padding = tree.get::<u16>("padding").ok();
+                        let cell_aspect = tree.get::<f32>("cell_aspect").ok();
+                        let default_ratio = tree
+                            .get::<f32>("default_ratio")
+                            .unwrap_or(0.5)
+                            .clamp(0.05, 0.95);
+                        let default_direction = parse_mosaic_direction(
+                            tree.get::<String>("split")
+                                .or_else(|_| tree.get::<String>("direction"))
+                                .unwrap_or_else(|_| "auto".into())
+                                .as_str(),
+                        );
+                        let node = parse_mosaic_node(
+                            Value::Table(tree.clone()),
+                            default_direction,
+                            default_ratio,
+                        )?;
+                        let mut ids = Vec::new();
+                        node.collect_ids(&mut ids);
+                        let mut seen = HashSet::new();
+                        if ids.iter().any(|id| !seen.insert(id.clone())) {
+                            return Err(mlua::Error::RuntimeError(
+                                "Mosaic layout contains a duplicate container ID".into(),
+                            ));
+                        }
+                        let mut bundle = layout_state.lock().unwrap();
+                        for id in &ids {
+                            if !bundle.config.ui.containers.iter().any(|c| c.name == *id) {
+                                return Err(mlua::Error::RuntimeError(format!(
+                                    "Mosaic references unregistered container '{id}'"
+                                )));
+                            }
+                        }
+                        if let Some(gap) = gap {
+                            bundle.config.ui.gap = gap;
+                        }
+                        if let Some(padding) = padding {
+                            bundle.config.ui.padding = padding;
+                        }
+                        if let Some(aspect) = cell_aspect {
+                            bundle.config.ui.cell_aspect = aspect.clamp(0.2, 1.0);
+                        }
+                        bundle.config.ui.mosaic = Some(node);
+                        Ok(())
+                    })?,
+                )?;
+
+                let start_state = Arc::clone(&st);
+                registry.set(
+                    "start",
+                    lua.create_function(move |_, (_registry, names): (Table, Table)| {
+                        let active = names
+                            .sequence_values::<String>()
+                            .collect::<mlua::Result<Vec<_>>>()?;
+                        let mut seen = HashSet::new();
+                        if active.iter().any(|id| !seen.insert(id.clone())) {
+                            return Err(mlua::Error::RuntimeError(
+                                "Container start list contains a duplicate ID".into(),
+                            ));
+                        }
+                        let mut bundle = start_state.lock().unwrap();
+                        for id in &active {
+                            if !bundle.config.ui.containers.iter().any(|c| c.name == *id) {
+                                return Err(mlua::Error::RuntimeError(format!(
+                                    "Cannot start unregistered container '{id}'"
+                                )));
+                            }
+                        }
+                        bundle.config.ui.active_containers = Some(active);
+                        Ok(())
+                    })?,
+                )?;
+                Ok(registry)
+            })?,
+        )?;
+    }
+
+    // Small declarative constructors keep component definitions free of renderer internals.
+    egotop.set(
+        "mosaic",
+        lua.create_function(|lua, tbl: Table| {
+            let dir = tbl
+                .get::<String>("split")
+                .or_else(|_| tbl.get::<String>("direction"))
+                .unwrap_or_else(|_| "auto".into());
+            let ratio = tbl
+                .get::<f32>("default_ratio")
+                .unwrap_or(0.5)
+                .clamp(0.05, 0.95);
+            if let Ok(ids) = tbl.get::<Table>("containers") {
+                let names = ids
+                    .sequence_values::<String>()
+                    .collect::<mlua::Result<Vec<_>>>()?;
+                if names.is_empty() {
+                    return Err(mlua::Error::RuntimeError(
+                        "egotop.mosaic needs at least one container".into(),
+                    ));
+                }
+                if names.len() == 1 {
+                    tbl.set("id", names[0].as_str())?;
+                } else {
+                    let children = build_mosaic_chain(lua, &names, &dir, ratio)?;
+                    tbl.set("children", children)?;
+                }
+            }
+            tbl.set("__egotop_mosaic", true)?;
+            Ok(tbl)
+        })?,
+    )?;
+    egotop.set(
+        "canvas",
+        lua.create_function(|lua, script: String| {
+            let t = lua.create_table()?;
+            t.set("kind", "canvas")?;
+            t.set("script", script)?;
+            Ok(t)
+        })?,
+    )?;
+    egotop.set(
+        "telemetry",
+        lua.create_function(|lua, fields: Table| {
+            let t = lua.create_table()?;
+            t.set("kind", "telemetry")?;
+            t.set("fields", fields)?;
+            Ok(t)
+        })?,
+    )?;
+    egotop.set(
+        "distro_logo",
+        lua.create_function(|lua, ()| {
+            let t = lua.create_table()?;
+            t.set("kind", "text")?;
+            t.set("text", "    /\\\n   /__\\")?;
+            Ok(t)
+        })?,
+    )?;
+    egotop.set(
+        "options",
+        lua.create_function(|lua, options: Table| {
+            let mut lines = Vec::new();
+            for item in options.sequence_values::<Table>() {
+                let item = item?;
+                let label = item.get::<String>("label").unwrap_or_default();
+                let cmd = item.get::<String>("cmd").unwrap_or_default();
+                lines.push(format!("{label:<12} {cmd}"));
+            }
+            let t = lua.create_table()?;
+            t.set("kind", "text")?;
+            t.set("text", lines.join("\n"))?;
+            Ok(t)
+        })?,
+    )?;
 
     // egotop.container_styles({ [name] = { background = ..., foreground = ..., ... } })
     {
@@ -162,8 +375,127 @@ pub fn register_egotop_api(lua: &Lua, state: Arc<Mutex<LuaConfigBundle>>) -> mlu
         })?,
     )?;
 
+    // Live system metrics — data only; presentation stays in Lua
+    crate::lua::metrics::register_sys_api(lua, &egotop)?;
+
     lua.globals().set("egotop", egotop)?;
     Ok(())
+}
+
+fn parse_mosaic_direction(value: &str) -> MosaicDirection {
+    match value.trim().to_ascii_lowercase().as_str() {
+        "horizontal" | "h" => MosaicDirection::Horizontal,
+        "vertical" | "v" => MosaicDirection::Vertical,
+        _ => MosaicDirection::Auto,
+    }
+}
+
+fn parse_mosaic_node(
+    value: Value,
+    default_direction: MosaicDirection,
+    default_ratio: f32,
+) -> mlua::Result<MosaicNode> {
+    match value {
+        Value::String(id) => Ok(MosaicNode::Leaf {
+            id: id.to_string_lossy().to_string(),
+        }),
+        Value::Table(tbl) => {
+            if let Ok(id) = tbl.get::<String>("id") {
+                return Ok(MosaicNode::Leaf { id });
+            }
+            let children = tbl.get::<Table>("children").map_err(|_| {
+                mlua::Error::RuntimeError("Mosaic split requires two children".into())
+            })?;
+            let values = children
+                .sequence_values::<Value>()
+                .collect::<mlua::Result<Vec<_>>>()?;
+            if values.is_empty() {
+                return Err(mlua::Error::RuntimeError(
+                    "Mosaic layout requires at least one child".into(),
+                ));
+            }
+            if values.len() == 1 {
+                return parse_mosaic_node(values[0].clone(), default_direction, default_ratio);
+            }
+            if values.len() == 2 {
+                let direction = tbl
+                    .get::<String>("direction")
+                    .or_else(|_| tbl.get::<String>("split"))
+                    .map(|d| parse_mosaic_direction(&d))
+                    .unwrap_or(default_direction);
+                let ratio = tbl
+                    .get::<f32>("ratio")
+                    .unwrap_or(default_ratio)
+                    .clamp(0.05, 0.95);
+                return Ok(MosaicNode::Split {
+                    direction,
+                    ratio,
+                    first: Box::new(parse_mosaic_node(
+                        values[0].clone(),
+                        default_direction,
+                        default_ratio,
+                    )?),
+                    second: Box::new(parse_mosaic_node(
+                        values[1].clone(),
+                        default_direction,
+                        default_ratio,
+                    )?),
+                });
+            }
+            let direction = tbl
+                .get::<String>("direction")
+                .or_else(|_| tbl.get::<String>("split"))
+                .map(|d| parse_mosaic_direction(&d))
+                .unwrap_or(default_direction);
+            let ratio = tbl
+                .get::<f32>("ratio")
+                .unwrap_or(default_ratio)
+                .clamp(0.05, 0.95);
+            // Longer child lists are convenient declarative shorthand. Fold them into a
+            // balanced binary tree here so Lua never handles terminal geometry or tree math.
+            let mut nodes = values
+                .into_iter()
+                .map(|v| parse_mosaic_node(v, default_direction, default_ratio))
+                .collect::<mlua::Result<Vec<_>>>()?;
+            let mut node = nodes.pop().expect("at least two children");
+            while let Some(first) = nodes.pop() {
+                node = MosaicNode::Split {
+                    direction,
+                    ratio,
+                    first: Box::new(first),
+                    second: Box::new(node),
+                };
+            }
+            Ok(node)
+        }
+        _ => Err(mlua::Error::RuntimeError(
+            "Mosaic children must be container IDs or split tables".into(),
+        )),
+    }
+}
+
+fn build_mosaic_chain(
+    lua: &Lua,
+    ids: &[String],
+    direction: &str,
+    ratio: f32,
+) -> mlua::Result<Table> {
+    if ids.len() == 1 {
+        let leaf = lua.create_table()?;
+        leaf.set("id", ids[0].as_str())?;
+        return Ok(leaf);
+    }
+    let first = lua.create_table()?;
+    first.set("id", ids[0].as_str())?;
+    let second = build_mosaic_chain(lua, &ids[1..], direction, ratio)?;
+    let children = lua.create_table()?;
+    children.set(1, first)?;
+    children.set(2, second)?;
+    let split = lua.create_table()?;
+    split.set("direction", direction)?;
+    split.set("ratio", ratio)?;
+    split.set("children", children)?;
+    Ok(split)
 }
 
 fn apply_general_config(tbl: &Table, bundle: &mut LuaConfigBundle) {
@@ -230,7 +562,11 @@ fn apply_general_config(tbl: &Table, bundle: &mut LuaConfigBundle) {
 }
 
 fn apply_wait_config(tbl: &Table, bundle: &mut LuaConfigBundle) {
-    let enabled = tbl.get::<Option<bool>>("enabled").ok().flatten().unwrap_or(true);
+    let enabled = tbl
+        .get::<Option<bool>>("enabled")
+        .ok()
+        .flatten()
+        .unwrap_or(true);
     bundle.config.init.wait_for_input = enabled;
     if let Ok(msg) = tbl.get::<String>("message") {
         bundle.config.init.message = msg;
@@ -305,7 +641,11 @@ pub fn apply_theme_table(tbl: &Table, cfg: &mut ThemeConfig) {
     if let Ok(v) = tbl.get::<String>("name") {
         cfg.name = v;
     }
-    if let Some(v) = tbl.get::<Option<bool>>("background_transparent").ok().flatten() {
+    if let Some(v) = tbl
+        .get::<Option<bool>>("background_transparent")
+        .ok()
+        .flatten()
+    {
         cfg.background_transparent = v;
     }
     if let Ok(v) = tbl.get::<String>("background") {
@@ -478,6 +818,28 @@ fn apply_background_config(tbl: &Table, bundle: &mut LuaConfigBundle) {
     }
 }
 
+fn apply_header_config(tbl: &Table, bundle: &mut LuaConfigBundle) {
+    let h = &mut bundle.config.header;
+    if let Some(v) = tbl.get::<Option<bool>>("enabled").ok().flatten() {
+        h.enabled = v;
+    }
+    if let Some(v) = tbl.get::<Option<bool>>("show_clock").ok().flatten() {
+        h.show_clock = v;
+    }
+    if let Some(v) = tbl.get::<Option<bool>>("show_date").ok().flatten() {
+        h.show_date = v;
+    }
+    if let Some(v) = tbl.get::<Option<bool>>("show_indicators").ok().flatten() {
+        h.show_indicators = v;
+    }
+    if let Some(v) = tbl.get::<Option<bool>>("show_fps").ok().flatten() {
+        h.show_fps = v;
+    }
+    if let Ok(v) = tbl.get::<Option<String>>("format") {
+        h.format = v;
+    }
+}
+
 fn apply_footer_config(tbl: &Table, bundle: &mut LuaConfigBundle) {
     let f = &mut bundle.config.footer;
     if let Some(v) = tbl.get::<Option<bool>>("enabled").ok().flatten() {
@@ -516,7 +878,8 @@ fn parse_size(val: Value) -> ContainerSize {
                 ContainerSize::Auto
             } else if txt == "fill" {
                 ContainerSize::Fill(1)
-            } else if let Some(inner) = txt.strip_prefix("fill(").and_then(|v| v.strip_suffix(')')) {
+            } else if let Some(inner) = txt.strip_prefix("fill(").and_then(|v| v.strip_suffix(')'))
+            {
                 let w = inner.trim().parse::<u16>().unwrap_or(1).max(1);
                 ContainerSize::Fill(w)
             } else if let Some(pct) = txt
@@ -637,8 +1000,8 @@ fn parse_container_table(tbl: &Table, index: usize) -> mlua::Result<ContainerCon
 
     let mut c = ContainerConfig::default();
     c.name = tbl
-        .get::<String>("name")
-        .or_else(|_| tbl.get::<String>("id"))
+        .get::<String>("id")
+        .or_else(|_| tbl.get::<String>("name"))
         .unwrap_or_else(|_| format!("container_{}", index + 1));
     c.description = tbl.get::<String>("description").unwrap_or_default();
 
@@ -724,7 +1087,10 @@ fn parse_container_table(tbl: &Table, index: usize) -> mlua::Result<ContainerCon
             _ => ComponentCategory::Dynamic,
         };
     }
-    if let Ok(kind_str) = tbl.get::<String>("kind").or_else(|_| tbl.get::<String>("type")) {
+    if let Ok(kind_str) = tbl
+        .get::<String>("kind")
+        .or_else(|_| tbl.get::<String>("type"))
+    {
         c.kind = parse_component_kind(&kind_str);
         if !has_explicit_cat {
             c.category = c.kind.expected_category();
@@ -757,6 +1123,9 @@ fn parse_container_table(tbl: &Table, index: usize) -> mlua::Result<ContainerCon
         if !vec.is_empty() {
             c.content.fields = Some(vec);
         }
+    }
+    if let Ok(content) = tbl.get::<Table>("content") {
+        parse_content_declaration(&content, &mut c)?;
     }
     if let Ok(anim_str) = tbl.get::<String>("animation") {
         c.content.script = Some(anim_str.clone());
@@ -821,11 +1190,60 @@ fn parse_container_table(tbl: &Table, index: usize) -> mlua::Result<ContainerCon
     Ok(c)
 }
 
+fn parse_content_declaration(content: &Table, container: &mut ContainerConfig) -> mlua::Result<()> {
+    if content.raw_len() > 0 {
+        let mut blocks = Vec::new();
+        for block in content.sequence_values::<Table>() {
+            let block = block?;
+            let kind = block
+                .get::<String>("kind")
+                .or_else(|_| block.get::<String>("type"))
+                .unwrap_or_else(|_| "text".into());
+            if kind.eq_ignore_ascii_case("telemetry") || kind.eq_ignore_ascii_case("canvas") {
+                return Err(mlua::Error::RuntimeError(
+                    "Container content lists currently compose static text blocks; use telemetry or canvas as the single content value".into(),
+                ));
+            }
+            if let Ok(text) = block.get::<String>("text") {
+                blocks.push(text);
+            }
+        }
+        container.kind = ComponentKind::Text;
+        container.category = ComponentCategory::Static;
+        if !blocks.is_empty() {
+            container.content.text = Some(blocks.join("\n"));
+        }
+        return Ok(());
+    }
+
+    let kind = content
+        .get::<String>("kind")
+        .or_else(|_| content.get::<String>("type"));
+    if let Ok(kind) = kind {
+        container.kind = parse_component_kind(&kind);
+        container.category = container.kind.expected_category();
+    }
+    if let Ok(text) = content.get::<String>("text") {
+        container.content.text = Some(text);
+    }
+    if let Ok(script) = content.get::<String>("script") {
+        container.content.script = Some(script);
+    }
+    if let Ok(fields) = content.get::<Table>("fields") {
+        let fields = fields
+            .sequence_values::<String>()
+            .collect::<mlua::Result<Vec<_>>>()?;
+        container.content.fields = Some(fields);
+    }
+    Ok(())
+}
+
 fn parse_component_kind(raw: &str) -> ComponentKind {
     match raw.trim().to_ascii_lowercase().as_str() {
         "header" => ComponentKind::Header,
         "greeting" => ComponentKind::Greeting,
         "system" => ComponentKind::System,
+        "telemetry" => ComponentKind::Telemetry,
         "hardware" => ComponentKind::Hardware,
         "environment" => ComponentKind::Environment,
         "terminal" => ComponentKind::Terminal,

@@ -10,7 +10,7 @@ use std::time::Instant;
 pub use hardware::{CpuSnapshot, DiskInfo, GpuInfo, HardwareInfo, MemorySnapshot};
 pub use os::{DisplayInfo, OsInfo};
 pub use session::SessionInfo;
-pub use uptime::ActivityInfo;
+pub use uptime::{ActivityInfo, format_uptime};
 
 const HISTORY_CAPACITY: usize = 60;
 

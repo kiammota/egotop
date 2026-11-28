@@ -91,26 +91,6 @@ impl AnimationCatalog {
             by_id.insert(entry.id.to_ascii_lowercase(), entry);
         }
 
-        if let Some(template_pkg) = by_id.get("none").map(|e| e.package.clone()) {
-            for lua_name in crate::lua::list_lua_animations() {
-                let key = lua_name.to_ascii_lowercase();
-                by_id.entry(key).or_insert_with(|| {
-                    let mut pkg = template_pkg.clone();
-                    pkg.definition.name = lua_name.clone();
-                    pkg.definition.display_name = Some(lua_name.clone());
-                    pkg.definition.description =
-                        Some(format!("Lua animation module 'animations.{lua_name}'"));
-                    AnimationCatalogEntry {
-                        id: lua_name.clone(),
-                        display_name: lua_name.clone(),
-                        description: format!("Lua animation module 'animations.{lua_name}'"),
-                        is_community: true,
-                        package: pkg,
-                    }
-                });
-            }
-        }
-
         Self {
             entries: by_id.into_values().collect(),
         }
@@ -141,6 +121,15 @@ impl AnimationCatalog {
             .next()
             .expect("at least one bundled animation exists")
     }
+
+    /// Scene/composite packages are user-playable animations. Transition packages stay
+    /// available to the intro lifecycle, but do not appear as independent `:animation` items.
+    pub fn user_entries(&self) -> impl Iterator<Item = &AnimationCatalogEntry> {
+        self.entries.iter().filter(|entry| {
+            entry.package.definition.mode != crate::config::AnimationRenderMode::Transition
+        })
+    }
+
 }
 
 fn catalog_entry_from_package(pkg: AnimationPackage, is_community: bool) -> AnimationCatalogEntry {
@@ -475,7 +464,15 @@ impl TransitionPlayer {
                     apply_matrix_scramble(buf, area, eased, chars, theme, self.truecolor);
                 }
                 DeclarativeStepEffect::Flash => {
-                    apply_flash(buf, area, eased, theme, accent, track.intensity, self.truecolor);
+                    apply_flash(
+                        buf,
+                        area,
+                        eased,
+                        theme,
+                        accent,
+                        track.intensity,
+                        self.truecolor,
+                    );
                 }
                 DeclarativeStepEffect::CursorExpand => {
                     apply_cursor_expand(buf, area, self.origin, eased, theme, self.truecolor);
@@ -599,13 +596,7 @@ fn apply_fade(buf: &mut Buffer, area: Rect, alpha: f32, theme: &Theme, truecolor
     }
 }
 
-fn apply_slide(
-    buf: &mut Buffer,
-    area: Rect,
-    eased: f32,
-    direction: StepDirection,
-    theme: &Theme,
-) {
+fn apply_slide(buf: &mut Buffer, area: Rect, eased: f32, direction: StepDirection, theme: &Theme) {
     let shift_x = ((area.width as f32) * (1.0 - eased)).round() as u16;
     let shift_y = ((area.height as f32) * (1.0 - eased)).round() as u16;
 
@@ -677,8 +668,8 @@ fn apply_matrix_scramble(
                     continue;
                 }
                 if rel_y < reveal_rows + 2.0 {
-                    let hash =
-                        ((x as usize) * 31 + (y as usize) * 17 + (t * 97.0) as usize) % glyphs.len();
+                    let hash = ((x as usize) * 31 + (y as usize) * 17 + (t * 97.0) as usize)
+                        % glyphs.len();
                     cell.set_char(glyphs[hash]).set_fg(color);
                 } else {
                     cell.set_char(' ');
@@ -699,8 +690,12 @@ fn apply_cursor_expand(
     let eased = crate::config::EasingKind::EaseOut.apply(t);
     let (ox, oy) = origin.unwrap_or((area.x + area.width / 2, area.y + area.height / 2));
 
-    let max_dx = ox.abs_diff(area.x).max(ox.abs_diff(area.right().saturating_sub(1))) as f32;
-    let max_dy = oy.abs_diff(area.y).max(oy.abs_diff(area.bottom().saturating_sub(1))) as f32;
+    let max_dx = ox
+        .abs_diff(area.x)
+        .max(ox.abs_diff(area.right().saturating_sub(1))) as f32;
+    let max_dy = oy
+        .abs_diff(area.y)
+        .max(oy.abs_diff(area.bottom().saturating_sub(1))) as f32;
     let max_radius = (max_dx * max_dx + (max_dy * 2.0) * (max_dy * 2.0))
         .sqrt()
         .max(1.0);
@@ -737,7 +732,8 @@ fn apply_flash(
     let flash_color = color_override
         .map(|c| parse_color(c, theme.primary))
         .unwrap_or(theme.primary);
-    let strength = ((1.0 - (t * 2.0 - 1.0).abs()).clamp(0.0, 1.0) * 0.65 * intensity).clamp(0.0, 1.0);
+    let strength =
+        ((1.0 - (t * 2.0 - 1.0).abs()).clamp(0.0, 1.0) * 0.65 * intensity).clamp(0.0, 1.0);
     for y in area.top()..area.bottom() {
         for x in area.left()..area.right() {
             if let Some(cell) = buf.cell_mut((x, y)) {

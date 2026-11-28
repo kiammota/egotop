@@ -40,7 +40,6 @@ pub enum ContainerCommand {
 pub enum AnimationAction {
     OpenPicker,
     Play,
-    SetStartup,
     Pause,
     Resume,
     Stop,
@@ -237,16 +236,10 @@ fn parse_animation_command(args: &[&str]) -> Result<ParsedCommand, String> {
             })
         }
         "set" => {
-            let Some(name) = args.get(1) else {
-                return Err("Usage: :animation set <name>".to_string());
-            };
-            Ok(ParsedCommand::Animation {
-                action: AnimationAction::SetStartup,
-                name: Some((*name).to_string()),
-            })
+            Err("Startup transitions belong to :intro; use :intro <name>".to_string())
         }
         name => Ok(ParsedCommand::Animation {
-            action: AnimationAction::SetStartup,
+            action: AnimationAction::Play,
             name: Some(name.to_string()),
         }),
     }
