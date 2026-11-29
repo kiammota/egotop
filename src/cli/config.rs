@@ -1,7 +1,5 @@
 use crate::animation::AnimationCatalog;
-use crate::config::{
-    Config, default_config_path, load_all_themes, load_from_path, paths,
-};
+use crate::config::{Config, default_config_path, load_all_themes, load_from_path, paths};
 use crate::runtime::pipeline::builtin_themes_lookup;
 use crate::runtime::{
     Diagnostic, DiagnosticSeverity, ResourceKind, ResourceRegistry, ValidationContext,
@@ -60,7 +58,15 @@ fn summary_command(config_override: Option<&Path>) -> Result<i32> {
         .collect();
 
     println!("egotop configuration summary");
-    println!("  path:              {} ({})", path.display(), if from_disk { "file" } else { "defaults; file not created yet" });
+    println!(
+        "  path:              {} ({})",
+        path.display(),
+        if from_disk {
+            "file"
+        } else {
+            "defaults; file not created yet"
+        }
+    );
     println!("  name:              {}", cfg.general.name);
     println!("  theme:             {}", cfg.theme.name);
     println!("  border_type:       {}", cfg.theme.border_type.label());
@@ -73,7 +79,10 @@ fn summary_command(config_override: Option<&Path>) -> Result<i32> {
         cfg.background.enabled,
         cfg.general.animation_fps
     );
-    println!("  font / logo_font:  {} / {}", cfg.typography.font, cfg.typography.logo_font);
+    println!(
+        "  font / logo_font:  {} / {}",
+        cfg.typography.font, cfg.typography.logo_font
+    );
     println!(
         "  components ({}):   {}",
         enabled_components.len(),
@@ -99,12 +108,14 @@ fn show_command(config_override: Option<&Path>) -> Result<i32> {
     };
 
     if path.extension().and_then(|e| e.to_str()) == Some("toml") {
-        let serialized = toml::to_string_pretty(&cfg).context("failed to serialize configuration")?;
+        let serialized =
+            toml::to_string_pretty(&cfg).context("failed to serialize configuration")?;
         print!("{serialized}");
     } else {
         print!(
             "{}",
             crate::lua::serialize_config_to_lua(&cfg)
+                .map_err(anyhow::Error::msg)
                 .context("failed to serialize Lua configuration")?
         );
     }
@@ -120,7 +131,10 @@ fn path_command(config_override: Option<&Path>) -> Result<i32> {
 pub fn validate_command(config_override: Option<&Path>) -> Result<i32> {
     let path = resolve_config_path(config_override);
     if !path.exists() {
-        eprintln!("Validation failed: configuration file '{}' does not exist.", path.display());
+        eprintln!(
+            "Validation failed: configuration file '{}' does not exist.",
+            path.display()
+        );
         return Ok(1);
     }
 
