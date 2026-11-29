@@ -11,28 +11,54 @@ use mlua::{Function, Lua, LuaSerdeExt, Table, Value};
 use std::collections::HashSet;
 use std::sync::{Arc, Mutex};
 
+fn set_restored_config(
+    bundle: &mut LuaConfigBundle,
+    config: crate::config::Config,
+) -> mlua::Result<()> {
+    config.validate().map_err(|error| {
+        mlua::Error::RuntimeError(format!("Invalid saved configuration: {error}"))
+    })?;
+    bundle.theme_config = config.theme.clone();
+    bundle.theme = crate::ui::theme::Theme::from_config(&config.theme);
+    bundle.wait_animation = (!config.general.startup_animation.is_empty())
+        .then(|| config.general.startup_animation.clone());
+    bundle.effect_specs = config.background.lua_effects.clone();
+    bundle.config = config;
+    Ok(())
+}
+
 pub fn register_egotop_api(lua: &Lua, state: Arc<Mutex<LuaConfigBundle>>) -> mlua::Result<()> {
     let egotop = lua.create_table()?;
 
-    // Restores the complete Config schema emitted by :write. Keep this separate from the
-    // ergonomic setup APIs, whose partial-update semantics are intended for user Lua files.
+    // Backward-compatible table restore for configurations written by earlier versions.
     {
         let st = Arc::clone(&state);
         egotop.set(
             "restore_config",
             lua.create_function(move |lua, tbl: Table| {
                 let config: crate::config::Config = lua.from_value(Value::Table(tbl))?;
-                config.validate().map_err(|error| {
-                    mlua::Error::RuntimeError(format!("Invalid saved configuration: {error}"))
-                })?;
                 let mut bundle = st.lock().unwrap();
-                bundle.theme_config = config.theme.clone();
-                bundle.theme = crate::ui::theme::Theme::from_config(&config.theme);
-                bundle.wait_animation = (!config.general.startup_animation.is_empty())
-                    .then(|| config.general.startup_animation.clone());
-                bundle.effect_specs = config.background.lua_effects.clone();
-                bundle.config = config;
-                Ok(())
+                set_restored_config(&mut bundle, config)
+            })?,
+        )?;
+    }
+
+    // :write uses a JSON string rather than a Lua table so explicit null/None values are
+    // preserved. Lua tables cannot retain nil-valued keys, which otherwise turns a configured
+    // Option::None into an omitted field and can silently restore a non-empty serde default.
+    {
+        let st = Arc::clone(&state);
+        egotop.set(
+            "restore_config_json",
+            lua.create_function(move |_, json: String| {
+                let config: crate::config::Config =
+                    serde_json::from_str(&json).map_err(|error| {
+                        mlua::Error::RuntimeError(format!(
+                            "Invalid saved configuration JSON: {error}"
+                        ))
+                    })?;
+                let mut bundle = st.lock().unwrap();
+                set_restored_config(&mut bundle, config)
             })?,
         )?;
     }

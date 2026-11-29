@@ -41,7 +41,11 @@ impl ExclusionMask {
     /// overlays and transition effects. Background transparency is handled separately.
     pub fn all_containers(layout: &ComputedLayout) -> Self {
         Self {
-            rects: layout.containers.iter().map(|container| container.outer_rect).collect(),
+            rects: layout
+                .containers
+                .iter()
+                .map(|container| container.outer_rect)
+                .collect(),
         }
     }
 
@@ -58,9 +62,7 @@ impl ExclusionMask {
             let transparent = match styles.get(&c.name).map(|style| &style.background) {
                 Some(crate::ui::container::BackgroundFill::Transparent) => true,
                 Some(crate::ui::container::BackgroundFill::Solid(_)) => false,
-                Some(crate::ui::container::BackgroundFill::Inherit) | None => {
-                    c.config.transparent
-                }
+                Some(crate::ui::container::BackgroundFill::Inherit) | None => c.config.transparent,
             };
             // Transparent containers intentionally reveal the background canvas
             // across their whole rectangle; opaque containers remain isolated.
@@ -141,7 +143,8 @@ pub fn compute_dashboard_layout(screen: Rect, cfg: &Config, view_mode: ViewMode)
         // indivisible widget. Keep its full content readable by reserving the minimum in
         // the generic layout pass, including the frame and title when present.
         if c.kind == crate::ui::container::ComponentKind::Activity
-            && c.graph_style.unwrap_or(crate::config::GraphStyle::Sparkline)
+            && c.graph_style
+                .unwrap_or(crate::config::GraphStyle::Sparkline)
                 == crate::config::GraphStyle::Sparkline
         {
             // Reserve the same widget geometry regardless of whether its border is drawn.
@@ -394,6 +397,31 @@ fn prune_mosaic(
     }
 }
 
+const MOSAIC_SEARCH_BUDGET: usize = 1024;
+const MOSAIC_FALLBACK_SEARCH_BUDGET: usize = 1024;
+const MOSAIC_FALLBACK_SUBTREE_BUDGET: usize = 64;
+const MAX_MOSAIC_SPLIT_CANDIDATES: usize = 8;
+
+#[derive(Debug, Clone, Copy)]
+struct MosaicSearchBudget {
+    remaining: usize,
+}
+
+impl MosaicSearchBudget {
+    fn new(limit: usize) -> Self {
+        Self { remaining: limit }
+    }
+
+    fn consume(&mut self) -> bool {
+        if self.remaining == 0 {
+            return false;
+        }
+        self.remaining -= 1;
+        true
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
 fn place_mosaic_node(
     tree: &MosaicNode,
     rect: Rect,
@@ -404,6 +432,7 @@ fn place_mosaic_node(
     viewport: Rect,
     out: &mut ComputedLayout,
 ) {
+    let mut search_budget = MosaicSearchBudget::new(MOSAIC_SEARCH_BUDGET);
     let placements = try_mosaic_layout(
         tree,
         rect,
@@ -411,11 +440,21 @@ fn place_mosaic_node(
         cell_aspect,
         available,
         min_container_width,
+        &mut search_budget,
     )
     .unwrap_or_else(|| {
-        // If the complete tree cannot fit, keep the largest usable branch in the full region.
-        // This avoids rendering sliver-sized panels merely to preserve every leaf.
-        fallback_mosaic_layout(tree, rect, gap, cell_aspect, available, min_container_width)
+        // A failed full-tree search must not make the first frame stall. Fallback gets
+        // its own small, shared budget and keeps the largest branches that still fit.
+        let mut fallback_budget = MosaicSearchBudget::new(MOSAIC_FALLBACK_SEARCH_BUDGET);
+        fallback_mosaic_layout(
+            tree,
+            rect,
+            gap,
+            cell_aspect,
+            available,
+            min_container_width,
+            &mut fallback_budget,
+        )
     });
 
     for (id, panel_rect) in placements {
@@ -435,8 +474,9 @@ fn try_mosaic_layout(
     cell_aspect: f32,
     available: &std::collections::HashMap<&str, &ContainerConfig>,
     min_container_width: u16,
+    budget: &mut MosaicSearchBudget,
 ) -> Option<Vec<(String, Rect)>> {
-    if rect.width == 0 || rect.height == 0 {
+    if rect.width == 0 || rect.height == 0 || !budget.consume() {
         return None;
     }
 
@@ -445,8 +485,7 @@ fn try_mosaic_layout(
             let container = available.get(id.as_str())?;
             let min_width = container.min_width.unwrap_or(min_container_width).max(1);
             let min_height = container.min_height.unwrap_or(4).max(1);
-            (rect.width >= min_width && rect.height >= min_height)
-                .then(|| vec![(id.clone(), rect)])
+            (rect.width >= min_width && rect.height >= min_height).then(|| vec![(id.clone(), rect)])
         }
         MosaicNode::Split {
             direction,
@@ -476,18 +515,20 @@ fn try_mosaic_layout(
                 } else {
                     rect.height
                 };
-                // Keep the configured gap exact. If it cannot fit with two non-empty cells,
-                // this split is not viable and fallback chooses a larger branch instead.
                 if total <= gap.saturating_add(1) {
                     continue;
                 }
+
                 let usable = total - gap;
-                if usable < 2 {
+                let min_first = minimum_mosaic_extent(first, axis, available, min_container_width);
+                let min_second =
+                    minimum_mosaic_extent(second, axis, available, min_container_width);
+                if min_first.saturating_add(min_second) > usable {
                     continue;
                 }
+
                 let target = ((usable as f32) * ratio.clamp(0.05, 0.95)).round() as u16;
-                let mut candidates: Vec<u16> = (1..usable).collect();
-                candidates.sort_by_key(|size| size.abs_diff(target));
+                let candidates = mosaic_split_candidates(usable, target, min_first, min_second);
 
                 for first_size in candidates {
                     let second_size = usable - first_size;
@@ -513,32 +554,113 @@ fn try_mosaic_layout(
                         )
                     };
 
-                    if let (Some(mut first_layout), Some(second_layout)) = (
-                        try_mosaic_layout(
-                            first,
-                            first_rect,
-                            gap,
-                            cell_aspect,
-                            available,
-                            min_container_width,
-                        ),
-                        try_mosaic_layout(
-                            second,
-                            second_rect,
-                            gap,
-                            cell_aspect,
-                            available,
-                            min_container_width,
-                        ),
-                    ) {
-                        first_layout.extend(second_layout);
-                        return Some(first_layout);
-                    }
+                    // Search the first branch before spending work on the second. The old
+                    // tuple expression evaluated both recursively even when the first failed.
+                    let Some(mut first_layout) = try_mosaic_layout(
+                        first,
+                        first_rect,
+                        gap,
+                        cell_aspect,
+                        available,
+                        min_container_width,
+                        budget,
+                    ) else {
+                        if budget.remaining == 0 {
+                            return None;
+                        }
+                        continue;
+                    };
+                    let Some(second_layout) = try_mosaic_layout(
+                        second,
+                        second_rect,
+                        gap,
+                        cell_aspect,
+                        available,
+                        min_container_width,
+                        budget,
+                    ) else {
+                        if budget.remaining == 0 {
+                            return None;
+                        }
+                        continue;
+                    };
+
+                    first_layout.extend(second_layout);
+                    return Some(first_layout);
                 }
             }
             None
         }
     }
+}
+
+/// Lower bound for the width or height a mosaic subtree can occupy. It is used only
+/// to prune impossible split positions; the recursive layout remains the final check.
+fn minimum_mosaic_extent(
+    tree: &MosaicNode,
+    axis: MosaicDirection,
+    available: &std::collections::HashMap<&str, &ContainerConfig>,
+    min_container_width: u16,
+) -> u16 {
+    match tree {
+        MosaicNode::Leaf { id } => {
+            let Some(container) = available.get(id.as_str()) else {
+                return u16::MAX;
+            };
+            match axis {
+                MosaicDirection::Horizontal => {
+                    container.min_width.unwrap_or(min_container_width).max(1)
+                }
+                MosaicDirection::Vertical => container.min_height.unwrap_or(4).max(1),
+                MosaicDirection::Auto => 1,
+            }
+        }
+        MosaicNode::Split { first, second, .. } => {
+            let first = minimum_mosaic_extent(first, axis, available, min_container_width);
+            let second = minimum_mosaic_extent(second, axis, available, min_container_width);
+            // The solver may rotate a subtree, so the maximum leaf minimum is a
+            // safe lower bound on either axis. The recursive placement checks the
+            // actual geometry, including gaps and split proportions.
+            first.max(second)
+        }
+    }
+}
+
+fn mosaic_split_candidates(usable: u16, target: u16, min_first: u16, min_second: u16) -> Vec<u16> {
+    if usable < 2 || min_first.saturating_add(min_second) > usable {
+        return Vec::new();
+    }
+
+    let lower = min_first.max(1).min(usable - 1);
+    let upper = usable.saturating_sub(min_second).min(usable - 1);
+    if lower > upper {
+        return Vec::new();
+    }
+
+    let clamped_target = target.clamp(lower, upper);
+    let span = upper - lower;
+    let midpoint = lower + span / 2;
+    // Promote before multiplication: `span` is u16 and can be close to u16::MAX.
+    let span_wide = u32::from(span);
+    let one_quarter = lower + (span_wide / 4) as u16;
+    let three_quarters = lower + ((span_wide * 3) / 4) as u16;
+    let one_third = lower + (span_wide / 3) as u16;
+    let two_thirds = lower + ((span_wide * 2) / 3) as u16;
+
+    let mut candidates = vec![
+        clamped_target,
+        lower,
+        upper,
+        midpoint,
+        one_quarter,
+        three_quarters,
+        one_third,
+        two_thirds,
+    ];
+    candidates.sort_by_key(|size| size.abs_diff(target));
+    candidates.dedup();
+    candidates.truncate(MAX_MOSAIC_SPLIT_CANDIDATES);
+    candidates
 }
 
 fn fallback_mosaic_layout(
@@ -548,15 +670,24 @@ fn fallback_mosaic_layout(
     cell_aspect: f32,
     available: &std::collections::HashMap<&str, &ContainerConfig>,
     min_container_width: u16,
+    budget: &mut MosaicSearchBudget,
 ) -> Vec<(String, Rect)> {
-    if let Some(layout) = try_mosaic_layout(
+    // Give each subtree a small independent attempt to fit as a whole, while
+    // charging the actual work against one global fallback budget.
+    let allowance = budget.remaining.min(MOSAIC_FALLBACK_SUBTREE_BUDGET);
+    let mut local_budget = MosaicSearchBudget::new(allowance);
+    let layout = try_mosaic_layout(
         tree,
         rect,
         gap,
         cell_aspect,
         available,
         min_container_width,
-    ) {
+        &mut local_budget,
+    );
+    let spent = allowance.saturating_sub(local_budget.remaining);
+    budget.remaining = budget.remaining.saturating_sub(spent);
+    if let Some(layout) = layout {
         return layout;
     }
 
@@ -574,6 +705,9 @@ fn fallback_mosaic_layout(
             }
         }
         MosaicNode::Split { first, second, .. } => {
+            if budget.remaining == 0 {
+                return Vec::new();
+            }
             let first_layout = fallback_mosaic_layout(
                 first,
                 rect,
@@ -581,6 +715,7 @@ fn fallback_mosaic_layout(
                 cell_aspect,
                 available,
                 min_container_width,
+                budget,
             );
             let second_layout = fallback_mosaic_layout(
                 second,
@@ -589,6 +724,7 @@ fn fallback_mosaic_layout(
                 cell_aspect,
                 available,
                 min_container_width,
+                budget,
             );
             if first_layout.len() >= second_layout.len() {
                 first_layout
@@ -1136,4 +1272,77 @@ pub fn compute_inner_rect_with_title(
             .height
             .saturating_sub(top_pad.saturating_add(pad_y)),
     )
+}
+
+#[cfg(test)]
+mod mosaic_search_tests {
+    use super::*;
+
+    fn balanced_tree(ids: &[String]) -> MosaicNode {
+        if ids.len() == 1 {
+            return MosaicNode::Leaf { id: ids[0].clone() };
+        }
+        let middle = ids.len() / 2;
+        MosaicNode::Split {
+            direction: MosaicDirection::Auto,
+            ratio: 0.5,
+            first: Box::new(balanced_tree(&ids[..middle])),
+            second: Box::new(balanced_tree(&ids[middle..])),
+        }
+    }
+
+    #[test]
+    fn candidate_count_is_bounded_even_for_maximum_terminal_dimensions() {
+        for usable in [2, 24, 160, u16::MAX] {
+            let candidates = mosaic_split_candidates(usable, usable / 2, 1, 1);
+            assert!(candidates.len() <= MAX_MOSAIC_SPLIT_CANDIDATES);
+        }
+    }
+
+    #[test]
+    fn candidate_generation_respects_required_minimums() {
+        let candidates = mosaic_split_candidates(160, 20, 48, 32);
+        assert!(!candidates.is_empty());
+        assert!(candidates.iter().all(|size| (48..=128).contains(size)));
+        assert!(mosaic_split_candidates(60, 30, 40, 30).is_empty());
+    }
+
+    #[test]
+    fn search_budget_is_a_hard_upper_bound() {
+        let mut budget = MosaicSearchBudget::new(3);
+        assert!(budget.consume());
+        assert!(budget.consume());
+        assert!(budget.consume());
+        assert!(!budget.consume());
+        assert_eq!(budget.remaining, 0);
+    }
+
+    #[test]
+    fn large_mosaic_degrades_to_usable_panels_without_unbounded_search() {
+        let mut config = Config::default();
+        let ids: Vec<String> = (0..24).map(|index| format!("panel_{index:02}")).collect();
+        config.ui.containers = ids
+            .iter()
+            .map(|id| {
+                let mut container = ContainerConfig::default();
+                container.name = id.clone();
+                container.min_width = Some(18);
+                container.min_height = Some(4);
+                container
+            })
+            .collect();
+        config.ui.active_containers = Some(ids.clone());
+        config.ui.min_container_width = 18;
+        config.ui.mosaic = Some(balanced_tree(&ids));
+
+        let layout =
+            compute_dashboard_layout(Rect::new(0, 0, 120, 40), &config, ViewMode::Dashboard);
+        assert!(!layout.containers.is_empty());
+        assert!(layout.containers.iter().all(|container| {
+            container.outer_rect.width > 0
+                && container.outer_rect.height > 0
+                && container.outer_rect.right() <= layout.area.right()
+                && container.outer_rect.bottom() <= layout.area.bottom()
+        }));
+    }
 }

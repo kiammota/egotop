@@ -63,12 +63,11 @@ pub fn load_or_create(custom_path: Option<&Path>) -> Result<ConfigLoadResult, Co
 
 pub fn load_from_path(path: &Path) -> Result<Config, ConfigError> {
     if path.extension().and_then(|e| e.to_str()) == Some("lua") {
-        let bundle = crate::lua::load_lua_config_from_path(path).map_err(|message| {
-            ConfigError::Parse {
+        let bundle =
+            crate::lua::load_lua_config_from_path(path).map_err(|message| ConfigError::Parse {
                 path: path.to_path_buf(),
                 message,
-            }
-        })?;
+            })?;
         bundle.config.validate()?;
         return Ok(bundle.config);
     }
@@ -122,7 +121,11 @@ fn write_atomic(path: &Path, contents: &[u8]) -> Result<(), ConfigError> {
         .and_then(|name| name.to_str())
         .unwrap_or("egotop-config");
     let sequence = TEMP_SEQUENCE.fetch_add(1, Ordering::Relaxed);
-    let temp_path = parent.join(format!(".{file_name}.{}.{}.tmp", std::process::id(), sequence));
+    let temp_path = parent.join(format!(
+        ".{file_name}.{}.{}.tmp",
+        std::process::id(),
+        sequence
+    ));
 
     let result = (|| {
         let mut file = OpenOptions::new()
@@ -140,13 +143,14 @@ fn write_atomic(path: &Path, contents: &[u8]) -> Result<(), ConfigError> {
                     source,
                 })?;
         }
-        file.write_all(contents)
-            .map_err(|source| ConfigError::Io {
-                path: temp_path.clone(),
-                source,
-            })?;
-        file.sync_all()
-            .map_err(|source| ConfigError::Io { path: temp_path.clone(), source })?;
+        file.write_all(contents).map_err(|source| ConfigError::Io {
+            path: temp_path.clone(),
+            source,
+        })?;
+        file.sync_all().map_err(|source| ConfigError::Io {
+            path: temp_path.clone(),
+            source,
+        })?;
         drop(file);
         fs::rename(&temp_path, path).map_err(|source| ConfigError::Io {
             path: path.to_path_buf(),

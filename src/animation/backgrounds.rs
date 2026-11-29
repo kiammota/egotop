@@ -1,5 +1,7 @@
 use crate::animation::resolve_region;
-use crate::animation::scene::{collect_ascii_sprite_cells, composite_scene_items, resolve_scene_color, SceneDrawItem};
+use crate::animation::scene::{
+    SceneDrawItem, collect_ascii_sprite_cells, composite_scene_items, resolve_scene_color,
+};
 use crate::animation::{
     BackgroundEffect, MatrixEffect, NoneEffect, ParticlesEffect, ScanlinesEffect, WaterEffect,
 };
@@ -195,12 +197,8 @@ impl BackgroundLayerRuntime {
             asset: Some(lua_spec.name.clone()),
             ..Default::default()
         };
-        let adapter = crate::lua::LuaEffectAdapter::from_spec(
-            lua_spec.clone(),
-            width,
-            height,
-            theme.clone(),
-        );
+        let adapter =
+            crate::lua::LuaEffectAdapter::from_spec(lua_spec.clone(), width, height, theme.clone());
         Self::Lua {
             name: lua_spec.name.to_ascii_lowercase(),
             spec: Box::new(spec),
@@ -230,7 +228,10 @@ impl BackgroundLayerRuntime {
         if !matches!(
             spec.effect,
             BackgroundLayerKind::Gradient | BackgroundLayerKind::CustomAscii
-        ) || spec.asset.as_deref().is_some_and(|a| crate::lua::resolve_canvas_module_name(a).is_some())
+        ) || spec
+            .asset
+            .as_deref()
+            .is_some_and(|a| crate::lua::resolve_canvas_module_name(a).is_some())
         {
             if let Some(mod_name) = crate::lua::resolve_canvas_module_name(candidate) {
                 let _ = mod_name;
@@ -508,7 +509,9 @@ impl BackgroundLayerRuntime {
                         );
                     }
                     BackgroundLayerKind::FloatingChars => {
-                        render_floating_chars(buf, reg, glyphs, primary, secondary, alpha, truecolor);
+                        render_floating_chars(
+                            buf, reg, glyphs, primary, secondary, alpha, truecolor,
+                        );
                     }
                     BackgroundLayerKind::CustomAscii => {
                         render_custom_ascii(
@@ -554,8 +557,7 @@ impl BackgroundPipeline {
         let mut layers = Vec::new();
         if cfg.enabled {
             if !lua_specs.is_empty() {
-                let default_theme =
-                    Theme::from_config(&crate::config::ThemeConfig::default());
+                let default_theme = Theme::from_config(&crate::config::ThemeConfig::default());
                 let theme = theme_opt.unwrap_or(&default_theme);
                 for (idx, lspec) in lua_specs.iter().enumerate() {
                     if !lspec.name.eq_ignore_ascii_case("none") {
@@ -569,7 +571,10 @@ impl BackgroundPipeline {
                 let empty_assets = BTreeMap::new();
                 for spec in &cfg.layers {
                     if spec.effect != BackgroundLayerKind::None
-                        || spec.asset.as_deref().is_some_and(|a| !a.eq_ignore_ascii_case("none"))
+                        || spec
+                            .asset
+                            .as_deref()
+                            .is_some_and(|a| !a.eq_ignore_ascii_case("none"))
                     {
                         layers.push((
                             spec.z_index,
@@ -585,7 +590,11 @@ impl BackgroundPipeline {
                     }
                 }
                 layers.sort_by_key(|(z, _)| *z);
-            } else if let Some(preset) = cfg.preset.as_deref().filter(|p| !p.is_empty() && !p.eq_ignore_ascii_case("none")) {
+            } else if let Some(preset) = cfg
+                .preset
+                .as_deref()
+                .filter(|p| !p.is_empty() && !p.eq_ignore_ascii_case("none"))
+            {
                 let spec = BackgroundLayerSpec {
                     effect: BackgroundLayerKind::parse(preset)
                         .unwrap_or(BackgroundLayerKind::CustomAscii),
@@ -760,16 +769,19 @@ impl BackgroundPipeline {
         let target = crate::lua::normalize_animation_alias(index_or_name);
         if let Some(pos) = self.layers.iter().position(|(_, layer)| match layer {
             BackgroundLayerRuntime::Procedural { spec, .. } => {
-                spec.effect.label().eq_ignore_ascii_case(index_or_name.trim())
+                spec.effect
+                    .label()
+                    .eq_ignore_ascii_case(index_or_name.trim())
                     || crate::lua::normalize_animation_alias(spec.effect.label()) == target
             }
             BackgroundLayerRuntime::Lua { name, .. } => {
                 name.eq_ignore_ascii_case(index_or_name.trim())
                     || crate::lua::normalize_animation_alias(name) == target
             }
-            BackgroundLayerRuntime::Legacy(eff) => {
-                eff.kind().label().eq_ignore_ascii_case(index_or_name.trim())
-            }
+            BackgroundLayerRuntime::Legacy(eff) => eff
+                .kind()
+                .label()
+                .eq_ignore_ascii_case(index_or_name.trim()),
         }) {
             self.layers.remove(pos);
             true
@@ -881,16 +893,16 @@ fn seed_stars(width: u16, height: u16, density: f32) -> Vec<StarDot> {
             let a = ((i * 7919 + 31) % 997) as f32 / 997.0;
             let b = ((i * 6271 + 73) % 991) as f32 / 991.0;
             let d = 0.2 + (((i * 3571 + 19) % 100) as f32 / 100.0) * 0.8;
-            StarDot { x: a, y: b, depth: d }
+            StarDot {
+                x: a,
+                y: b,
+                depth: d,
+            }
         })
         .collect()
 }
 
-fn seed_floating_glyphs(
-    width: u16,
-    height: u16,
-    spec: &BackgroundLayerSpec,
-) -> Vec<FloatingGlyph> {
+fn seed_floating_glyphs(width: u16, height: u16, spec: &BackgroundLayerSpec) -> Vec<FloatingGlyph> {
     let pool: Vec<char> = spec
         .chars
         .as_deref()
@@ -1026,7 +1038,11 @@ fn render_floating_chars(
         let y = reg.y as f32 + g.y * reg.height.saturating_sub(1) as f32;
         let xi = x.round() as i32;
         let yi = y.round() as i32;
-        if xi < reg.x as i32 || xi >= reg.right() as i32 || yi < reg.y as i32 || yi >= reg.bottom() as i32 {
+        if xi < reg.x as i32
+            || xi >= reg.right() as i32
+            || yi < reg.y as i32
+            || yi >= reg.bottom() as i32
+        {
             continue;
         }
         let color = if idx % 3 == 0 { secondary } else { primary };

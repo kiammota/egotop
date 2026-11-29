@@ -371,12 +371,30 @@ mod responsive_canvas_tests {
 
     #[test]
     fn explicit_canvas_script_types_resolve_without_cross_slot_leaks() {
-        assert!(crate::lua::list_scripts_for_slot(crate::animation::AnimSlotKind::Canvas)
-            .iter().any(|name| name == "delorean"));
-        assert!(!crate::lua::list_scripts_for_slot(crate::animation::AnimSlotKind::Background)
-            .iter().any(|name| name == "delorean"));
-        assert!(crate::lua::validate_script_for_slot("delorean", crate::animation::AnimSlotKind::Canvas).is_ok());
-        assert!(crate::lua::validate_script_for_slot("delorean", crate::animation::AnimSlotKind::Background).is_err());
+        assert!(
+            crate::lua::list_scripts_for_slot(crate::animation::AnimSlotKind::Canvas)
+                .iter()
+                .any(|name| name == "delorean")
+        );
+        assert!(
+            !crate::lua::list_scripts_for_slot(crate::animation::AnimSlotKind::Background)
+                .iter()
+                .any(|name| name == "delorean")
+        );
+        assert!(
+            crate::lua::validate_script_for_slot(
+                "delorean",
+                crate::animation::AnimSlotKind::Canvas
+            )
+            .is_ok()
+        );
+        assert!(
+            crate::lua::validate_script_for_slot(
+                "delorean",
+                crate::animation::AnimSlotKind::Background
+            )
+            .is_err()
+        );
     }
 
     #[test]

@@ -208,7 +208,12 @@ pub fn evaluate_scene_tracks(
     let layer_map: BTreeMap<&str, (i32, bool, f32)> = def
         .layers
         .iter()
-        .map(|l| (l.id.as_str(), (l.z_index, l.visible, l.opacity.clamp(0.0, 1.0))))
+        .map(|l| {
+            (
+                l.id.as_str(),
+                (l.z_index, l.visible, l.opacity.clamp(0.0, 1.0)),
+            )
+        })
         .collect();
 
     let mut items = Vec::new();
@@ -222,7 +227,14 @@ pub fn evaluate_scene_tracks(
             continue;
         }
 
-        let eval = evaluate_track_state(track, time_ms, clock.duration_secs * 1000.0, area, cursor_origin, theme);
+        let eval = evaluate_track_state(
+            track,
+            time_ms,
+            clock.duration_secs * 1000.0,
+            area,
+            cursor_origin,
+            theme,
+        );
         if !eval.visible || eval.opacity * layer_opacity <= 0.01 {
             continue;
         }
@@ -599,7 +611,8 @@ fn evaluate_particle_track(
     for i in 0..count {
         let seed_a = ((i * 7919 + 17) % 1000) as f32 / 1000.0;
         let seed_b = ((i * 6271 + 53) % 1000) as f32 / 1000.0;
-        let angle = seed_a * std::f32::consts::TAU + t * 0.35 * (if i % 2 == 0 { 1.0 } else { -1.0 });
+        let angle =
+            seed_a * std::f32::consts::TAU + t * 0.35 * (if i % 2 == 0 { 1.0 } else { -1.0 });
 
         let (px, py) = match track.direction {
             TextDirection::Up => {

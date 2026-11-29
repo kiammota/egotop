@@ -1,9 +1,7 @@
 use crate::config::schema::is_valid_color_spec;
 use crate::config::{BorderStyle, ViewMode};
 use crate::ui::borders::parse_border_style;
-use crate::ui::container::{
-    BackgroundFill, ComponentKind, EffectPolicy, GradientDirection,
-};
+use crate::ui::container::{BackgroundFill, ComponentKind, EffectPolicy, GradientDirection};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ContainerProperty {
@@ -77,7 +75,10 @@ pub enum IntroCommand {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum CanvasCommand {
     /// Set a canvas animation on a specific container.
-    Set { container_id: String, script: String },
+    Set {
+        container_id: String,
+        script: String,
+    },
     /// Disable the canvas animation on a container.
     Off { container_id: String },
     /// Pause the canvas animation on a container.
@@ -235,9 +236,7 @@ fn parse_animation_command(args: &[&str]) -> Result<ParsedCommand, String> {
                 name: Some((*name).to_string()),
             })
         }
-        "set" => {
-            Err("Startup transitions belong to :intro; use :intro <name>".to_string())
-        }
+        "set" => Err("Startup transitions belong to :intro; use :intro <name>".to_string()),
         name => Ok(ParsedCommand::Animation {
             action: AnimationAction::Play,
             name: Some(name.to_string()),
@@ -263,9 +262,9 @@ fn parse_border_command(args: &[&str]) -> Result<ParsedCommand, String> {
 
     // `:border all|set|style <style>`
     if matches!(low.as_str(), "all" | "set" | "style") {
-        let style_arg = args
-            .get(1)
-            .ok_or_else(|| "Usage: :border style <rounded|plain|double|thick|ascii|none>".to_string())?;
+        let style_arg = args.get(1).ok_or_else(|| {
+            "Usage: :border style <rounded|plain|double|thick|ascii|none>".to_string()
+        })?;
         return Ok(ParsedCommand::Border(BorderCommand::GlobalStyle(
             parse_border_style(style_arg)?,
         )));
@@ -334,11 +333,13 @@ fn parse_background_command(args: &[&str]) -> Result<ParsedCommand, String> {
         "pause" => BackgroundCommand::Pause,
         "resume" => BackgroundCommand::Resume,
         "toggle" => {
-            let flag = args.get(1).and_then(|v| match v.to_ascii_lowercase().as_str() {
-                "on" | "true" | "1" => Some(true),
-                "off" | "false" | "0" => Some(false),
-                _ => None,
-            });
+            let flag = args
+                .get(1)
+                .and_then(|v| match v.to_ascii_lowercase().as_str() {
+                    "on" | "true" | "1" => Some(true),
+                    "off" | "false" | "0" => Some(false),
+                    _ => None,
+                });
             BackgroundCommand::Toggle(flag)
         }
         "remove" | "rm" | "del" => {
@@ -545,9 +546,7 @@ fn parse_container_command(args: &[&str]) -> Result<ParsedCommand, String> {
                         ContainerProperty::BorderColor(Some((*val).to_string()))
                     }
                 }
-                "border.style" => {
-                    ContainerProperty::BorderStyle(parse_border_style(val)?)
-                }
+                "border.style" => ContainerProperty::BorderStyle(parse_border_style(val)?),
                 "effects" => {
                     let policy = match val.to_ascii_lowercase().as_str() {
                         "exclude" => EffectPolicy::Exclude,
@@ -582,18 +581,14 @@ fn parse_container_command(args: &[&str]) -> Result<ParsedCommand, String> {
             }))
         }
         "gradient" => {
-            let id = args
-                .get(1)
-                .ok_or_else(|| {
-                    "Usage: :container gradient <id> <direction> <color1> <color2> [color...]"
-                        .to_string()
-                })?;
-            let dir_str = args
-                .get(2)
-                .ok_or_else(|| {
-                    "Usage: :container gradient <id> <horizontal|vertical> <color1> <color2> [color...]"
-                        .to_string()
-                })?;
+            let id = args.get(1).ok_or_else(|| {
+                "Usage: :container gradient <id> <direction> <color1> <color2> [color...]"
+                    .to_string()
+            })?;
+            let dir_str = args.get(2).ok_or_else(|| {
+                "Usage: :container gradient <id> <horizontal|vertical> <color1> <color2> [color...]"
+                    .to_string()
+            })?;
             let direction = match dir_str.to_ascii_lowercase().as_str() {
                 "horizontal" | "h" => GradientDirection::Horizontal,
                 "vertical" | "v" => GradientDirection::Vertical,

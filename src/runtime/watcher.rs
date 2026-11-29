@@ -54,20 +54,21 @@ impl FileWatcher {
     fn init_watcher(&mut self, roots: &[PathBuf], err_tx: &Sender<String>) {
         let tx_clone = self.tx.clone();
         let err_clone = err_tx.clone();
-        let watcher_res = notify::recommended_watcher(move |res: notify::Result<Event>| match res {
-            Ok(ev) => {
-                for normalized in translate_notify_event(ev) {
-                    let _ = tx_clone.send(normalized);
+        let watcher_res =
+            notify::recommended_watcher(move |res: notify::Result<Event>| match res {
+                Ok(ev) => {
+                    for normalized in translate_notify_event(ev) {
+                        let _ = tx_clone.send(normalized);
+                    }
                 }
-            }
-            Err(err) => {
-                let _ = err_clone.send(err.to_string());
-                let _ = tx_clone.send(FileWatchEvent {
-                    path: PathBuf::new(),
-                    kind: WatchEventKind::Rescan,
-                });
-            }
-        });
+                Err(err) => {
+                    let _ = err_clone.send(err.to_string());
+                    let _ = tx_clone.send(FileWatchEvent {
+                        path: PathBuf::new(),
+                        kind: WatchEventKind::Rescan,
+                    });
+                }
+            });
 
         match watcher_res {
             Ok(mut w) => {
@@ -167,16 +168,16 @@ fn translate_notify_event(ev: Event) -> Vec<FileWatchEvent> {
     }
 
     let kind = match ev.kind {
-        EventKind::Create(CreateKind::File | CreateKind::Folder | CreateKind::Any | CreateKind::Other) => {
-            WatchEventKind::Created
-        }
+        EventKind::Create(
+            CreateKind::File | CreateKind::Folder | CreateKind::Any | CreateKind::Other,
+        ) => WatchEventKind::Created,
         EventKind::Modify(ModifyKind::Name(_)) => WatchEventKind::Renamed,
         EventKind::Modify(
             ModifyKind::Data(_) | ModifyKind::Metadata(_) | ModifyKind::Any | ModifyKind::Other,
         ) => WatchEventKind::Modified,
-        EventKind::Remove(RemoveKind::File | RemoveKind::Folder | RemoveKind::Any | RemoveKind::Other) => {
-            WatchEventKind::Removed
-        }
+        EventKind::Remove(
+            RemoveKind::File | RemoveKind::Folder | RemoveKind::Any | RemoveKind::Other,
+        ) => WatchEventKind::Removed,
         // Ignore pure read/open events to prevent spurious reload loops
         EventKind::Access(_) => return Vec::new(),
         EventKind::Other | EventKind::Any => WatchEventKind::Modified,

@@ -81,7 +81,8 @@ impl BackgroundEffect for ParticlesEffect {
         let wanted = Self::target_count(self.width, self.height, cfg);
         let mut rng = rand::rng();
         while self.items.len() < wanted {
-            self.items.push(Self::spawn_particle(&mut rng, self.width, self.height));
+            self.items
+                .push(Self::spawn_particle(&mut rng, self.width, self.height));
         }
         if self.items.len() > wanted {
             self.items.truncate(wanted);
@@ -118,11 +119,16 @@ impl BackgroundEffect for ParticlesEffect {
         for p in &self.items {
             let x = area.x + (p.x.floor() as u16).min(area.width.saturating_sub(1));
             let y = area.y + (p.y.floor() as u16).min(area.height.saturating_sub(1));
-            if x < target.left() || x >= target.right() || y < target.top() || y >= target.bottom() {
+            if x < target.left() || x >= target.right() || y < target.top() || y >= target.bottom()
+            {
                 continue;
             }
             let pulse = 0.45 + 0.55 * ((p.phase.sin() + 1.0) * 0.5);
-            let fg = blend_color(base_color, theme.background, (opacity * pulse).clamp(0.1, 1.0));
+            let fg = blend_color(
+                base_color,
+                theme.background,
+                (opacity * pulse).clamp(0.1, 1.0),
+            );
             let ch = glyphs[p.glyph_idx % glyphs.len()];
 
             if let Some(cell) = buf.cell_mut((x, y)) {

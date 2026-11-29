@@ -28,7 +28,11 @@ pub fn load_lua_font(name: &str) -> Option<FigletFont> {
 
 fn eval_font_file(lua: &Lua, path: &Path) -> Option<Table> {
     let raw = std::fs::read_to_string(path).ok()?;
-    let val: Value = lua.load(&raw).set_name(path.display().to_string()).eval().ok()?;
+    let val: Value = lua
+        .load(&raw)
+        .set_name(path.display().to_string())
+        .eval()
+        .ok()?;
     match val {
         Value::Table(t) => {
             if let Ok(Value::Function(f)) = t.get::<Value>("setup") {

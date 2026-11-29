@@ -443,7 +443,9 @@ impl AnimationDefinition {
             return Err(format!("Too many tracks (max {MAX_TRACKS})"));
         }
         if self.backgrounds.len() > MAX_BACKGROUNDS {
-            return Err(format!("Too many background layers (max {MAX_BACKGROUNDS})"));
+            return Err(format!(
+                "Too many background layers (max {MAX_BACKGROUNDS})"
+            ));
         }
         if self.tracks.is_empty() && self.backgrounds.is_empty() {
             return Err(
@@ -609,7 +611,10 @@ impl RawAnimationManifest {
             .iter()
             .map(|t| {
                 let kf_max = t.keyframes.iter().map(|k| k.at_ms).max().unwrap_or(0);
-                let step_end = t.duration_ms.map(|d| t.start_ms.saturating_add(d)).unwrap_or(0);
+                let step_end = t
+                    .duration_ms
+                    .map(|d| t.start_ms.saturating_add(d))
+                    .unwrap_or(0);
                 kf_max.max(step_end)
             })
             .max()
@@ -795,8 +800,8 @@ fn load_package_directory(pkg_dir: &Path, manifest: &Path) -> Result<AnimationPa
         }
         validate_safe_asset_path(&rel)?;
         let candidate = canonical_root.join(&rel);
-        let canonical_file = fs::canonicalize(&candidate)
-            .map_err(|e| format!("Missing asset '{rel}': {e}"))?;
+        let canonical_file =
+            fs::canonicalize(&candidate).map_err(|e| format!("Missing asset '{rel}': {e}"))?;
         if !canonical_file.starts_with(&canonical_root) {
             return Err(format!("Symlink escape blocked for asset '{rel}'"));
         }

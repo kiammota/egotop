@@ -6,7 +6,9 @@ use crate::runtime::pipeline::{
     LayoutPreset, ParsedPayload, ParsedResource, ValidationContext, builtin_themes_lookup,
     parse_resource, validate_schema, validate_semantics,
 };
-use crate::runtime::registry::{LoadStatus, ResourceId, ResourceKind, ResourceRegistry, ValidationStatus};
+use crate::runtime::registry::{
+    LoadStatus, ResourceId, ResourceKind, ResourceRegistry, ValidationStatus,
+};
 use crate::runtime::state::{LastKnownGoodState, RuntimeCommit};
 use crate::runtime::watcher::FileWatcher;
 use std::collections::{BTreeMap, BTreeSet};
@@ -59,11 +61,7 @@ impl RuntimePaths {
         {
             roots.push(parent.to_path_buf());
         }
-        for dir in [
-            &self.themes_dir,
-            &self.animations_dir,
-            &self.layouts_dir,
-        ] {
+        for dir in [&self.themes_dir, &self.animations_dir, &self.layouts_dir] {
             if !roots.iter().any(|r| dir.starts_with(r)) {
                 roots.push(dir.clone());
             }
@@ -85,11 +83,7 @@ pub struct ConfigurationRuntime {
 }
 
 impl ConfigurationRuntime {
-    pub fn start(
-        paths: RuntimePaths,
-        initial_config: Config,
-        enable_os_watcher: bool,
-    ) -> Self {
+    pub fn start(paths: RuntimePaths, initial_config: Config, enable_os_watcher: bool) -> Self {
         let roots = paths.watch_roots();
         let watcher = if enable_os_watcher {
             FileWatcher::start(&roots)
@@ -113,10 +107,9 @@ impl ConfigurationRuntime {
             next_generation: 2,
         };
 
-        runtime.diagnostics.log_config(
-            DiagnosticSeverity::Info,
-            "ConfigurationRuntime initialized",
-        );
+        runtime
+            .diagnostics
+            .log_config(DiagnosticSeverity::Info, "ConfigurationRuntime initialized");
         let _ = runtime.reload_all();
         runtime
     }
@@ -194,10 +187,8 @@ impl ConfigurationRuntime {
 
     /// Manually reloads all watched configuration files through the unified pipeline.
     pub fn reload_all(&mut self) -> RuntimeCommit {
-        self.diagnostics.log_config(
-            DiagnosticSeverity::Info,
-            "Manual/full reload requested",
-        );
+        self.diagnostics
+            .log_config(DiagnosticSeverity::Info, "Manual/full reload requested");
 
         let mut batch = Vec::new();
         if let Ok(entries) = fs::read_dir(&self.paths.themes_dir) {
@@ -346,7 +337,10 @@ impl ConfigurationRuntime {
             let Some((kind, key, effective_path)) = self.classify_path(&ch.path) else {
                 continue;
             };
-            if let Some(existing) = unique_targets.iter_mut().find(|(_, _, p, _)| *p == effective_path) {
+            if let Some(existing) = unique_targets
+                .iter_mut()
+                .find(|(_, _, p, _)| *p == effective_path)
+            {
                 existing.3 = ch.kind;
             } else {
                 unique_targets.push((kind, key, effective_path, ch.kind));
@@ -390,8 +384,13 @@ impl ConfigurationRuntime {
                     .with_location(Some(&path), None, None)
                     .with_suggestion("Verify file permissions and valid UTF-8 encoding");
                 self.diagnostics.set_resource_diagnostics(&id, vec![diag]);
-                self.registry
-                    .upsert(id, path.clone(), LoadStatus::Failed, ValidationStatus::Invalid, Vec::new());
+                self.registry.upsert(
+                    id,
+                    path.clone(),
+                    LoadStatus::Failed,
+                    ValidationStatus::Invalid,
+                    Vec::new(),
+                );
                 all_ok = false;
                 continue;
             };
@@ -422,7 +421,11 @@ impl ConfigurationRuntime {
                 if !touched_ids.contains(&dep_id)
                     && let Some(rec) = self.registry.get(&dep_id)
                 {
-                    dependent_paths.push((dep_id.kind, dep_id.key.clone(), rec.source_path.clone()));
+                    dependent_paths.push((
+                        dep_id.kind,
+                        dep_id.key.clone(),
+                        rec.source_path.clone(),
+                    ));
                 }
             }
         }
@@ -467,10 +470,8 @@ impl ConfigurationRuntime {
             self.lkg.layouts = next_layouts;
             self.lkg.custom_fonts = next_fonts;
             commit.summary = "Configuration successfully reloaded".to_string();
-            self.diagnostics.log_config(
-                DiagnosticSeverity::Info,
-                "Resource successfully reloaded.",
-            );
+            self.diagnostics
+                .log_config(DiagnosticSeverity::Info, "Resource successfully reloaded.");
         }
 
         commit
@@ -497,7 +498,8 @@ impl ConfigurationRuntime {
         let parsed = match parse_resource(kind, key_hint, path, raw_text) {
             Ok(p) => p,
             Err(diags) => {
-                self.diagnostics.set_resource_diagnostics(&fallback_id, diags);
+                self.diagnostics
+                    .set_resource_diagnostics(&fallback_id, diags);
                 self.registry.upsert(
                     fallback_id,
                     path.to_path_buf(),
@@ -628,7 +630,9 @@ impl ConfigurationRuntime {
             ResourceKind::Animation => {
                 // Rebuild catalog cleanly keeping bundled entries + remaining valid disk packages
                 let mut rebuilt = AnimationCatalog::load();
-                rebuilt.entries.retain(|e| !e.id.eq_ignore_ascii_case(key) || !e.is_community);
+                rebuilt
+                    .entries
+                    .retain(|e| !e.id.eq_ignore_ascii_case(key) || !e.is_community);
                 *next_animations = rebuilt;
                 commit.animations_updated = true;
             }
@@ -655,8 +659,8 @@ impl ConfigurationRuntime {
 
     fn classify_path(&self, raw_path: &Path) -> Option<(ResourceKind, String, PathBuf)> {
         let p = fs::canonicalize(raw_path).unwrap_or_else(|_| raw_path.to_path_buf());
-        let cfg_norm =
-            fs::canonicalize(&self.paths.config_path).unwrap_or_else(|_| self.paths.config_path.clone());
+        let cfg_norm = fs::canonicalize(&self.paths.config_path)
+            .unwrap_or_else(|_| self.paths.config_path.clone());
 
         if p == cfg_norm || raw_path == self.paths.config_path {
             return Some((
@@ -666,12 +670,16 @@ impl ConfigurationRuntime {
             ));
         }
 
-        let themes_norm =
-            fs::canonicalize(&self.paths.themes_dir).unwrap_or_else(|_| self.paths.themes_dir.clone());
+        let themes_norm = fs::canonicalize(&self.paths.themes_dir)
+            .unwrap_or_else(|_| self.paths.themes_dir.clone());
         if (p.starts_with(&themes_norm) || raw_path.starts_with(&self.paths.themes_dir))
             && p.extension().and_then(|e| e.to_str()) == Some("toml")
         {
-            let key = p.file_stem().and_then(|s| s.to_str()).unwrap_or("custom").to_string();
+            let key = p
+                .file_stem()
+                .and_then(|s| s.to_str())
+                .unwrap_or("custom")
+                .to_string();
             return Some((ResourceKind::Theme, key, raw_path.to_path_buf()));
         }
 
@@ -696,12 +704,16 @@ impl ConfigurationRuntime {
             }
         }
 
-        let layouts_norm =
-            fs::canonicalize(&self.paths.layouts_dir).unwrap_or_else(|_| self.paths.layouts_dir.clone());
+        let layouts_norm = fs::canonicalize(&self.paths.layouts_dir)
+            .unwrap_or_else(|_| self.paths.layouts_dir.clone());
         if (p.starts_with(&layouts_norm) || raw_path.starts_with(&self.paths.layouts_dir))
             && p.extension().and_then(|e| e.to_str()) == Some("toml")
         {
-            let key = p.file_stem().and_then(|s| s.to_str()).unwrap_or("custom").to_string();
+            let key = p
+                .file_stem()
+                .and_then(|s| s.to_str())
+                .unwrap_or("custom")
+                .to_string();
             return Some((ResourceKind::Layout, key, raw_path.to_path_buf()));
         }
 

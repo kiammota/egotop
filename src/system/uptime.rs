@@ -21,9 +21,7 @@ pub fn collect_activity_info() -> ActivityInfo {
         .ok()
         .and_then(|ks| DateTime::from_timestamp(ks.btime as i64, 0))
         .map(|dt| dt.with_timezone(&Local))
-        .or_else(|| {
-            uptime_secs.map(|secs| Local::now() - Duration::seconds(secs as i64))
-        });
+        .or_else(|| uptime_secs.map(|secs| Local::now() - Duration::seconds(secs as i64)));
 
     let load = LoadAverage::current().ok();
     let (load_1m, load_5m, load_15m, runnable_threads, thread_count) = match load {

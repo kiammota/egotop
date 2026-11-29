@@ -66,13 +66,25 @@ impl BackgroundEffect for WaterEffect {
                 }
 
                 let (ch, color) = if norm > 0.82 {
-                    ('≈', blend_color(crest_color, theme.background, (opacity + 0.2).min(1.0)))
+                    (
+                        '≈',
+                        blend_color(crest_color, theme.background, (opacity + 0.2).min(1.0)),
+                    )
                 } else if norm > 0.62 {
-                    ('~', blend_color(crest_color, theme.background, opacity * 0.85))
+                    (
+                        '~',
+                        blend_color(crest_color, theme.background, opacity * 0.85),
+                    )
                 } else if norm > 0.42 {
-                    ('∼', blend_color(deep_color, theme.background, opacity * 0.7))
+                    (
+                        '∼',
+                        blend_color(deep_color, theme.background, opacity * 0.7),
+                    )
                 } else {
-                    ('·', blend_color(deep_color, theme.background, opacity * 0.45))
+                    (
+                        '·',
+                        blend_color(deep_color, theme.background, opacity * 0.45),
+                    )
                 };
 
                 if let Some(cell) = buf.cell_mut((x, y)) {

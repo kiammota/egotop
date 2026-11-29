@@ -14,8 +14,8 @@ use std::collections::BTreeMap;
 use std::path::Path;
 use std::sync::{Arc, Mutex};
 
-pub use animation_runtime::{AnimationLayer, LuaAnimationRuntime};
 pub use crate::animation::AnimSlotKind;
+pub use animation_runtime::{AnimationLayer, LuaAnimationRuntime};
 pub use builtins::{BUILTIN_LUA_MODULES, ensure_lua_config_tree, ensure_lua_tree_at};
 pub use canvas::{CanvasBuffer, LuaCanvasHandle};
 pub use effects::{LuaCanvasInstance, LuaEffectAdapter, LuaEffectSpec};
@@ -83,9 +83,9 @@ pub fn configure_lua_vm(lua: &Lua, extra_root: Option<&Path>) -> mlua::Result<()
             let func = chunk.into_function()?;
             Ok(Value::Function(func))
         } else {
-            Ok(Value::String(
-                lua.create_string(format!("\n\tno embedded egotop module '{modname}'"))?,
-            ))
+            Ok(Value::String(lua.create_string(format!(
+                "\n\tno embedded egotop module '{modname}'"
+            ))?))
         }
     })?;
     let next_idx = searchers.raw_len() + 1;
@@ -273,48 +273,102 @@ pub fn list_lua_effects() -> Vec<String> {
 
 /// Lists scripts with an explicit Lua module `type` matching the requested slot.
 pub fn list_scripts_for_slot(slot: AnimSlotKind) -> Vec<String> {
-    let expected = match slot { AnimSlotKind::Intro => "intro", AnimSlotKind::Background => "background", AnimSlotKind::Canvas => "canvas" };
-    let roots = [paths::animations_path(), paths::effects_path(), Path::new(env!("CARGO_MANIFEST_DIR")).join("lua/animations"), Path::new(env!("CARGO_MANIFEST_DIR")).join("lua/effects")];
+    let expected = match slot {
+        AnimSlotKind::Intro => "intro",
+        AnimSlotKind::Background => "background",
+        AnimSlotKind::Canvas => "canvas",
+    };
+    let roots = [
+        paths::animations_path(),
+        paths::effects_path(),
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("lua/animations"),
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("lua/effects"),
+    ];
     let mut out = Vec::new();
     for dir in roots {
         if let Ok(entries) = std::fs::read_dir(dir) {
             for entry in entries.flatten() {
                 let path = entry.path();
-                if path.extension().and_then(|e| e.to_str()) != Some("lua") { continue; }
-                let Some(stem) = path.file_stem().and_then(|s| s.to_str()) else { continue; };
-                if stem.starts_with('_') || stem.eq_ignore_ascii_case("none") { continue; }
-                let Ok(source) = std::fs::read_to_string(&path) else { continue; };
-                if (source.contains(&format!("type = \"{expected}\"")) || source.contains(&format!("type = '{expected}'"))) && !out.iter().any(|n: &String| n == stem) { out.push(stem.to_string()); }
+                if path.extension().and_then(|e| e.to_str()) != Some("lua") {
+                    continue;
+                }
+                let Some(stem) = path.file_stem().and_then(|s| s.to_str()) else {
+                    continue;
+                };
+                if stem.starts_with('_') || stem.eq_ignore_ascii_case("none") {
+                    continue;
+                }
+                let Ok(source) = std::fs::read_to_string(&path) else {
+                    continue;
+                };
+                if (source.contains(&format!("type = \"{expected}\""))
+                    || source.contains(&format!("type = '{expected}'")))
+                    && !out.iter().any(|n: &String| n == stem)
+                {
+                    out.push(stem.to_string());
+                }
             }
         }
     }
     for (module, _, source) in BUILTIN_LUA_MODULES {
-        let name = module.strip_prefix("animations.").or_else(|| module.strip_prefix("effects."));
-        let Some(name) = name.filter(|n| !n.starts_with('_') && *n != "none") else { continue; };
-        if (source.contains(&format!("type = \"{expected}\"")) || source.contains(&format!("type = '{expected}'"))) && !out.iter().any(|n: &String| n == name) { out.push(name.to_string()); }
+        let name = module
+            .strip_prefix("animations.")
+            .or_else(|| module.strip_prefix("effects."));
+        let Some(name) = name.filter(|n| !n.starts_with('_') && *n != "none") else {
+            continue;
+        };
+        if (source.contains(&format!("type = \"{expected}\""))
+            || source.contains(&format!("type = '{expected}'")))
+            && !out.iter().any(|n: &String| n == name)
+        {
+            out.push(name.to_string());
+        }
     }
     out.sort();
     out
 }
 
 /// Validates that a script name is compatible with the target slot.
-pub fn validate_script_for_slot(script_name: &str, target_slot: AnimSlotKind) -> Result<(), String> {
+pub fn validate_script_for_slot(
+    script_name: &str,
+    target_slot: AnimSlotKind,
+) -> Result<(), String> {
     let normalized = normalize_animation_alias(script_name);
-    if normalized == "none" || list_scripts_for_slot(target_slot).iter().any(|n| n.eq_ignore_ascii_case(&normalized)) { return Ok(()); }
-    for other in [AnimSlotKind::Intro, AnimSlotKind::Background, AnimSlotKind::Canvas] {
-        if other != target_slot && list_scripts_for_slot(other).iter().any(|n| n.eq_ignore_ascii_case(&normalized)) {
-            return Err(format!("'{script_name}' has type {other:?}; it cannot be used in the {target_slot:?} slot"));
+    if normalized == "none"
+        || list_scripts_for_slot(target_slot)
+            .iter()
+            .any(|n| n.eq_ignore_ascii_case(&normalized))
+    {
+        return Ok(());
+    }
+    for other in [
+        AnimSlotKind::Intro,
+        AnimSlotKind::Background,
+        AnimSlotKind::Canvas,
+    ] {
+        if other != target_slot
+            && list_scripts_for_slot(other)
+                .iter()
+                .any(|n| n.eq_ignore_ascii_case(&normalized))
+        {
+            return Err(format!(
+                "'{script_name}' has type {other:?}; it cannot be used in the {target_slot:?} slot"
+            ));
         }
     }
-    Err(format!("{} script '{script_name}' not found", match target_slot { AnimSlotKind::Intro => "Intro", AnimSlotKind::Background => "Background", AnimSlotKind::Canvas => "Canvas" }))
+    Err(format!(
+        "{} script '{script_name}' not found",
+        match target_slot {
+            AnimSlotKind::Intro => "Intro",
+            AnimSlotKind::Background => "Background",
+            AnimSlotKind::Canvas => "Canvas",
+        }
+    ))
 }
 
 /// Maps well-known effect/preset aliases to their canonical script stem without special-casing runtime playback.
 pub fn normalize_animation_alias(raw: &str) -> String {
-    let norm = raw
-        .trim()
-        .to_ascii_lowercase()
-        .replace([' ', '-'], "_");
+    let norm = raw.trim().to_ascii_lowercase().replace([' ', '-'], "_");
     let stripped = norm
         .strip_prefix("effects.")
         .or_else(|| norm.strip_prefix("animations."))
@@ -394,17 +448,32 @@ mod tests {
         assert_eq!(bundle.config.general.name, "egotop");
         assert_eq!(bundle.config.footer.text, "Monitoring system telemetry");
         assert!(!bundle.config.init.wait_for_input);
-        assert!(bundle.effect_specs.is_empty(), "global backgrounds are opt-in");
-        assert!(crate::ui::container::has_container(&bundle.config.ui.containers, "distro"));
-        assert!(crate::ui::container::has_container(&bundle.config.ui.containers, "system"));
-        assert!(crate::ui::container::has_container(&bundle.config.ui.containers, "delorian.gif"));
+        assert!(
+            bundle.effect_specs.is_empty(),
+            "global backgrounds are opt-in"
+        );
+        assert!(crate::ui::container::has_container(
+            &bundle.config.ui.containers,
+            "distro"
+        ));
+        assert!(crate::ui::container::has_container(
+            &bundle.config.ui.containers,
+            "system"
+        ));
+        assert!(crate::ui::container::has_container(
+            &bundle.config.ui.containers,
+            "delorian.gif"
+        ));
 
         // 2. All builtin Lua themes resolve cleanly (including bamboo and mixed transparency themes)
         let themes = load_all_lua_themes();
         assert!(themes.contains_key("bamboo"));
         assert!(themes.contains_key("matrix"));
         assert!(themes.contains_key("glass-neon"));
-        assert_eq!(themes["glass-neon"].theme.background, ratatui::style::Color::Reset);
+        assert_eq!(
+            themes["glass-neon"].theme.background,
+            ratatui::style::Color::Reset
+        );
 
         // 3. Lua fonts resolve and render ASCII glyphs
         let custom_font = load_lua_font("custom").unwrap();
@@ -421,9 +490,18 @@ mod tests {
             bundle.theme.clone(),
         );
         fx.update(0.1, &bundle.config.background);
-        assert!(fx.last_error().is_none(), "lua fx error: {:?}", fx.last_error());
+        assert!(
+            fx.last_error().is_none(),
+            "lua fx error: {:?}",
+            fx.last_error()
+        );
         let mut buf = Buffer::empty(Rect::new(0, 0, 40, 12));
-        fx.render(&mut buf, Rect::new(0, 0, 40, 12), &bundle.config.background, &bundle.theme);
+        fx.render(
+            &mut buf,
+            Rect::new(0, 0, 40, 12),
+            &bundle.config.background,
+            &bundle.theme,
+        );
 
         // 5. Lua programmable animation (christmas) runs sequence + snow + reveal to completion
         let mut anim = LuaAnimationRuntime::start("christmas", 60, 24, 30);

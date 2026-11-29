@@ -137,7 +137,9 @@ impl BackgroundEffect for MatrixEffect {
             let head_y = col.y.floor() as isize;
             for offset in 0..col.length {
                 let py = head_y - offset as isize;
-                if py < (target.top() - area.y) as isize || py >= (target.bottom() - area.y) as isize {
+                if py < (target.top() - area.y) as isize
+                    || py >= (target.bottom() - area.y) as isize
+                {
                     continue;
                 }
                 let abs_y = area.y + py as u16;
@@ -156,7 +158,8 @@ impl BackgroundEffect for MatrixEffect {
                 let ch = charset[glyph_idx];
 
                 if let Some(cell) = buf.cell_mut((x, abs_y)) {
-                    cell.set_char(ch).set_style(Style::default().fg(fg).bg(ratatui::style::Color::Reset));
+                    cell.set_char(ch)
+                        .set_style(Style::default().fg(fg).bg(ratatui::style::Color::Reset));
                 }
             }
         }
@@ -166,9 +169,9 @@ impl BackgroundEffect for MatrixEffect {
 fn matrix_charset(kind: MatrixCharset) -> &'static [char] {
     match kind {
         MatrixCharset::Katakana => &[
-            'ｱ', 'ｲ', 'ｳ', 'ｴ', 'ｵ', 'ｶ', 'ｷ', 'ｸ', 'ｹ', 'ｺ', 'ｻ', 'ｼ', 'ｽ', 'ｾ', 'ｿ', 'ﾀ',
-            'ﾁ', 'ﾂ', 'ﾃ', 'ﾄ', 'ﾅ', 'ﾆ', 'ﾇ', 'ﾈ', 'ﾉ', 'ﾊ', 'ﾋ', 'ﾌ', 'ﾍ', 'ﾎ', 'ﾏ', 'ﾐ',
-            'ﾑ', 'ﾒ', 'ﾓ', 'ﾔ', 'ﾕ', 'ﾖ', 'ﾗ', 'ﾘ', 'ﾙ', 'ﾚ', 'ﾛ', 'ﾜ', 'ﾝ', '0', '1', '7',
+            'ｱ', 'ｲ', 'ｳ', 'ｴ', 'ｵ', 'ｶ', 'ｷ', 'ｸ', 'ｹ', 'ｺ', 'ｻ', 'ｼ', 'ｽ', 'ｾ', 'ｿ', 'ﾀ', 'ﾁ',
+            'ﾂ', 'ﾃ', 'ﾄ', 'ﾅ', 'ﾆ', 'ﾇ', 'ﾈ', 'ﾉ', 'ﾊ', 'ﾋ', 'ﾌ', 'ﾍ', 'ﾎ', 'ﾏ', 'ﾐ', 'ﾑ', 'ﾒ',
+            'ﾓ', 'ﾔ', 'ﾕ', 'ﾖ', 'ﾗ', 'ﾘ', 'ﾙ', 'ﾚ', 'ﾛ', 'ﾜ', 'ﾝ', '0', '1', '7',
         ],
         MatrixCharset::Hex => &[
             '0', '1', '2', '3', '4', '5', '6', '7', '8', '9', 'A', 'B', 'C', 'D', 'E', 'F',

@@ -54,7 +54,11 @@ impl BackgroundEffect for ScanlinesEffect {
         let spacing = cfg.scanlines.spacing.max(1);
         let intensity = cfg.scanlines.intensity.clamp(0.05, 1.0);
         let line_color = parse_color(&cfg.scanlines.color, theme.border);
-        let band_fg = blend_color(line_color, theme.background, (cfg.opacity * intensity).clamp(0.08, 0.8));
+        let band_fg = blend_color(
+            line_color,
+            theme.background,
+            (cfg.opacity * intensity).clamp(0.08, 0.8),
+        );
         let sweep_row = target.top() + (self.sweep_y.floor() as u16 % target.height.max(1));
 
         for y in target.top()..target.bottom() {
@@ -65,7 +69,11 @@ impl BackgroundEffect for ScanlinesEffect {
             }
 
             let fg = if is_sweep {
-                blend_color(theme.primary, theme.background, (cfg.opacity * 0.75).clamp(0.15, 0.9))
+                blend_color(
+                    theme.primary,
+                    theme.background,
+                    (cfg.opacity * 0.75).clamp(0.15, 0.9),
+                )
             } else {
                 band_fg
             };

@@ -158,14 +158,7 @@ pub fn draw_frame_with_lua(
 
     if customizer.open {
         render_customizer(
-            frame,
-            area,
-            customizer,
-            config,
-            themes,
-            animations,
-            effect,
-            ctx.theme,
+            frame, area, customizer, config, themes, animations, effect, ctx.theme,
         );
     } else if ctx.show_help {
         render_help_overlay(frame, area, ctx.theme);

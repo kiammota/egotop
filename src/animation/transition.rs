@@ -129,7 +129,6 @@ impl AnimationCatalog {
             entry.package.definition.mode != crate::config::AnimationRenderMode::Transition
         })
     }
-
 }
 
 fn catalog_entry_from_package(pkg: AnimationPackage, is_community: bool) -> AnimationCatalogEntry {

@@ -16,19 +16,19 @@ use egotop::config::{
     ThemeEntry, UiConfig, ViewMode, load_from_path, load_or_create, load_packages_from_dir,
     validate_safe_asset_path,
 };
+use egotop::runtime::{
+    ChangeDebouncer, ConfigurationRuntime, LoadStatus, ManagedAppTarget, ResourceId, ResourceKind,
+    ResourceRegistry, RuntimePaths, RuntimeResourceManager, ValidationStatus, WatchEventKind,
+};
 use egotop::system::SystemCollector;
 use egotop::system::os::parse_os_release;
 use egotop::system::uptime::format_uptime;
 use egotop::terminal::renderer::{CursorStartupState, draw_frame};
 use egotop::ui::borders::{BorderChars, parse_border_style, validate_border_char};
-use egotop::runtime::{
-    ChangeDebouncer, ConfigurationRuntime, LoadStatus, ManagedAppTarget, ResourceId, ResourceKind,
-    ResourceRegistry, RuntimePaths, RuntimeResourceManager, ValidationStatus, WatchEventKind,
-};
 use egotop::ui::components::render_clipped;
 use egotop::ui::customizer::{
-    CustomizerState, CustomizerTab, DiagnosticsOverlayState, DiagnosticsViewMode, render_customizer,
-    render_diagnostics_overlay,
+    CustomizerState, CustomizerTab, DiagnosticsOverlayState, DiagnosticsViewMode,
+    render_customizer, render_diagnostics_overlay,
 };
 use egotop::ui::fonts::{FigletFont, available_fonts, load_font, normalize_ascii_text};
 use egotop::ui::theme::{Theme, adapt_color, parse_color, rgb_to_ansi256};
@@ -43,13 +43,13 @@ use egotop::ui::{
     EffectPolicy, ExclusionMask, GradientDirection, LayoutRegion, RevealState,
     compute_dashboard_layout, compute_layout, has_container, remove_container,
 };
-use unicode_width::UnicodeWidthStr;
 use ratatui::Terminal;
 use ratatui::backend::TestBackend;
 use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
 use ratatui::style::Color;
 use std::time::{SystemTime, UNIX_EPOCH};
+use unicode_width::UnicodeWidthStr;
 
 fn temp_config_path(suffix: &str) -> std::path::PathBuf {
     let nanos = SystemTime::now()
@@ -92,7 +92,11 @@ fn config_rejects_invalid_lua_and_out_of_range_values() {
     let err = load_from_path(&path).unwrap_err();
     assert!(err.to_string().contains("theme.primary"));
 
-    std::fs::write(&path, "egotop.theme({ borders = { horizontal = \"❌\" } })\n").unwrap();
+    std::fs::write(
+        &path,
+        "egotop.theme({ borders = { horizontal = \"❌\" } })\n",
+    )
+    .unwrap();
     let err = load_from_path(&path).unwrap_err();
     assert!(err.to_string().contains("theme.borders.horizontal"));
 
@@ -185,8 +189,14 @@ fn flat_container_layout_fixed_relative_fill_padding_gap_visibility() {
 #[test]
 fn command_parser_and_contextual_completion_engine() {
     // Scenarios 8 & 9: :w / :write and :q / :quit (and :save must NOT exist)
-    assert_eq!(parse_command(":w").unwrap(), ParsedCommand::Write(WriteTarget::All));
-    assert_eq!(parse_command(":write").unwrap(), ParsedCommand::Write(WriteTarget::All));
+    assert_eq!(
+        parse_command(":w").unwrap(),
+        ParsedCommand::Write(WriteTarget::All)
+    );
+    assert_eq!(
+        parse_command(":write").unwrap(),
+        ParsedCommand::Write(WriteTarget::All)
+    );
     assert_eq!(
         parse_command(":write config").unwrap(),
         ParsedCommand::Write(WriteTarget::Config)
@@ -285,7 +295,11 @@ fn command_parser_and_contextual_completion_engine() {
     assert!(res.items.iter().any(|i| i.insert_text == "my_grid"));
 
     let res = CompletionEngine::complete("set border.", 11, &registry, &ctx);
-    assert!(res.items.iter().any(|i| i.insert_text == "border.horizontal"));
+    assert!(
+        res.items
+            .iter()
+            .any(|i| i.insert_text == "border.horizontal")
+    );
     assert!(res.items.iter().any(|i| i.insert_text == "border.style"));
 
     let res = CompletionEngine::complete("set border.style ", 17, &registry, &ctx);
@@ -344,8 +358,11 @@ fn border_chars_validation_and_runtime_application() {
     assert_eq!(parse_border_style("none").unwrap(), BorderStyle::None);
     let mut no_border_cfg = Config::default();
     no_border_cfg.theme.border_type = BorderStyle::None;
-    let layout_no_border =
-        compute_dashboard_layout(Rect::new(0, 0, 100, 30), &no_border_cfg, ViewMode::Dashboard);
+    let layout_no_border = compute_dashboard_layout(
+        Rect::new(0, 0, 100, 30),
+        &no_border_cfg,
+        ViewMode::Dashboard,
+    );
     let sys_no_border = layout_no_border.find_container("system").unwrap();
     // With border none, inner is contained within outer (padding may be zero for canvas)
     assert!(sys_no_border.inner_rect.x >= sys_no_border.outer_rect.x);
@@ -527,7 +544,60 @@ fn full_dashboard_and_cursor_startup_render_via_test_backend() {
         ..ctx
     };
 
+    // Verify configurable border glyphs at the known-good dashboard size. The smaller
+    // resize cases below may legitimately have no panel if the mosaic minima cannot fit.
+    let mut nord_term = Terminal::new(TestBackend::new(120, 36)).unwrap();
+    nord_term
+        .draw(|frame| {
+            draw_frame(
+                frame,
+                &cfg,
+                effect.as_ref(),
+                &transition,
+                &anim_store,
+                &mut customizer,
+                &cmd_line,
+                &startup,
+                &themes,
+                &catalog,
+                &nord_ctx,
+            );
+        })
+        .unwrap();
+    let nord_buf = nord_term.backend().buffer();
+    let top_left_found = (0..nord_buf.area.height)
+        .any(|y| (0..nord_buf.area.width).any(|x| nord_buf[(x, y)].symbol() == "╔"));
+    let horizontal_found = (0..nord_buf.area.height)
+        .any(|y| (0..nord_buf.area.width).any(|x| nord_buf[(x, y)].symbol() == "═"));
+    let border_color_found = (0..nord_buf.area.height).any(|y| {
+        (0..nord_buf.area.width)
+            .any(|x| nord_buf[(x, y)].symbol() == "╔" && nord_buf[(x, y)].fg == nord_theme.border)
+    });
+    assert!(
+        top_left_found,
+        "custom top-left border glyph was not rendered"
+    );
+    assert!(
+        horizontal_found,
+        "custom horizontal border glyph was not rendered"
+    );
+    assert!(border_color_found, "custom border color was not rendered");
+
+    // Resize coverage is independent of whether a small viewport can fit a mosaic panel.
+    // Every returned rectangle must stay inside the terminal and the command line must
+    // remain available on the final row at every tested size.
     for (w, h) in [(100, 30), (50, 14), (28, 8)] {
+        let resized_area = Rect::new(0, 0, w, h);
+        let resized_layout = compute_dashboard_layout(resized_area, &cfg, ViewMode::Dashboard);
+        for placed in &resized_layout.containers {
+            assert_eq!(
+                placed.outer_rect.intersection(resized_area),
+                placed.outer_rect,
+                "container {} escaped the viewport at {w}x{h}",
+                placed.name
+            );
+        }
+
         let mut resized_term = Terminal::new(TestBackend::new(w, h)).unwrap();
         resized_term
             .draw(|frame| {
@@ -542,26 +612,17 @@ fn full_dashboard_and_cursor_startup_render_via_test_backend() {
                     &startup,
                     &themes,
                     &catalog,
-                    &nord_ctx,
+                    &ctx,
                 );
             })
             .unwrap();
-        let r_buf = resized_term.backend().buffer();
-        let mut r_dump = String::new();
-        for y in 0..r_buf.area.height {
-            for x in 0..r_buf.area.width {
-                r_dump.push_str(r_buf[(x, y)].symbol());
-            }
-        }
-        assert!(r_dump.contains("╔"));
-        assert!(r_dump.contains("═"));
-        // Verify popup border uses Nord theme border color at bottom area
-        let popup_border_color_found = (0..r_buf.area.height).any(|y| {
-            (0..r_buf.area.width).any(|x| {
-                r_buf[(x, y)].symbol() == "╔" && r_buf[(x, y)].fg == nord_theme.border
-            })
-        });
-        assert!(popup_border_color_found);
+        let resized_buf = resized_term.backend().buffer();
+        assert_eq!(resized_buf.area, resized_area);
+        assert_eq!(
+            resized_buf[(0, h - 1)].symbol(),
+            ":",
+            "command line must remain visible after resize to {w}x{h}"
+        );
     }
 }
 
@@ -613,17 +674,35 @@ fn default_three_panel_layout_uses_all_regions_and_renders_for_builtin_themes() 
         assert_eq!(system.config.region, LayoutRegion::Main);
         assert_eq!(car.config.region, LayoutRegion::Main);
         assert_eq!(car.outer_rect.right(), 120);
-        assert_eq!(layout.containers.iter().filter(|p| p.config.region == LayoutRegion::Main).count(), 3);
+        assert_eq!(
+            layout
+                .containers
+                .iter()
+                .filter(|p| p.config.region == LayoutRegion::Main)
+                .count(),
+            3
+        );
         assert!(system.inner_rect.height >= 10);
         assert!(car.inner_rect.width > 0 && car.inner_rect.height > 0);
         assert!(layout.find_container("greeting").is_none());
         let theme = &themes[theme_name].theme;
         let snapshot = SystemCollector::new().collect(120, 40);
         let reveal = RevealState::complete();
-        let render_ctx = RenderContext { config: &cfg, theme, snapshot: &snapshot, reveal: &reveal,
-            view_mode: ViewMode::Dashboard, paused: false, show_help: false, fps: 30.0,
-            status_toast: None, transparent_bg: theme.background == Color::Reset, config_error_count: 0 };
-        let pipeline = BackgroundPipeline::from_config_and_lua(&cfg.background, &[], 120, 40, Some(theme));
+        let render_ctx = RenderContext {
+            config: &cfg,
+            theme,
+            snapshot: &snapshot,
+            reveal: &reveal,
+            view_mode: ViewMode::Dashboard,
+            paused: false,
+            show_help: false,
+            fps: 30.0,
+            status_toast: None,
+            transparent_bg: theme.background == Color::Reset,
+            config_error_count: 0,
+        };
+        let pipeline =
+            BackgroundPipeline::from_config_and_lua(&cfg.background, &[], 120, 40, Some(theme));
         let catalog = AnimationCatalog::load();
         let transition = TransitionPlayer::new("none", &catalog, 0);
         let store = ComponentAnimationStore::new();
@@ -632,24 +711,69 @@ fn default_three_panel_layout_uses_all_regions_and_renders_for_builtin_themes() 
         let startup = CursorStartupState::new(false);
         let entries = themes.values().cloned().collect::<Vec<_>>();
         let mut terminal = Terminal::new(TestBackend::new(120, 40)).unwrap();
-        terminal.draw(|frame| draw_frame(frame, &cfg, &pipeline, &transition, &store, &mut customizer, &command_line, &startup, &entries, &catalog, &render_ctx)).unwrap();
+        terminal
+            .draw(|frame| {
+                draw_frame(
+                    frame,
+                    &cfg,
+                    &pipeline,
+                    &transition,
+                    &store,
+                    &mut customizer,
+                    &command_line,
+                    &startup,
+                    &entries,
+                    &catalog,
+                    &render_ctx,
+                )
+            })
+            .unwrap();
         let rendered = terminal.backend().buffer();
-        assert_eq!(rendered[(header.outer_rect.right() - 1, header.outer_rect.y)].bg, theme.background);
-        assert_eq!(rendered[(distro.outer_rect.x, distro.outer_rect.y)].symbol(), "╭");
+        assert_eq!(
+            rendered[(header.outer_rect.right() - 1, header.outer_rect.y)].bg,
+            theme.background
+        );
+        assert_eq!(
+            rendered[(distro.outer_rect.x, distro.outer_rect.y)].symbol(),
+            "╭"
+        );
     }
     let short = compute_dashboard_layout(Rect::new(0, 0, 80, 24), &cfg, ViewMode::Dashboard);
     assert!(short.find_container("system").unwrap().inner_rect.height >= 6);
-    assert!(short.find_container("delorian.gif").unwrap().inner_rect.width > 0);
-    assert!(short.find_container("status_footer").unwrap().outer_rect.height >= 1);
+    assert!(
+        short
+            .find_container("delorian.gif")
+            .unwrap()
+            .inner_rect
+            .width
+            > 0
+    );
+    assert!(
+        short
+            .find_container("status_footer")
+            .unwrap()
+            .outer_rect
+            .height
+            >= 1
+    );
     let mut canvas_cfg = cfg;
-    let distro = canvas_cfg.ui.containers.iter_mut().find(|c| c.name == "distro").unwrap();
+    let distro = canvas_cfg
+        .ui
+        .containers
+        .iter_mut()
+        .find(|c| c.name == "distro")
+        .unwrap();
     distro.kind = ComponentKind::Canvas;
     distro.padding = 5;
     distro.border.enabled = false;
     distro.border.title = None;
     distro.content.title = None;
-    let canvas_layout = compute_dashboard_layout(Rect::new(0, 0, 120, 40), &canvas_cfg, ViewMode::Dashboard);
-    assert_eq!(canvas_layout.find_container("distro").unwrap().inner_rect, canvas_layout.find_container("distro").unwrap().outer_rect);
+    let canvas_layout =
+        compute_dashboard_layout(Rect::new(0, 0, 120, 40), &canvas_cfg, ViewMode::Dashboard);
+    assert_eq!(
+        canvas_layout.find_container("distro").unwrap().inner_rect,
+        canvas_layout.find_container("distro").unwrap().outer_rect
+    );
 }
 
 #[test]
@@ -701,8 +825,14 @@ fn activity_rows_and_both_graphs_fit_with_and_without_container_border() {
 
         let layout = compute_dashboard_layout(Rect::new(0, 0, 80, 9), &cfg, ViewMode::Dashboard);
         let placed = layout.find_container("activity").unwrap();
-        assert_eq!(placed.outer_rect.height, 8, "activity outer height with_border={with_border}");
-        assert!(placed.inner_rect.height >= 6, "activity inner height with_border={with_border}");
+        assert_eq!(
+            placed.outer_rect.height, 8,
+            "activity outer height with_border={with_border}"
+        );
+        assert!(
+            placed.inner_rect.height >= 6,
+            "activity inner height with_border={with_border}"
+        );
         if with_border {
             assert!(
                 placed.inner_rect.width < placed.outer_rect.width
@@ -718,7 +848,15 @@ fn container_layout_small_terminal_resize_no_overlap_and_clipping() {
     let mut cfg = Config::default();
     cfg.background.effect = EffectKind::Particles;
 
-    for (w, h) in [(0, 0), (6, 3), (10, 4), (20, 8), (45, 16), (80, 24), (200, 60)] {
+    for (w, h) in [
+        (0, 0),
+        (6, 3),
+        (10, 4),
+        (20, 8),
+        (45, 16),
+        (80, 24),
+        (200, 60),
+    ] {
         let screen = Rect::new(0, 0, w, h);
         for mode in [ViewMode::Dashboard, ViewMode::Compact, ViewMode::Minimal] {
             let layout = compute_dashboard_layout(screen, &cfg, mode);
@@ -753,7 +891,13 @@ fn container_layout_small_terminal_resize_no_overlap_and_clipping() {
         render_clipped(frame, target, |buf, local| {
             // Attempt to draw inside local bounds (and even beyond via set_stringn)
             for y in 0..local.height {
-                buf.set_stringn(0, y, "XXXXXXXXXXXX", local.width as usize, ratatui::style::Style::default());
+                buf.set_stringn(
+                    0,
+                    y,
+                    "XXXXXXXXXXXX",
+                    local.width as usize,
+                    ratatui::style::Style::default(),
+                );
             }
         });
     })
@@ -761,11 +905,16 @@ fn container_layout_small_terminal_resize_no_overlap_and_clipping() {
     let buf = term.backend().buffer();
     for y in 0..10u16 {
         for x in 0..20u16 {
-            let inside = x >= target.x && x < target.right() && y >= target.y && y < target.bottom();
+            let inside =
+                x >= target.x && x < target.right() && y >= target.y && y < target.bottom();
             if inside {
                 assert_eq!(buf[(x, y)].symbol(), "X");
             } else {
-                assert_eq!(buf[(x, y)].symbol(), " ", "cell ({x},{y}) leaked outside {target:?}");
+                assert_eq!(
+                    buf[(x, y)].symbol(),
+                    " ",
+                    "cell ({x},{y}) leaked outside {target:?}"
+                );
             }
         }
     }
@@ -837,7 +986,10 @@ fn animations_update_and_render_within_bounds_and_regions() {
     let mut cfg = Config::default();
     cfg.background.effect = EffectKind::Particles;
     let theme = Theme::from_config(&cfg.theme);
-    assert_eq!(parse_color("#39FF88", Color::Reset), Color::Rgb(57, 255, 136));
+    assert_eq!(
+        parse_color("#39FF88", Color::Reset),
+        Color::Rgb(57, 255, 136)
+    );
 
     let area = Rect::new(0, 0, 80, 24);
     let region = RegionConfig {
@@ -1027,7 +1179,10 @@ fn popup_layout_prevents_overflow_handles_unicode_and_resizes_cleanly() {
 
     let (n, t, d) = allocate_three_column_widths(20, 16, 10, 9);
     assert!(n + t + d <= 20);
-    assert_eq!(d, 0, "description must hide when narrow width only fits name + tag");
+    assert_eq!(
+        d, 0,
+        "description must hide when narrow width only fits name + tag"
+    );
 
     // 2. Customizer popup (especially Animations tab) stays strictly inside borders across resizes
     let mut cfg = Config::default();
@@ -1045,9 +1200,11 @@ fn popup_layout_prevents_overflow_handles_unicode_and_resizes_cleanly() {
             source_path: None,
         },
     ];
-    let mut bundled_sample = TransitionPlayer::new("crt_power_on", &AnimationCatalog::load(), 600).package;
+    let mut bundled_sample =
+        TransitionPlayer::new("crt_power_on", &AnimationCatalog::load(), 600).package;
     bundled_sample.definition.mode = egotop::config::AnimationRenderMode::Scene;
-    let mut community_sample = TransitionPlayer::new("fade", &AnimationCatalog::load(), 600).package;
+    let mut community_sample =
+        TransitionPlayer::new("fade", &AnimationCatalog::load(), 600).package;
     community_sample.definition.mode = egotop::config::AnimationRenderMode::Scene;
     let catalog = AnimationCatalog {
         entries: vec![
@@ -1107,8 +1264,14 @@ fn popup_layout_prevents_overflow_handles_unicode_and_resizes_cleanly() {
 
             // Borders around modal must stay intact (never overwritten by overflowing spans)
             assert_eq!(buf[(rect.x, rect.y)].symbol(), theme.borders.top_left);
-            assert_eq!(buf[(rect.right() - 1, rect.y)].symbol(), theme.borders.top_right);
-            assert_eq!(buf[(rect.x, rect.bottom() - 1)].symbol(), theme.borders.bottom_left);
+            assert_eq!(
+                buf[(rect.right() - 1, rect.y)].symbol(),
+                theme.borders.top_right
+            );
+            assert_eq!(
+                buf[(rect.x, rect.bottom() - 1)].symbol(),
+                theme.borders.bottom_left
+            );
             assert_eq!(
                 buf[(rect.right() - 1, rect.bottom() - 1)].symbol(),
                 theme.borders.bottom_right
@@ -1243,7 +1406,10 @@ fn global_border_style_applies_to_all_containers_and_none_removes_all() {
         theme.set_border_style(style);
         let layout = compute_dashboard_layout(area, &cfg, ViewMode::Dashboard);
         assert!(
-            layout.containers.iter().all(|c| c.outer_rect.bottom() <= area.bottom() - 1),
+            layout
+                .containers
+                .iter()
+                .all(|c| c.outer_rect.bottom() <= area.bottom() - 1),
             "dashboard layout must leave bottom row free for Vim command line"
         );
 
@@ -1273,7 +1439,9 @@ fn global_border_style_applies_to_all_containers_and_none_removes_all() {
         let first_bordered = layout
             .containers
             .iter()
-            .find(|c| c.config.border.enabled && c.outer_rect.width >= 4 && c.outer_rect.height >= 4)
+            .find(|c| {
+                c.config.border.enabled && c.outer_rect.width >= 4 && c.outer_rect.height >= 4
+            })
             .expect("expected at least one bordered container");
         let tl = buf[(first_bordered.outer_rect.x, first_bordered.outer_rect.y)].symbol();
         assert_eq!(
@@ -1291,7 +1459,10 @@ fn global_border_style_applies_to_all_containers_and_none_removes_all() {
     theme_none.set_border_style(BorderStyle::None);
     let layout_none = compute_dashboard_layout(area, &cfg, ViewMode::Dashboard);
     assert!(
-        layout_none.containers.iter().all(|c| !c.config.border.enabled),
+        layout_none
+            .containers
+            .iter()
+            .all(|c| !c.config.border.enabled),
         "all containers must disable borders when global border_type is None"
     );
 }
@@ -1313,12 +1484,16 @@ fn geometry_morphing_easing_and_subcell_rasterizers() {
     }
 
     // All primitives normalize cleanly to fixed MORPH_SAMPLE_COUNT and interpolate continuously
-    let circle = ShapeSpec::from_primitive(ShapePrimitive::Circle, 6, Vec::new()).normalized_contour();
-    let square = ShapeSpec::from_primitive(ShapePrimitive::Square, 6, Vec::new()).normalized_contour();
+    let circle =
+        ShapeSpec::from_primitive(ShapePrimitive::Circle, 6, Vec::new()).normalized_contour();
+    let square =
+        ShapeSpec::from_primitive(ShapePrimitive::Square, 6, Vec::new()).normalized_contour();
     let triangle =
         ShapeSpec::from_primitive(ShapePrimitive::Triangle, 6, Vec::new()).normalized_contour();
-    let hexagon = ShapeSpec::from_primitive(ShapePrimitive::Polygon, 6, Vec::new()).normalized_contour();
-    let rect = ShapeSpec::from_primitive(ShapePrimitive::Rectangle, 6, Vec::new()).normalized_contour();
+    let hexagon =
+        ShapeSpec::from_primitive(ShapePrimitive::Polygon, 6, Vec::new()).normalized_contour();
+    let rect =
+        ShapeSpec::from_primitive(ShapePrimitive::Rectangle, 6, Vec::new()).normalized_contour();
     let line = ShapeSpec::from_primitive(ShapePrimitive::Line, 6, Vec::new()).normalized_contour();
     let path = ShapeSpec::from_primitive(
         ShapePrimitive::Path,
@@ -1334,8 +1509,18 @@ fn geometry_morphing_easing_and_subcell_rasterizers() {
     let morphed = morph_contours(&circle, &square, 0.5);
     assert_eq!(morphed.len(), MORPH_SAMPLE_COUNT);
     // Mid-morph differs smoothly from both endpoints
-    assert!(morphed.iter().zip(&circle).any(|(m, c)| (m.0 - c.0).abs() > 0.02));
-    assert!(morphed.iter().zip(&square).any(|(m, s)| (m.0 - s.0).abs() > 0.02));
+    assert!(
+        morphed
+            .iter()
+            .zip(&circle)
+            .any(|(m, c)| (m.0 - c.0).abs() > 0.02)
+    );
+    assert!(
+        morphed
+            .iter()
+            .zip(&square)
+            .any(|(m, s)| (m.0 - s.0).abs() > 0.02)
+    );
 
     // Rasterize across Braille, Quadrant/Block, and ASCII inside clip bounds
     let area = Rect::new(0, 0, 32, 16);
@@ -1370,7 +1555,10 @@ fn geometry_morphing_easing_and_subcell_rasterizers() {
             .iter()
             .filter(|cell| cell.symbol() != " ")
             .count();
-        assert!(drawn > 5, "renderer {renderer:?} produced too few glyphs: {drawn}");
+        assert!(
+            drawn > 5,
+            "renderer {renderer:?} produced too few glyphs: {drawn}"
+        );
     }
 
     // ANSI-256 color fallback
@@ -1459,8 +1647,14 @@ fn timeline_loops_unified_showcases_text_fx_and_backgrounds() {
     let mut b1 = Buffer::empty(area);
     morph.render_scene(&mut b1, area, &theme);
     assert_ne!(
-        b0.content.iter().map(|c| c.symbol().to_string()).collect::<Vec<_>>(),
-        b1.content.iter().map(|c| c.symbol().to_string()).collect::<Vec<_>>()
+        b0.content
+            .iter()
+            .map(|c| c.symbol().to_string())
+            .collect::<Vec<_>>(),
+        b1.content
+            .iter()
+            .map(|c| c.symbol().to_string())
+            .collect::<Vec<_>>()
     );
 
     // 3. All 9 Text Animation Engine effects render cleanly inside clip bounds
@@ -1496,7 +1690,11 @@ fn timeline_loops_unified_showcases_text_fx_and_backgrounds() {
             area,
         );
         assert!(!cells.is_empty(), "text effect {eff:?} emitted zero cells");
-        assert!(cells.iter().all(|c| c.x < area.right() && c.y < area.bottom()));
+        assert!(
+            cells
+                .iter()
+                .all(|c| c.x < area.right() && c.y < area.bottom())
+        );
     }
 
     // 4. Multi-layer BackgroundPipeline composition, resize, speed & pause
@@ -1529,7 +1727,12 @@ fn timeline_loops_unified_showcases_text_fx_and_backgrounds() {
     bg.update(0.2, &cfg.background);
     bg.resize(60, 18, &cfg.background);
     let mut bg_buf = Buffer::empty(Rect::new(0, 0, 60, 18));
-    bg.render(&mut bg_buf, Rect::new(0, 0, 60, 18), &cfg.background, &theme);
+    bg.render(
+        &mut bg_buf,
+        Rect::new(0, 0, 60, 18),
+        &cfg.background,
+        &theme,
+    );
     assert!(bg_buf.content.iter().any(|c| c.symbol() != " "));
     bg.pause();
     bg.resume();
@@ -1708,10 +1911,13 @@ danger = "#FF5555"
 
     let mut initial_cfg = Config::default();
     initial_cfg.theme.name = "bamboo".to_string();
-    std::fs::write(&paths.config_path, toml::to_string_pretty(&initial_cfg).unwrap()).unwrap();
+    std::fs::write(
+        &paths.config_path,
+        toml::to_string_pretty(&initial_cfg).unwrap(),
+    )
+    .unwrap();
 
-    let mut runtime =
-        ConfigurationRuntime::start(paths.clone(), initial_cfg.clone(), false);
+    let mut runtime = ConfigurationRuntime::start(paths.clone(), initial_cfg.clone(), false);
     // Theme name may come from TOML or last-known-good Lua default during migration
     assert!(
         runtime.diagnostics().error_count() <= 1,
@@ -1755,11 +1961,9 @@ danger = "#FF5555"
     let commit = runtime.reload_all();
     assert!(commit.had_errors);
     assert!(
-        runtime
-            .diagnostics()
-            .active_errors()
-            .iter()
-            .any(|d| d.code == "E1002" && d.field_path.as_deref() == Some("general.unknown_setting"))
+        runtime.diagnostics().active_errors().iter().any(
+            |d| d.code == "E1002" && d.field_path.as_deref() == Some("general.unknown_setting")
+        )
     );
 
     // 4. Wrong field type (E1003)
@@ -1782,7 +1986,11 @@ primary = "#39FF88"
 border = "invalid-color"
 "##;
     std::fs::write(&bamboo_path, bad_color_theme).unwrap();
-    std::fs::write(&paths.config_path, toml::to_string_pretty(&initial_cfg).unwrap()).unwrap();
+    std::fs::write(
+        &paths.config_path,
+        toml::to_string_pretty(&initial_cfg).unwrap(),
+    )
+    .unwrap();
     let commit = runtime.reload_all();
     assert!(commit.had_errors);
     let color_err = runtime
@@ -1815,14 +2023,21 @@ border = "invalid-color"
         };
         RuntimeResourceManager::apply_commit(&commit, runtime.state(), &mut target);
     }
-    assert_eq!(active_theme.border, border_before, "failed reload must not mutate active theme");
+    assert_eq!(
+        active_theme.border, border_before,
+        "failed reload must not mutate active theme"
+    );
 
     // 10. Non-existent dependency (E1006: config references missing theme & font)
     std::fs::write(&bamboo_path, valid_theme).unwrap();
     let mut bad_dep_cfg = initial_cfg.clone();
     bad_dep_cfg.theme.name = "missing_theme".to_string();
     bad_dep_cfg.typography.font = "missing_font".to_string();
-    std::fs::write(&paths.config_path, toml::to_string_pretty(&bad_dep_cfg).unwrap()).unwrap();
+    std::fs::write(
+        &paths.config_path,
+        toml::to_string_pretty(&bad_dep_cfg).unwrap(),
+    )
+    .unwrap();
     let commit = runtime.reload_all();
     assert!(commit.had_errors);
     // At least one dependency diagnostic (theme and/or font) should be reported
@@ -1832,15 +2047,26 @@ border = "invalid-color"
         .iter()
         .filter(|d| d.code == "E1006" || d.code.starts_with("E10"))
         .count();
-    assert!(dep_errs >= 1 || commit.had_errors, "expected dependency diagnostics");
+    assert!(
+        dep_errs >= 1 || commit.had_errors,
+        "expected dependency diagnostics"
+    );
 
     // 12. Valid updated configuration commits & applies cleanly via RuntimeResourceManager
     let mut updated_theme = valid_theme.replace("#39FF88", "#00AAFF");
     updated_theme.push('\n');
     std::fs::write(&bamboo_path, updated_theme).unwrap();
-    std::fs::write(&paths.config_path, toml::to_string_pretty(&initial_cfg).unwrap()).unwrap();
+    std::fs::write(
+        &paths.config_path,
+        toml::to_string_pretty(&initial_cfg).unwrap(),
+    )
+    .unwrap();
     let commit = runtime.reload_all();
-    assert!(!commit.had_errors, "errors: {:?}", runtime.diagnostics().active_errors());
+    assert!(
+        !commit.had_errors,
+        "errors: {:?}",
+        runtime.diagnostics().active_errors()
+    );
     assert_eq!(runtime.diagnostics().error_count(), 0);
     {
         let mut target = ManagedAppTarget {
@@ -1877,15 +2103,22 @@ border = "invalid-color"
     // 6 & 7 & 15. Removed file, Renamed file, and Rescan watcher recovery
     let extra_theme = paths.themes_dir.join("temp_neon.toml");
     std::fs::write(&extra_theme, valid_theme.replace("bamboo", "temp_neon")).unwrap();
-    runtime.watcher().inject_event(extra_theme.clone(), WatchEventKind::Renamed);
-    assert!(runtime.poll().is_none(), "debounce window must delay immediate reload");
+    runtime
+        .watcher()
+        .inject_event(extra_theme.clone(), WatchEventKind::Renamed);
+    assert!(
+        runtime.poll().is_none(),
+        "debounce window must delay immediate reload"
+    );
     std::thread::sleep(Duration::from_millis(140));
     let commit = runtime.poll().expect("debounced rename event should flush");
     assert!(!commit.had_errors);
     assert!(runtime.state().themes.contains_key("temp_neon"));
 
     std::fs::remove_file(&extra_theme).unwrap();
-    runtime.watcher().inject_event(extra_theme.clone(), WatchEventKind::Removed);
+    runtime
+        .watcher()
+        .inject_event(extra_theme.clone(), WatchEventKind::Removed);
     assert!(runtime.poll().is_none());
     std::thread::sleep(Duration::from_millis(140));
     let commit = runtime.poll().expect("debounced remove event should flush");
@@ -1893,10 +2126,14 @@ border = "invalid-color"
     assert!(!runtime.state().themes.contains_key("temp_neon"));
 
     // Watcher recovery after Rescan
-    runtime.watcher().inject_event(std::path::PathBuf::new(), WatchEventKind::Rescan);
+    runtime
+        .watcher()
+        .inject_event(std::path::PathBuf::new(), WatchEventKind::Rescan);
     assert!(runtime.poll().is_none());
     std::thread::sleep(Duration::from_millis(140));
-    let rescan_commit = runtime.poll().expect("rescan recovery should trigger reload_all");
+    let rescan_commit = runtime
+        .poll()
+        .expect("rescan recovery should trigger reload_all");
     assert!(!rescan_commit.had_errors);
 
     // 8 & 9. Atomic save & rapid burst debouncing inside ChangeDebouncer
@@ -1914,7 +2151,12 @@ border = "invalid-color"
         WatchEventKind::Modified,
         t0 + Duration::from_millis(20),
     );
-    assert!(debouncer.flush_ready(t0 + Duration::from_millis(40)).0.is_empty());
+    assert!(
+        debouncer
+            .flush_ready(t0 + Duration::from_millis(40))
+            .0
+            .is_empty()
+    );
     let (ready, _) = debouncer.flush_ready(t0 + Duration::from_millis(120));
     assert_eq!(ready.len(), 1);
     assert_eq!(ready[0].event_count, 3);
@@ -2000,11 +2242,7 @@ fn real_notify_filesystem_watcher_detects_atomic_writes_and_edits() {
     // Simulate editor atomic write: write tmp -> rename into themes/live_jade.toml
     let tmp_file = paths.themes_dir.join(".live_jade.toml.tmp");
     let final_file = paths.themes_dir.join("live_jade.toml");
-    std::fs::write(
-        &tmp_file,
-        "name = \"live_jade\"\nprimary = \"#22DD88\"\n",
-    )
-    .unwrap();
+    std::fs::write(&tmp_file, "name = \"live_jade\"\nprimary = \"#22DD88\"\n").unwrap();
     std::fs::rename(&tmp_file, &final_file).unwrap();
 
     let mut seen_commit = None;
@@ -2091,7 +2329,11 @@ fn cli_commands_parse_and_execute_with_appropriate_exit_codes() {
     assert!(String::from_utf8_lossy(&ver_out.stdout).contains("egotop"));
 
     let cfg_path = temp_config_path("cli_subcmds");
-    std::fs::write(&cfg_path, egotop::lua::serialize_config_to_lua(&Config::default()).unwrap()).unwrap();
+    std::fs::write(
+        &cfg_path,
+        egotop::lua::serialize_config_to_lua(&Config::default()).unwrap(),
+    )
+    .unwrap();
 
     let summary_out = Command::new(bin)
         .args(["config", "--config", cfg_path.to_str().unwrap()])
@@ -2126,9 +2368,18 @@ fn cli_commands_parse_and_execute_with_appropriate_exit_codes() {
 
     // Invalid config must return non-zero exit code and structured diagnostics
     let bad_cfg_path = temp_config_path("cli_bad");
-    std::fs::write(&bad_cfg_path, "egotop.theme({ primary = \"not-a-color\" })\n").unwrap();
+    std::fs::write(
+        &bad_cfg_path,
+        "egotop.theme({ primary = \"not-a-color\" })\n",
+    )
+    .unwrap();
     let val_bad = Command::new(bin)
-        .args(["--config", bad_cfg_path.to_str().unwrap(), "config", "validate"])
+        .args([
+            "--config",
+            bad_cfg_path.to_str().unwrap(),
+            "config",
+            "validate",
+        ])
         .output()
         .unwrap();
     assert!(!val_bad.status.success());
@@ -2138,7 +2389,12 @@ fn cli_commands_parse_and_execute_with_appropriate_exit_codes() {
     let missing_cfg = temp_config_path("cli_missing_file");
     let _ = std::fs::remove_file(&missing_cfg);
     let val_missing = Command::new(bin)
-        .args(["--config", missing_cfg.to_str().unwrap(), "config", "validate"])
+        .args([
+            "--config",
+            missing_cfg.to_str().unwrap(),
+            "config",
+            "validate",
+        ])
         .output()
         .unwrap();
     assert!(!val_missing.status.success());
@@ -2147,7 +2403,10 @@ fn cli_commands_parse_and_execute_with_appropriate_exit_codes() {
     assert!(fonts_out.status.success());
     assert!(String::from_utf8_lossy(&fonts_out.stdout).contains("ANSI Shadow"));
 
-    let ctx_out = Command::new(bin).args(["context", "list"]).output().unwrap();
+    let ctx_out = Command::new(bin)
+        .args(["context", "list"])
+        .output()
+        .unwrap();
     assert!(ctx_out.status.success());
     assert!(
         String::from_utf8_lossy(&ctx_out.stdout)
@@ -2244,7 +2503,10 @@ text = "Hello EgoTop"
         Some(egotop::ui::components::ComponentAnimState::Spinner(s)) => s.frame_idx,
         _ => panic!("expected spinner state"),
     };
-    assert_ne!(idx_1, idx_2, "spinner frame index should advance across frames");
+    assert_ne!(
+        idx_1, idx_2,
+        "spinner frame index should advance across frames"
+    );
 
     // Verify default dashboard renders centered EGOTOP header without [Pg ...]
     let mut cfg = Config::default();
@@ -2300,7 +2562,10 @@ text = "Hello EgoTop"
             }
         }
     }
-    assert!(found_content, "expected some header/top content from Lua-driven UI");
+    assert!(
+        found_content,
+        "expected some header/top content from Lua-driven UI"
+    );
 }
 
 #[test]
@@ -2368,18 +2633,31 @@ message = "Press any key to start"
             break;
         }
     }
-    assert!(found_init, "init screen must display message and blinking cursor");
+    assert!(
+        found_init,
+        "init screen must display message and blinking cursor"
+    );
 
     // 2. Embedded FIGlet rendering + right-to-left continuous marquee slicing
     let figlet = render_figlet_lines("I'm Kimas.", "ANSI Shadow", false);
-    assert!(figlet.len() >= 5, "embedded ANSI Shadow should produce multi-line ASCII art");
+    assert!(
+        figlet.len() >= 5,
+        "embedded ANSI Shadow should produce multi-line ASCII art"
+    );
     let frame0 = slice_marquee_lines(&figlet, 20, 0, 6);
     let frame4 = slice_marquee_lines(&figlet, 20, 4, 6);
     assert_eq!(frame0.len(), figlet.len());
     assert_ne!(frame0, frame4, "marquee offset must shift visible window");
 
     // 3. Greeting marquee state advances in ComponentAnimationStore
-    cfg.ui.containers.push(ContainerConfig { name: "greeting".into(), kind: ComponentKind::Greeting, category: ComponentCategory::Static, width: ContainerSize::Fill(1), height: ContainerSize::Fixed(6), ..ContainerConfig::default() });
+    cfg.ui.containers.push(ContainerConfig {
+        name: "greeting".into(),
+        kind: ComponentKind::Greeting,
+        category: ComponentCategory::Static,
+        width: ContainerSize::Fill(1),
+        height: ContainerSize::Fixed(6),
+        ..ContainerConfig::default()
+    });
     cfg.ui.active_containers = None;
     cfg.ui.mosaic = None;
     let layout = compute_dashboard_layout(Rect::new(0, 0, 80, 24), &cfg, ViewMode::Dashboard);
@@ -2516,10 +2794,14 @@ fn transparency_preserves_background_animation_and_colors() {
         })
         .unwrap();
     let masked_buf = term_masked.backend().buffer();
-    let box_rect = compute_dashboard_layout(Rect::new(0, 0, 80, 24), &empty_text_cfg, ViewMode::Dashboard)
-        .find_container("empty_box")
-        .unwrap()
-        .outer_rect;
+    let box_rect = compute_dashboard_layout(
+        Rect::new(0, 0, 80, 24),
+        &empty_text_cfg,
+        ViewMode::Dashboard,
+    )
+    .find_container("empty_box")
+    .unwrap()
+    .outer_rect;
     for y in box_rect.y..box_rect.bottom() {
         for x in box_rect.x..box_rect.right() {
             assert_eq!(
@@ -2529,7 +2811,11 @@ fn transparency_preserves_background_animation_and_colors() {
             );
             assert_eq!(
                 masked_buf[(x, y)].bg,
-                if theme.panel_background == Color::Reset { Color::Black } else { theme.panel_background }
+                if theme.panel_background == Color::Reset {
+                    Color::Black
+                } else {
+                    theme.panel_background
+                }
             );
         }
     }
@@ -2627,7 +2913,10 @@ fn container_isolation_and_independent_transparency_flags() {
     let trans_rect = layout.find_container("transparent_box").unwrap().outer_rect;
 
     // Opaque container paints its own #112233 background, transparent container inherits theme.background
-    assert_eq!(buf[(opaque_rect.x, opaque_rect.y)].bg, Color::Rgb(0x11, 0x22, 0x33));
+    assert_eq!(
+        buf[(opaque_rect.x, opaque_rect.y)].bg,
+        Color::Rgb(0x11, 0x22, 0x33)
+    );
     assert_eq!(buf[(trans_rect.x, trans_rect.y)].bg, theme.background);
 
     // Theme transparency must not let the Z=0 background leak through a panel.
@@ -2666,7 +2955,10 @@ fn container_isolation_and_independent_transparency_flags() {
         })
         .unwrap();
     let buf2 = term2.backend().buffer();
-    assert_eq!(buf2[(opaque_rect.x, opaque_rect.y)].bg, Color::Rgb(0x11, 0x22, 0x33));
+    assert_eq!(
+        buf2[(opaque_rect.x, opaque_rect.y)].bg,
+        Color::Rgb(0x11, 0x22, 0x33)
+    );
     assert_eq!(buf2[(trans_rect.x, trans_rect.y)].bg, Color::Reset);
 }
 
@@ -2733,7 +3025,11 @@ fn container_styling_system_commands_gradient_effects_and_toml() {
     let themes = vec![];
     let animations = AnimationCatalog::load();
     let layouts = vec![];
-    let containers = vec!["root".to_string(), "system".to_string(), "hardware".to_string()];
+    let containers = vec![
+        "root".to_string(),
+        "system".to_string(),
+        "hardware".to_string(),
+    ];
     let cctx = CompletionContext {
         themes: &themes,
         animations: &animations,
@@ -2745,7 +3041,8 @@ fn container_styling_system_commands_gradient_effects_and_toml() {
     let id_comp = CompletionEngine::complete("container set sy", 16, &registry, &cctx);
     assert_eq!(id_comp.items.len(), 1);
     assert_eq!(id_comp.items[0].insert_text, "system");
-    let eff_comp = CompletionEngine::complete("container set system effects ", 29, &registry, &cctx);
+    let eff_comp =
+        CompletionEngine::complete("container set system effects ", 29, &registry, &cctx);
     assert!(eff_comp.items.iter().any(|i| i.insert_text == "isolated"));
 
     // 3. Runtime rendering: gradient + effect policy (allow vs exclude) + TOML persistence
@@ -2828,7 +3125,10 @@ fn container_styling_system_commands_gradient_effects_and_toml() {
     .unwrap();
     let buf = term.backend().buffer();
     assert_eq!(buf[(greet_rect.x, greet_rect.y)].symbol(), "╔");
-    assert_ne!(buf[(greet_rect.x, greet_rect.y)].bg, buf[(greet_rect.right() - 1, greet_rect.y)].bg);
+    assert_ne!(
+        buf[(greet_rect.x, greet_rect.y)].bg,
+        buf[(greet_rect.right() - 1, greet_rect.y)].bg
+    );
 }
 
 #[test]
@@ -2900,7 +3200,10 @@ fn fastfetch_collector_container_add_remove_persistence_and_restore() {
 #[test]
 fn background_persistence_and_write_command_single_submission() {
     // 1. :w and :wq parse distinctly
-    assert_eq!(parse_command(":w").unwrap(), ParsedCommand::Write(WriteTarget::All));
+    assert_eq!(
+        parse_command(":w").unwrap(),
+        ParsedCommand::Write(WriteTarget::All)
+    );
     assert_eq!(parse_command(":wq").unwrap(), ParsedCommand::WriteQuit);
 
     // 2. CommandLineState::submit clears buffer, closes popup/command mode, and runs once
@@ -2948,7 +3251,10 @@ fn background_persistence_and_write_command_single_submission() {
 
     let reloaded = load_from_path(&path).unwrap();
     assert_eq!(reloaded.background.layers.len(), 2);
-    assert_eq!(reloaded.background.layers[0].effect, BackgroundLayerKind::Starfield);
+    assert_eq!(
+        reloaded.background.layers[0].effect,
+        BackgroundLayerKind::Starfield
+    );
     assert_eq!(
         reloaded.background.layers[1].asset.as_deref(),
         Some("/nonexistent/missing_bg_asset.txt")
@@ -3011,7 +3317,12 @@ fn terminal_compatibility_diagnostics_and_check_command() {
     );
     assert_eq!(err_diag.color_capability, ColorCapability::Color16);
     assert_eq!(err_diag.error_count(), 1);
-    assert!(err_diag.findings.iter().any(|f| f.severity == CheckSeverity::Error));
+    assert!(
+        err_diag
+            .findings
+            .iter()
+            .any(|f| f.severity == CheckSeverity::Error)
+    );
     assert!(err_diag.summary().contains("1 ERR"));
 
     // 4. :check command parses cleanly
@@ -3234,7 +3545,12 @@ fn column_alignment_and_normal_casing_across_sections() {
     let layout = compute_dashboard_layout(area, &cfg, ViewMode::Dashboard);
     let mut collector = SystemCollector::new();
     let snapshot = collector.collect(area.width, area.height);
-    let effect = create_effect(EffectKind::Particles, area.width, area.height, &cfg.background);
+    let effect = create_effect(
+        EffectKind::Particles,
+        area.width,
+        area.height,
+        &cfg.background,
+    );
     let mut anim_store = ComponentAnimationStore::new();
     let catalog = AnimationCatalog::load();
     anim_store.update_all(0.1, &layout, &cfg, &catalog);
@@ -3296,23 +3612,36 @@ fn column_alignment_and_normal_casing_across_sections() {
     assert!(hw.inner_rect.width > 0 && hw.inner_rect.height > 0);
 }
 
-
-
 #[test]
 fn lua_themes_and_full_lua_architecture_controls_backgrounds_footer_wait_and_animations() {
     let themes = egotop::lua::load_all_lua_themes();
     let expected = [
-        ("obsidian-solid", Color::Rgb(0x0D, 0x0F, 0x14), Color::Rgb(0x16, 0x19, 0x22)),
+        (
+            "obsidian-solid",
+            Color::Rgb(0x0D, 0x0F, 0x14),
+            Color::Rgb(0x16, 0x19, 0x22),
+        ),
         ("glass-neon", Color::Reset, Color::Reset),
         ("frosted-slate", Color::Reset, Color::Rgb(0x1E, 0x24, 0x30)),
         ("solar-amber", Color::Rgb(0x12, 0x0C, 0x06), Color::Reset),
-        ("cyber-void", Color::Rgb(0x09, 0x06, 0x12), Color::Rgb(0x14, 0x0E, 0x24)),
-        ("bamboo", Color::Rgb(0x1B, 0x21, 0x18), Color::Rgb(0x23, 0x2B, 0x1F)),
+        (
+            "cyber-void",
+            Color::Rgb(0x09, 0x06, 0x12),
+            Color::Rgb(0x14, 0x0E, 0x24),
+        ),
+        (
+            "bamboo",
+            Color::Rgb(0x1B, 0x21, 0x18),
+            Color::Rgb(0x23, 0x2B, 0x1F),
+        ),
     ];
 
     for (name, exp_bg, exp_panel) in expected {
         let entry = &themes[name];
-        assert_eq!(entry.theme.background, exp_bg, "background mismatch in {name}");
+        assert_eq!(
+            entry.theme.background, exp_bg,
+            "background mismatch in {name}"
+        );
         assert_eq!(
             entry.theme.panel_background, exp_panel,
             "panel_background mismatch in {name}"
@@ -3391,8 +3720,8 @@ egotop.layout({
 
 #[test]
 fn lua_canvas_api_zbuffer_clipping_christmas_tree_and_layout_alignment() {
-    use egotop::lua::{AnimationLayer, CanvasBuffer, LuaAnimationRuntime, LuaCanvasHandle};
     use egotop::lua::load_lua_font;
+    use egotop::lua::{AnimationLayer, CanvasBuffer, LuaAnimationRuntime, LuaCanvasHandle};
     use egotop::ui::container::ComponentContent;
     use egotop::ui::theme::Theme;
     use mlua::Lua;
@@ -3400,8 +3729,16 @@ fn lua_canvas_api_zbuffer_clipping_christmas_tree_and_layout_alignment() {
 
     // 1. CanvasBuffer identity, clipping, intensity & Z-buffer precedence
     let lua = Lua::new();
-    let buf_arc = Arc::new(Mutex::new(CanvasBuffer::new_named("test_panel", "Isolated test canvas", 10, 5)));
-    let handle = LuaCanvasHandle::new(Arc::clone(&buf_arc), Theme::from_config(&Config::default().theme));
+    let buf_arc = Arc::new(Mutex::new(CanvasBuffer::new_named(
+        "test_panel",
+        "Isolated test canvas",
+        10,
+        5,
+    )));
+    let handle = LuaCanvasHandle::new(
+        Arc::clone(&buf_arc),
+        Theme::from_config(&Config::default().theme),
+    );
     lua.globals().set("canvas", handle).unwrap();
     let math_tbl = egotop::lua::canvas::create_math_table(&lua).unwrap();
     lua.globals().set("emath", math_tbl).unwrap();
@@ -3545,7 +3882,10 @@ fn lua_canvas_api_zbuffer_clipping_christmas_tree_and_layout_alignment() {
         "Christmas Canvas border/title corrupted: {tree_top_row:?}"
     );
     let footer_comp = layout.find_container("status_footer").unwrap();
-    assert!(footer_comp.outer_rect.height >= 1, "footer should occupy at least one row");
+    assert!(
+        footer_comp.outer_rect.height >= 1,
+        "footer should occupy at least one row"
+    );
     let cmd_row: String = (area.x..area.right())
         .map(|x| rendered[(x, area.bottom() - 1)].symbol())
         .collect();
@@ -3596,7 +3936,10 @@ fn flat_layout_linear_queue_lua_isolation_and_animation_resize() {
     let wide = compute_layout(Rect::new(0, 0, 100, 20), &bundle.config.ui);
     // All 4 fit side-by-side left-to-right on a 100-col terminal
     assert_eq!(wide.containers.len(), 4);
-    assert_eq!(wide.containers[0].outer_rect.y, wide.containers[3].outer_rect.y);
+    assert_eq!(
+        wide.containers[0].outer_rect.y,
+        wide.containers[3].outer_rect.y
+    );
     assert!(wide.containers[0].outer_rect.x < wide.containers[1].outer_rect.x);
     assert!(wide.containers[1].outer_rect.x < wide.containers[2].outer_rect.x);
     assert!(wide.containers[2].outer_rect.x < wide.containers[3].outer_rect.x);
@@ -3604,8 +3947,14 @@ fn flat_layout_linear_queue_lua_isolation_and_animation_resize() {
     // On a 50-col terminal (min_container_width=20), 4 items balance into 2 rows of 2
     let narrow = compute_layout(Rect::new(0, 0, 50, 20), &bundle.config.ui);
     assert_eq!(narrow.containers.len(), 4);
-    assert_eq!(narrow.containers[0].outer_rect.y, narrow.containers[1].outer_rect.y);
-    assert_eq!(narrow.containers[2].outer_rect.y, narrow.containers[3].outer_rect.y);
+    assert_eq!(
+        narrow.containers[0].outer_rect.y,
+        narrow.containers[1].outer_rect.y
+    );
+    assert_eq!(
+        narrow.containers[2].outer_rect.y,
+        narrow.containers[3].outer_rect.y
+    );
     assert!(narrow.containers[2].outer_rect.y > narrow.containers[0].outer_rect.y);
 
     // 3. Inline Lua container canvas isolation: out-of-bounds writes in "rogue" cannot leak into "neighbor"
@@ -3755,8 +4104,13 @@ fn unified_background_canvas_layers_borders_and_per_container_canvas_isolation()
         cfg.background.enabled = true;
         cfg.background.preset = Some(anim_name.to_string());
         cfg.background.effect = EffectKind::None; // Even when legacy enum is None, unified resolver runs!
-        let mut pipe = BackgroundPipeline::from_config_and_lua(&cfg.background, &[], 60, 20, Some(&theme));
-        assert_eq!(pipe.layer_count(), 1, "Background '{anim_name}' should load 1 layer");
+        let mut pipe =
+            BackgroundPipeline::from_config_and_lua(&cfg.background, &[], 60, 20, Some(&theme));
+        assert_eq!(
+            pipe.layer_count(),
+            1,
+            "Background '{anim_name}' should load 1 layer"
+        );
         pipe.update(0.1, &cfg.background);
         pipe.update(0.1, &cfg.background);
         let mut out = ratatui::buffer::Buffer::empty(Rect::new(0, 0, 60, 20));
@@ -3898,7 +4252,12 @@ fn unified_background_canvas_layers_borders_and_per_container_canvas_isolation()
     assert!(border_comp.items.iter().any(|i| i.insert_text == "double"));
     let anim_comp = CompletionEngine::complete("container set system animation ", 31, &reg, &cctx);
     assert!(anim_comp.items.iter().any(|i| i.insert_text == "water"));
-    assert!(anim_comp.items.iter().any(|i| i.insert_text == "christmas_tree"));
+    assert!(
+        anim_comp
+            .items
+            .iter()
+            .any(|i| i.insert_text == "christmas_tree")
+    );
 }
 
 #[test]
@@ -3920,7 +4279,8 @@ fn no_automatic_matrix_on_boot_or_christmas_and_clean_bottom_row() {
     }];
 
     let theme = Theme::from_config(&cfg.theme);
-    let mut pipeline = BackgroundPipeline::from_config_and_lua(&cfg.background, &[], 120, 36, Some(&theme));
+    let mut pipeline =
+        BackgroundPipeline::from_config_and_lua(&cfg.background, &[], 120, 36, Some(&theme));
     pipeline.update(0.1, &cfg.background);
     let transition = TransitionPlayer::new(&cfg.general.startup_animation, &catalog, 0);
     assert!(transition.finished);
@@ -3984,7 +4344,16 @@ fn no_automatic_matrix_on_boot_or_christmas_and_clean_bottom_row() {
         .inner_rect
         .y;
     let header_line: String = (0..120).map(|x| buf[(x, header_y)].symbol()).collect();
-    assert!(header_line.contains("egotop") || header_line.contains("CPU") || !header_line.trim().is_empty(), "Header empty: {header_line:?}");
+    assert!(
+        header_line.contains("egotop")
+            || header_line.contains("CPU")
+            || !header_line.trim().is_empty(),
+        "Header empty: {header_line:?}"
+    );
     let bottom_row: String = (0..120).map(|x| buf[(x, 35)].symbol()).collect();
-    assert_eq!(bottom_row.trim(), "", "Bottom command row should be clean, got: {bottom_row:?}");
+    assert_eq!(
+        bottom_row.trim(),
+        "",
+        "Bottom command row should be clean, got: {bottom_row:?}"
+    );
 }

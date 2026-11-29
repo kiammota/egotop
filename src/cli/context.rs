@@ -16,7 +16,9 @@ pub enum ContextCommand {
 pub fn handle(args: ContextArgs) -> Result<i32> {
     match args.command {
         ContextCommand::List => {
-            println!("No contexts available: runtime contexts are not implemented in this version of egotop.");
+            println!(
+                "No contexts available: runtime contexts are not implemented in this version of egotop."
+            );
             Ok(0)
         }
     }

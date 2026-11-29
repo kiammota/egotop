@@ -3,7 +3,7 @@
 //! Rust collects metrics; Lua reads them via `egotop.sys()` / `egotop.metrics()`.
 //! No presentation logic lives here.
 
-use crate::system::{format_bytes, SystemSnapshot};
+use crate::system::{SystemSnapshot, format_bytes};
 use mlua::{Lua, Table, Value};
 use std::sync::{Arc, Mutex, OnceLock};
 
@@ -115,9 +115,7 @@ pub fn snapshot_to_lua(lua: &Lua, snap: &SystemSnapshot) -> mlua::Result<Table> 
     activity.set("uptime", snap.activity.uptime_secs)?;
     activity.set(
         "uptime_human",
-        snap.activity
-            .uptime_secs
-            .map(crate::system::format_uptime),
+        snap.activity.uptime_secs.map(crate::system::format_uptime),
     )?;
     activity.set("load1", snap.activity.load_1m)?;
     activity.set("load5", snap.activity.load_5m)?;
@@ -162,8 +160,7 @@ pub fn snapshot_to_lua(lua: &Lua, snap: &SystemSnapshot) -> mlua::Result<Table> 
     // Helpers
     let format_bytes_fn = lua.create_function(|_, n: u64| Ok(format_bytes(n)))?;
     root.set("format_bytes", format_bytes_fn)?;
-    let format_uptime_fn =
-        lua.create_function(|_, n: u64| Ok(crate::system::format_uptime(n)))?;
+    let format_uptime_fn = lua.create_function(|_, n: u64| Ok(crate::system::format_uptime(n)))?;
     root.set("format_uptime", format_uptime_fn)?;
 
     // Clock helpers (no presentation — just values)
@@ -178,7 +175,9 @@ pub fn snapshot_to_lua(lua: &Lua, snap: &SystemSnapshot) -> mlua::Result<Table> 
 /// Register `egotop.sys` / `egotop.metrics` on the egotop table.
 pub fn register_sys_api(lua: &Lua, egotop: &Table) -> mlua::Result<()> {
     let read = lua.create_function(|lua, ()| {
-        let guard = store().lock().map_err(|e| mlua::Error::runtime(e.to_string()))?;
+        let guard = store()
+            .lock()
+            .map_err(|e| mlua::Error::runtime(e.to_string()))?;
         match guard.as_ref() {
             Some(snap) => Ok(Value::Table(snapshot_to_lua(lua, snap)?)),
             None => {

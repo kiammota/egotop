@@ -256,8 +256,11 @@ fn parse_lua_resource(
             })
         }
         _ => Err(vec![
-            Diagnostic::error("E1000", format!("Unsupported Lua resource '{}'", path.display()))
-                .with_location(Some(path), Some(1), Some(1)),
+            Diagnostic::error(
+                "E1000",
+                format!("Unsupported Lua resource '{}'", path.display()),
+            )
+            .with_location(Some(path), Some(1), Some(1)),
         ]),
     }
 }
@@ -325,7 +328,9 @@ fn parse_animation_resource(
         vec![
             Diagnostic::error("E1005", msg)
                 .with_location(Some(path), Some(1), Some(1))
-                .with_suggestion("Check [animation], [[tracks]], [[backgrounds]], and schema version"),
+                .with_suggestion(
+                    "Check [animation], [[tracks]], [[backgrounds]], and schema version",
+                ),
         ]
     })?;
     if def.name == "custom" {
@@ -468,7 +473,10 @@ pub fn validate_schema(parsed: &ParsedResource) -> Vec<Diagnostic> {
                 diags.push(
                     Diagnostic::error(
                         "E1005",
-                        format!("Unsupported animation schema version {}", def.schema_version),
+                        format!(
+                            "Unsupported animation schema version {}",
+                            def.schema_version
+                        ),
                     )
                     .with_location(Some(path), l, c)
                     .with_field("animation.version")
@@ -536,10 +544,7 @@ pub fn validate_schema(parsed: &ParsedResource) -> Vec<Diagnostic> {
 
 /// Stage 3: Validates semantic cross-field and cross-resource constraints (colors, border
 /// glyphs, referenced themes/animations/fonts, keyframe bounds, dependency cycles).
-pub fn validate_semantics(
-    parsed: &ParsedResource,
-    ctx: &ValidationContext<'_>,
-) -> Vec<Diagnostic> {
+pub fn validate_semantics(parsed: &ParsedResource, ctx: &ValidationContext<'_>) -> Vec<Diagnostic> {
     let mut diags = Vec::new();
     let path = &parsed.path;
     let raw = &parsed.raw_text;
@@ -593,7 +598,9 @@ pub fn validate_semantics(
             let tname = cfg.theme.name.trim().to_ascii_lowercase();
             let theme_exists = tname.is_empty()
                 || tname == "custom"
-                || builtin_theme_names().iter().any(|b| b.eq_ignore_ascii_case(&tname))
+                || builtin_theme_names()
+                    .iter()
+                    .any(|b| b.eq_ignore_ascii_case(&tname))
                 || ctx.themes.contains_key(&tname);
             if !theme_exists {
                 let (l, c) = locate_value_in_toml(raw, "name");
@@ -628,7 +635,10 @@ pub fn validate_semantics(
                     )
                     .with_location(Some(path), l, c)
                     .with_field("general.startup_animation")
-                    .with_expected_actual("installed animation id", cfg.general.startup_animation.clone()),
+                    .with_expected_actual(
+                        "installed animation id",
+                        cfg.general.startup_animation.clone(),
+                    ),
                 );
             }
 
@@ -651,7 +661,10 @@ pub fn validate_semantics(
         }
         ParsedPayload::Theme(entry) => {
             if let Some(val) = &parsed.toml_value {
-                let tbl = val.get("theme").and_then(|v| v.as_table()).or(val.as_table());
+                let tbl = val
+                    .get("theme")
+                    .and_then(|v| v.as_table())
+                    .or(val.as_table());
                 if let Some(t) = tbl {
                     for field in [
                         "background",
@@ -719,7 +732,10 @@ pub fn validate_semantics(
                         Diagnostic::error("E1004", format!("Invalid color value: \"{c}\""))
                             .with_location(Some(path), l, col)
                             .with_field(format!("tracks.{}.color", tr.id))
-                            .with_expected_actual("#RRGGBB, named color, or theme token", c.clone()),
+                            .with_expected_actual(
+                                "#RRGGBB, named color, or theme token",
+                                c.clone(),
+                            ),
                     );
                 }
                 if let Some(asset) = &tr.asset {
@@ -733,12 +749,9 @@ pub fn validate_semantics(
                         && !pkg.assets.contains_key(asset)
                     {
                         diags.push(
-                            Diagnostic::error(
-                                "E1008",
-                                format!("Missing package asset '{asset}'"),
-                            )
-                            .with_location(Some(path), None, None)
-                            .with_field(format!("tracks.{}.asset", tr.id)),
+                            Diagnostic::error("E1008", format!("Missing package asset '{asset}'"))
+                                .with_location(Some(path), None, None)
+                                .with_field(format!("tracks.{}.asset", tr.id)),
                         );
                     }
                 }
@@ -794,9 +807,7 @@ fn validate_font_ref(
     if f.is_empty() {
         return;
     }
-    let known_builtin = available_fonts()
-        .iter()
-        .any(|b| b.eq_ignore_ascii_case(f));
+    let known_builtin = available_fonts().iter().any(|b| b.eq_ignore_ascii_case(f));
     let known_custom = custom_fonts.contains(&f.to_ascii_lowercase());
     if !known_builtin && !known_custom {
         let (l, c) = locate_value_in_toml(raw, field);
@@ -814,7 +825,16 @@ fn is_valid_scene_color_or_token(spec: &str) -> bool {
     let low = spec.trim().to_ascii_lowercase();
     matches!(
         low.as_str(),
-        "primary" | "secondary" | "accent" | "text" | "muted" | "background" | "bg" | "panel" | "border" | "danger"
+        "primary"
+            | "secondary"
+            | "accent"
+            | "text"
+            | "muted"
+            | "background"
+            | "bg"
+            | "panel"
+            | "border"
+            | "danger"
     ) || is_valid_color_spec(spec)
 }
 
@@ -948,7 +968,14 @@ fn check_unknown_fields(
             check_subtable(
                 root,
                 "header",
-                &["enabled", "show_clock", "show_date", "show_indicators", "show_fps", "format"],
+                &[
+                    "enabled",
+                    "show_clock",
+                    "show_date",
+                    "show_indicators",
+                    "show_fps",
+                    "format",
+                ],
                 path,
                 raw,
                 diags,
@@ -988,7 +1015,11 @@ fn check_unknown_fields(
         }
         ResourceKind::Theme => {
             let tbl = root.get("theme").and_then(|v| v.as_table()).unwrap_or(root);
-            let prefix = if root.contains_key("theme") { "theme" } else { "" };
+            let prefix = if root.contains_key("theme") {
+                "theme"
+            } else {
+                ""
+            };
             check_allowed_keys(
                 tbl,
                 &[
@@ -1111,11 +1142,14 @@ fn check_allowed_keys(
             };
             let (l, c) = locate_field_in_toml(raw, &field_path);
             diags.push(
-                Diagnostic::error("E1002", format!("Unknown configuration field '{field_path}'"))
-                    .with_location(Some(path), l, c)
-                    .with_field(field_path)
-                    .with_expected_actual(allowed.join(", "), key.clone())
-                    .with_suggestion("Remove or rename the unknown key"),
+                Diagnostic::error(
+                    "E1002",
+                    format!("Unknown configuration field '{field_path}'"),
+                )
+                .with_location(Some(path), l, c)
+                .with_field(field_path)
+                .with_expected_actual(allowed.join(", "), key.clone())
+                .with_suggestion("Remove or rename the unknown key"),
             );
         }
     }

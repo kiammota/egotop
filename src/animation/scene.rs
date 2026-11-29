@@ -201,11 +201,7 @@ pub fn collect_ascii_sprite_cells(
         return Vec::new();
     }
 
-    let max_cols = lines
-        .iter()
-        .map(|l| l.chars().count())
-        .max()
-        .unwrap_or(0);
+    let max_cols = lines.iter().map(|l| l.chars().count()).max().unwrap_or(0);
     let height = lines.len();
     let origin_x = (cx - (max_cols as f32) * 0.5 * scale).round() as i32;
     let origin_y = (cy - (height as f32) * 0.5 * scale).round() as i32;
@@ -264,9 +260,7 @@ pub fn composite_scene_items(
     for item in items {
         match item {
             SceneDrawItem::Shape {
-                contour,
-                params,
-                ..
+                contour, params, ..
             } => {
                 rasterize_contour(&contour, &params, clip, buf);
             }

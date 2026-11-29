@@ -3,9 +3,9 @@ use crate::animation::{
     BackgroundPipeline, TransitionPlayer,
 };
 use crate::command::{
-    AnimationAction, BackgroundCommand, BorderCommand, CanvasCommand, IntroCommand, CommandLineState, CommandRegistry,
-    CompletionContext, ContainerCommand, ContainerProperty, LayoutSelection, ParsedCommand,
-    WriteTarget, parse_command,
+    AnimationAction, BackgroundCommand, BorderCommand, CanvasCommand, CommandLineState,
+    CommandRegistry, CompletionContext, ContainerCommand, ContainerProperty, IntroCommand,
+    LayoutSelection, ParsedCommand, WriteTarget, parse_command,
 };
 use crate::config::{
     BorderStyle, Config, EffectKind, StartupMode, StartupTrigger, ThemeEntry, ViewMode,
@@ -218,8 +218,11 @@ impl App {
     pub fn run(&mut self) -> Result<()> {
         let mut guard = TerminalGuard::enter()?;
         let initial_size = guard.terminal.size()?;
-        self.effect
-            .resize(initial_size.width, initial_size.height, &self.config.background);
+        self.effect.resize(
+            initial_size.width,
+            initial_size.height,
+            &self.config.background,
+        );
         if let Some(la) = &mut self.lua_anim {
             la.resize(initial_size.width, initial_size.height);
         }
@@ -227,15 +230,14 @@ impl App {
         let mut last_frame = Instant::now();
         let mut last_sys_refresh = Instant::now();
 
-        while !self.should_quit {
+        while !self.should_quit && !crate::terminal::termination_requested() {
             let now = Instant::now();
             let frame_budget = Duration::from_secs_f64(
                 1.0 / (self.config.general.animation_fps.clamp(1, 120) as f64),
             );
             let sys_interval = Duration::from_millis(self.config.general.refresh_rate_ms.max(100));
 
-            if !self.startup_cursor.pending
-                && now.duration_since(last_sys_refresh) >= sys_interval
+            if !self.startup_cursor.pending && now.duration_since(last_sys_refresh) >= sys_interval
             {
                 let sz = guard.terminal.size()?;
                 self.snapshot = self.collector.collect(sz.width, sz.height);
@@ -249,7 +251,10 @@ impl App {
                 self.status_toast = None;
             }
 
-            let dt = now.duration_since(last_frame).as_secs_f32().clamp(0.001, 0.25);
+            let dt = now
+                .duration_since(last_frame)
+                .as_secs_f32()
+                .clamp(0.001, 0.25);
             let dt_ms = now.duration_since(last_frame).as_millis() as u64;
             last_frame = now;
             self.fps = (self.fps * 0.85) + ((1.0 / dt) * 0.15);
@@ -348,7 +353,9 @@ impl App {
             })?;
 
             let elapsed = Instant::now().duration_since(now);
-            let wait = frame_budget.saturating_sub(elapsed).min(Duration::from_millis(50));
+            let wait = frame_budget
+                .saturating_sub(elapsed)
+                .min(Duration::from_millis(50));
             if let Some(ev) = poll_event(wait)? {
                 self.handle_input_event(ev, &mut guard, &mut last_sys_refresh)?;
             }
@@ -393,27 +400,28 @@ impl App {
                 InputEvent::Resize(w, h) => {
                     self.effect.resize(w, h, &self.config.background);
                 }
-                InputEvent::Mouse(mouse) => {
-                    match mouse.kind {
-                        MouseEventKind::Moved | MouseEventKind::Drag(_) => {
-                            self.startup_cursor.pos = Some((mouse.column, mouse.row));
-                        }
-                        MouseEventKind::Down(MouseButton::Left)
-                            if matches!(
-                                self.config.startup.trigger,
-                                StartupTrigger::Mouse | StartupTrigger::Any
-                            ) =>
-                        {
-                            self.startup_cursor.pos = Some((mouse.column, mouse.row));
-                            self.trigger_cursor_startup((mouse.column, mouse.row), viewport);
-                        }
-                        _ => {}
+                InputEvent::Mouse(mouse) => match mouse.kind {
+                    MouseEventKind::Moved | MouseEventKind::Drag(_) => {
+                        self.startup_cursor.pos = Some((mouse.column, mouse.row));
                     }
-                }
+                    MouseEventKind::Down(MouseButton::Left)
+                        if matches!(
+                            self.config.startup.trigger,
+                            StartupTrigger::Mouse | StartupTrigger::Any
+                        ) =>
+                    {
+                        self.startup_cursor.pos = Some((mouse.column, mouse.row));
+                        self.trigger_cursor_startup((mouse.column, mouse.row), viewport);
+                    }
+                    _ => {}
+                },
                 InputEvent::Key(key) => {
                     if key.modifiers.contains(KeyModifiers::CONTROL)
                         && key.code == KeyCode::Char('c')
-                        || matches!(key.code, KeyCode::Char('q') | KeyCode::Char('Q') | KeyCode::Esc)
+                        || matches!(
+                            key.code,
+                            KeyCode::Char('q') | KeyCode::Char('Q') | KeyCode::Esc
+                        )
                     {
                         self.should_quit = true;
                         return Ok(());
@@ -437,11 +445,8 @@ impl App {
                 }
                 self.snapshot = self.collector.collect(w, h);
                 crate::lua::metrics::publish(&self.snapshot);
-                let layout = compute_dashboard_layout(
-                    Rect::new(0, 0, w, h),
-                    &self.config,
-                    self.view_mode,
-                );
+                let layout =
+                    compute_dashboard_layout(Rect::new(0, 0, w, h), &self.config, self.view_mode);
                 self.anim_store
                     .update_all(0.0, &layout, &self.config, &self.animations);
             }
@@ -449,11 +454,16 @@ impl App {
                 self.handle_mouse(mouse, viewport, guard)?;
             }
             InputEvent::Key(key) => {
-                if self.lua_anim.as_ref().is_some_and(LuaAnimationRuntime::is_intro)
+                if self
+                    .lua_anim
+                    .as_ref()
+                    .is_some_and(LuaAnimationRuntime::is_intro)
                     && matches!(key.code, KeyCode::Esc | KeyCode::Enter | KeyCode::Char(' '))
                     && !self.command_line.active
                 {
-                    if let Some(anim) = &mut self.lua_anim { anim.stop(); }
+                    if let Some(anim) = &mut self.lua_anim {
+                        anim.stop();
+                    }
                     self.lua_anim = None;
                     self.reveal = RevealState::complete();
                     self.set_toast("Intro skipped");
@@ -699,7 +709,10 @@ impl App {
             ParsedCommand::Animation { action, name } => match action {
                 AnimationAction::Play => {
                     if let Some(anim_name) = name {
-                        let is_user_scene = self.animations.user_entries().any(|entry| entry.id.eq_ignore_ascii_case(&anim_name));
+                        let is_user_scene = self
+                            .animations
+                            .user_entries()
+                            .any(|entry| entry.id.eq_ignore_ascii_case(&anim_name));
                         if !is_user_scene {
                             return;
                         }
@@ -1041,7 +1054,10 @@ impl App {
                 }
                 AnimationAction::Play => {
                     if let Some(anim_name) = name {
-                        let is_user_scene = self.animations.user_entries().any(|entry| entry.id.eq_ignore_ascii_case(&anim_name));
+                        let is_user_scene = self
+                            .animations
+                            .user_entries()
+                            .any(|entry| entry.id.eq_ignore_ascii_case(&anim_name));
                         if is_user_scene {
                             let sz = guard.terminal.size()?;
                             self.lua_anim = Some(LuaAnimationRuntime::start(
@@ -1058,7 +1074,9 @@ impl App {
                             self.reveal = RevealState::new(0.65);
                             self.set_toast(format!("Playing animation '{anim_name}'"));
                         } else {
-                            self.set_toast(format!("'{anim_name}' is an intro transition; use :intro {anim_name}"));
+                            self.set_toast(format!(
+                                "'{anim_name}' is an intro transition; use :intro {anim_name}"
+                            ));
                         }
                     }
                 }
@@ -1118,18 +1136,31 @@ impl App {
                         self.set_toast("No intro configured");
                     } else {
                         let sz = guard.terminal.size()?;
-                        self.lua_anim = Some(LuaAnimationRuntime::start(&name, sz.width, sz.height, self.config.general.animation_fps));
+                        self.lua_anim = Some(LuaAnimationRuntime::start(
+                            &name,
+                            sz.width,
+                            sz.height,
+                            self.config.general.animation_fps,
+                        ));
                         self.transition.stop();
                         self.reveal = RevealState::new(0.65);
                         self.set_toast(format!("Replaying intro '{name}'"));
                     }
                 }
                 IntroCommand::Play(name) | IntroCommand::Set(name) => {
-                    match crate::lua::validate_script_for_slot(&name, crate::animation::AnimSlotKind::Intro) {
+                    match crate::lua::validate_script_for_slot(
+                        &name,
+                        crate::animation::AnimSlotKind::Intro,
+                    ) {
                         Ok(()) => {
                             self.config.general.startup_animation = name.clone();
                             let sz = guard.terminal.size()?;
-                            self.lua_anim = Some(LuaAnimationRuntime::start(&name, sz.width, sz.height, self.config.general.animation_fps));
+                            self.lua_anim = Some(LuaAnimationRuntime::start(
+                                &name,
+                                sz.width,
+                                sz.height,
+                                self.config.general.animation_fps,
+                            ));
                             self.transition.stop();
                             self.reveal = RevealState::new(0.65);
                             self.set_toast(format!("Playing intro '{name}'"));
@@ -1140,27 +1171,41 @@ impl App {
             },
             ParsedCommand::Canvas(cmd) => {
                 let (id, script) = match cmd {
-                    CanvasCommand::Set { container_id, script } => (container_id, Some(script)),
+                    CanvasCommand::Set {
+                        container_id,
+                        script,
+                    } => (container_id, Some(script)),
                     CanvasCommand::Off { container_id } => (container_id, None),
-                    CanvasCommand::Pause { container_id } | CanvasCommand::Resume { container_id } => {
-                        self.set_toast("Canvas pause/resume is not available for component animations yet");
+                    CanvasCommand::Pause { container_id }
+                    | CanvasCommand::Resume { container_id } => {
+                        self.set_toast(
+                            "Canvas pause/resume is not available for component animations yet",
+                        );
                         (container_id, None)
                     }
                 };
                 if !has_container(&self.config.ui.containers, &id) {
                     self.set_toast(format!("Unknown container '{id}'"));
                 } else if let Some(script) = script {
-                    match crate::lua::validate_script_for_slot(&script, crate::animation::AnimSlotKind::Canvas) {
+                    match crate::lua::validate_script_for_slot(
+                        &script,
+                        crate::animation::AnimSlotKind::Canvas,
+                    ) {
                         Ok(()) => {
-                            if let Some(c) = self.config.ui.containers.iter_mut().find(|c| c.name == id) {
+                            if let Some(c) =
+                                self.config.ui.containers.iter_mut().find(|c| c.name == id)
+                            {
                                 c.kind = ComponentKind::Canvas;
                                 c.content.script = Some(script.clone());
                             }
-                            self.set_toast(format!("Canvas '{script}' assigned to '{id}' (layout reload required)"));
+                            self.set_toast(format!(
+                                "Canvas '{script}' assigned to '{id}' (layout reload required)"
+                            ));
                         }
                         Err(e) => self.set_toast(e),
                     }
-                } else if let Some(c) = self.config.ui.containers.iter_mut().find(|c| c.name == id) {
+                } else if let Some(c) = self.config.ui.containers.iter_mut().find(|c| c.name == id)
+                {
                     c.content.script = None;
                     self.set_toast(format!("Canvas animation cleared from '{id}'"));
                 }
@@ -1286,11 +1331,8 @@ impl App {
                     self.set_toast(format!("Unknown container '{id}'"));
                     return;
                 }
-                let entry: &mut ContainerStyle = self
-                    .config
-                    .container_styles
-                    .entry(id.clone())
-                    .or_default();
+                let entry: &mut ContainerStyle =
+                    self.config.container_styles.entry(id.clone()).or_default();
                 match property {
                     ContainerProperty::Background(fill) => {
                         entry.background = fill;
@@ -1307,12 +1349,7 @@ impl App {
                     }
                     ContainerProperty::BorderStyle(st) => {
                         entry.border_style = Some(st);
-                        if let Some(c) = self
-                            .config
-                            .ui
-                            .containers
-                            .iter_mut()
-                            .find(|c| c.name == id)
+                        if let Some(c) = self.config.ui.containers.iter_mut().find(|c| c.name == id)
                         {
                             c.border.enabled = st != BorderStyle::None;
                             c.border.style = Some(st);
@@ -1326,9 +1363,7 @@ impl App {
                     ContainerProperty::Animation(anim_opt) => {
                         if let Some(ref anim_name) = anim_opt {
                             if crate::lua::resolve_canvas_module_name(anim_name).is_none() {
-                                self.set_toast(format!(
-                                    "Unknown canvas animation '{anim_name}'"
-                                ));
+                                self.set_toast(format!("Unknown canvas animation '{anim_name}'"));
                                 return;
                             }
                             entry.animation = Some(anim_name.clone());
@@ -1351,11 +1386,7 @@ impl App {
                     self.set_toast(format!("Unknown container '{id}'"));
                     return;
                 }
-                let entry = self
-                    .config
-                    .container_styles
-                    .entry(id.clone())
-                    .or_default();
+                let entry = self.config.container_styles.entry(id.clone()).or_default();
                 entry.gradient = Some(ContainerGradient { direction, colors });
                 self.set_toast(format!("Applied {direction:?} gradient to '{id}'"));
             }
@@ -1393,10 +1424,13 @@ impl App {
                 Some(true) => {
                     self.config.theme.panel_background = "transparent".to_string();
                     self.theme.panel_background = ratatui::style::Color::Reset;
-                    self.set_toast("All containers set to transparent (individual overrides preserved)");
+                    self.set_toast(
+                        "All containers set to transparent (individual overrides preserved)",
+                    );
                 }
                 Some(false) => {
-                    let fallback = crate::ui::theme::preset_theme(&self.config.theme.name).panel_background;
+                    let fallback =
+                        crate::ui::theme::preset_theme(&self.config.theme.name).panel_background;
                     let resolved = if fallback == ratatui::style::Color::Reset {
                         ratatui::style::Color::Rgb(8, 17, 12)
                     } else {
@@ -1415,7 +1449,8 @@ impl App {
 
         if k == "containers.background" {
             let trimmed = value.trim();
-            if trimmed.eq_ignore_ascii_case("transparent") || trimmed.eq_ignore_ascii_case("reset") {
+            if trimmed.eq_ignore_ascii_case("transparent") || trimmed.eq_ignore_ascii_case("reset")
+            {
                 self.config.theme.panel_background = "transparent".to_string();
                 self.theme.panel_background = ratatui::style::Color::Reset;
                 self.set_toast("All containers background set to transparent");
@@ -1516,13 +1551,12 @@ impl App {
                 if id.eq_ignore_ascii_case("background") {
                     self.config.background.border.enabled = style != BorderStyle::None;
                     self.config.background.border.style = Some(style);
-                    self.set_toast(format!("Updated background.border.style = {}", style.label()));
+                    self.set_toast(format!(
+                        "Updated background.border.style = {}",
+                        style.label()
+                    ));
                 } else if has_container(&self.config.ui.containers, &id) {
-                    let entry = self
-                        .config
-                        .container_styles
-                        .entry(id.clone())
-                        .or_default();
+                    let entry = self.config.container_styles.entry(id.clone()).or_default();
                     entry.border_style = Some(style);
                     if let Some(c) = self.config.ui.containers.iter_mut().find(|c| c.name == id) {
                         c.border.enabled = style != BorderStyle::None;
@@ -1538,11 +1572,7 @@ impl App {
                     self.config.background.border.color = color;
                     self.set_toast("Updated background.border.color");
                 } else if has_container(&self.config.ui.containers, &id) {
-                    let entry = self
-                        .config
-                        .container_styles
-                        .entry(id.clone())
-                        .or_default();
+                    let entry = self.config.container_styles.entry(id.clone()).or_default();
                     entry.border_color = color.clone();
                     if let Some(c) = self.config.ui.containers.iter_mut().find(|c| c.name == id) {
                         c.border.color = color;
@@ -1582,8 +1612,7 @@ impl App {
         self.view_mode = self.config.general.view_mode;
         self.refresh_container_ids();
         let sz = guard.terminal.size()?;
-        self.effect =
-            BackgroundPipeline::from_config(&self.config.background, sz.width, sz.height);
+        self.effect = BackgroundPipeline::from_config(&self.config.background, sz.width, sz.height);
         match save_config_to_path(&self.config_path, &self.config) {
             Ok(()) => self.set_toast("Restored official default configuration"),
             Err(e) => self.set_toast(format!("Restored defaults (save error: {e})")),
@@ -1591,7 +1620,11 @@ impl App {
         Ok(())
     }
 
-    fn apply_runtime_commit(&mut self, commit: &RuntimeCommit, guard: &TerminalGuard) -> Result<()> {
+    fn apply_runtime_commit(
+        &mut self,
+        commit: &RuntimeCommit,
+        guard: &TerminalGuard,
+    ) -> Result<()> {
         if commit.had_errors {
             self.set_toast(commit.summary.clone());
             return Ok(());
@@ -1686,8 +1719,9 @@ impl App {
                             .clone()
                             .filter(|p| !p.is_empty() && !p.eq_ignore_ascii_case("none"))
                             .or_else(|| {
-                                (self.config.background.effect != EffectKind::None)
-                                    .then(|| self.config.background.effect.label().to_ascii_lowercase())
+                                (self.config.background.effect != EffectKind::None).then(|| {
+                                    self.config.background.effect.label().to_ascii_lowercase()
+                                })
                             })
                             .or_else(|| crate::lua::list_all_canvas_animations().into_iter().next())
                             .unwrap_or_else(|| "particles".to_string());
@@ -1737,9 +1771,11 @@ impl App {
                         }) {
                             self.config.background.layers.remove(pos);
                         }
-                        if let Some(pos) = self.config.background.lua_effects.iter().position(|spec| {
-                            crate::lua::normalize_animation_alias(&spec.name) == target_clean
-                        }) {
+                        if let Some(pos) =
+                            self.config.background.lua_effects.iter().position(|spec| {
+                                crate::lua::normalize_animation_alias(&spec.name) == target_clean
+                            })
+                        {
                             self.config.background.lua_effects.remove(pos);
                         }
                     }
@@ -1755,11 +1791,12 @@ impl App {
                             .first()
                             .map(|spec| spec.name.clone())
                             .or_else(|| {
-                                self.config
-                                    .background
-                                    .layers
-                                    .first()
-                                    .and_then(|layer| layer.asset.clone().or_else(|| Some(layer.effect.label().to_string())))
+                                self.config.background.layers.first().and_then(|layer| {
+                                    layer
+                                        .asset
+                                        .clone()
+                                        .or_else(|| Some(layer.effect.label().to_string()))
+                                })
                             });
                         self.config.background.effect = self.effect.primary_effect_kind();
                     }
@@ -1876,18 +1913,21 @@ impl App {
                         }
                         self.config.background.layers.push(spec.clone());
                     } else {
-                        self.config.background.lua_effects.push(crate::lua::LuaEffectSpec {
-                            name: canon.clone(),
-                            fps: 30,
-                            density: self.config.background.density,
-                            speed: self.config.background.speed,
-                            color: None,
-                            head_color: None,
-                            charset: None,
-                            spacing: None,
-                            char_glyph: None,
-                            count: None,
-                        });
+                        self.config
+                            .background
+                            .lua_effects
+                            .push(crate::lua::LuaEffectSpec {
+                                name: canon.clone(),
+                                fps: 30,
+                                density: self.config.background.density,
+                                speed: self.config.background.speed,
+                                color: None,
+                                head_color: None,
+                                charset: None,
+                                spacing: None,
+                                char_glyph: None,
+                                count: None,
+                            });
                     }
                     self.effect.add_layer_with_theme(
                         spec,
@@ -2010,14 +2050,15 @@ mod tests {
         assert!(!config.background_transparent);
         assert_eq!(Theme::from_config(&config).background, theme.background);
         assert_eq!(Theme::from_config(&config).primary, theme.primary);
-        assert_eq!(Theme::from_config(&config).panel_background, theme.panel_background);
+        assert_eq!(
+            Theme::from_config(&config).panel_background,
+            theme.panel_background
+        );
     }
 
     fn test_app() -> App {
-        let tmp = std::env::temp_dir().join(format!(
-            "egotop_preview_test_{}.toml",
-            std::process::id()
-        ));
+        let tmp =
+            std::env::temp_dir().join(format!("egotop_preview_test_{}.toml", std::process::id()));
         App::new(Config::default(), tmp, None, 100, 36)
     }
 
@@ -2108,7 +2149,11 @@ mod tests {
         app.execute_set_option("containers.transparent", "true");
         assert_eq!(app.theme.panel_background, ratatui::style::Color::Reset);
         assert_eq!(
-            app.config.container_styles.get("system").unwrap().background,
+            app.config
+                .container_styles
+                .get("system")
+                .unwrap()
+                .background,
             BackgroundFill::Solid("#112233".to_string())
         );
 
@@ -2118,7 +2163,11 @@ mod tests {
             ratatui::style::Color::Rgb(0x22, 0x33, 0x44)
         );
         assert_eq!(
-            app.config.container_styles.get("system").unwrap().background,
+            app.config
+                .container_styles
+                .get("system")
+                .unwrap()
+                .background,
             BackgroundFill::Solid("#112233".to_string())
         );
     }
@@ -2150,7 +2199,11 @@ mod tests {
             style: BorderStyle::Thick,
         });
         assert_eq!(
-            app.config.container_styles.get("system").unwrap().border_style,
+            app.config
+                .container_styles
+                .get("system")
+                .unwrap()
+                .border_style,
             Some(BorderStyle::Thick)
         );
         app.execute_border_command(BorderCommand::TargetStyle {
@@ -2188,7 +2241,11 @@ mod tests {
                 24,
             );
             assert!(app.config.background.enabled);
-            assert_eq!(app.effect.layer_count(), 1, "Failed to switch bg to '{anim}'");
+            assert_eq!(
+                app.effect.layer_count(),
+                1,
+                "Failed to switch bg to '{anim}'"
+            );
             assert_eq!(app.config.background.active_effect_label(), anim);
         }
 

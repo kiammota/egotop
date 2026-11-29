@@ -162,7 +162,6 @@ impl CommandRegistry {
                     args: &[],
                     provider: CompletionProviderKind::None,
                 },
-
                 CommandDescriptor {
                     name: "reload",
                     aliases: &["r"],
@@ -225,9 +224,9 @@ impl CommandRegistry {
 
     pub fn find(&self, name_or_alias: &str) -> Option<&CommandDescriptor> {
         let needle = name_or_alias.trim().to_ascii_lowercase();
-        self.commands.iter().find(|cmd| {
-            cmd.name == needle || cmd.aliases.iter().any(|&a| a == needle)
-        })
+        self.commands
+            .iter()
+            .find(|cmd| cmd.name == needle || cmd.aliases.iter().any(|&a| a == needle))
     }
 }
 

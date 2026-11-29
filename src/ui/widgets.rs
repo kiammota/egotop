@@ -49,17 +49,15 @@ impl<'a> RenderContext<'a> {
         let color = override_color
             .map(|c| parse_color(c, self.theme.border))
             .unwrap_or(self.theme.border);
-        Style::default()
-            .fg(color)
-            .bg(self.theme.panel_background)
+        Style::default().fg(color).bg(self.theme.panel_background)
     }
 }
 
-fn to_alignment(align: crate::config::Align) -> ratatui::layout::Alignment {
+fn to_alignment(align: crate::config::Align) -> Alignment {
     match align {
-        crate::config::Align::Left => ratatui::layout::Alignment::Left,
-        crate::config::Align::Center => ratatui::layout::Alignment::Center,
-        crate::config::Align::Right => ratatui::layout::Alignment::Right,
+        crate::config::Align::Left => Alignment::Left,
+        crate::config::Align::Center => Alignment::Center,
+        crate::config::Align::Right => Alignment::Right,
     }
 }
 
@@ -87,9 +85,7 @@ fn render_placed_container(
     }
 
     let mut cont = placed.config.clone();
-    if cont.region == crate::ui::container::LayoutRegion::Bottom
-        && cont.kind == ComponentKind::Spinner
-    {
+    if cont.region == LayoutRegion::Bottom && cont.kind == ComponentKind::Spinner {
         if !ctx.config.footer.enabled {
             return;
         }
@@ -198,7 +194,9 @@ fn render_placed_container(
     // Render all container content strictly into its own isolated [0..inner.w, 0..inner.h) canvas.
     blit_isolated_canvas(dest, inner, |canvas_buf, local_inner| {
         if bg != Color::Reset {
-            Block::default().style(Style::default().bg(bg)).render(local_inner, canvas_buf);
+            Block::default()
+                .style(Style::default().bg(bg))
+                .render(local_inner, canvas_buf);
         }
         if let Some(overlay) = anim_store.canvas_overlay(&cont.name) {
             overlay.instance.render(canvas_buf, local_inner, ctx.theme);
@@ -307,7 +305,8 @@ pub fn render_gradient_bg_with_opacity(
             let scaled = (t.clamp(0.0, 1.0)) * segments as f32;
             let idx = (scaled.floor() as usize).min(segments - 1);
             let local_t = scaled - idx as f32;
-            let color = apply_color_opacity(blend_color(parsed[idx], parsed[idx + 1], local_t), opacity);
+            let color =
+                apply_color_opacity(blend_color(parsed[idx], parsed[idx + 1], local_t), opacity);
             if let Some(cell) = buf.cell_mut((area.x + dx, area.y + dy)) {
                 cell.set_bg(color);
             }
@@ -403,11 +402,12 @@ fn render_static_to_canvas(
 ) {
     // Only generic text remains in Rust. Logos/greetings are pure Lua panels.
     match cont.kind {
-        ComponentKind::Text | ComponentKind::Separator => {
+        ComponentKind::Text => {
             if cont.content.text.is_some() {
                 render_text_to_canvas(buf, area, cont, ctx);
             }
         }
+        ComponentKind::Separator => render_separator_to_canvas(buf, area, cont, ctx),
         _ => {}
     }
 }
@@ -454,11 +454,7 @@ fn render_text_to_canvas(
         .lines()
         .map(|l| Line::from(Span::styled(l.to_string(), span_style)))
         .collect();
-    let align = match cont.align {
-        crate::config::Align::Left => ratatui::layout::Alignment::Left,
-        crate::config::Align::Center => ratatui::layout::Alignment::Center,
-        crate::config::Align::Right => ratatui::layout::Alignment::Right,
-    };
+    let align = to_alignment(cont.align);
     Paragraph::new(lines)
         .alignment(align)
         .wrap(Wrap { trim: true })
@@ -673,7 +669,10 @@ fn render_vim_wildmenu(
         ));
     }
 
-    frame.render_widget(Paragraph::new(Line::from(spans)).style(strip_style), wild_rect);
+    frame.render_widget(
+        Paragraph::new(Line::from(spans)).style(strip_style),
+        wild_rect,
+    );
 
     // Optional borderless single-line description/arg hint directly above wildmenu for the selected item.
     if let Some(sel_idx) = sel
@@ -690,7 +689,9 @@ fn render_vim_wildmenu(
             }
         }
         let hint_text = match item.expected_arg.as_deref() {
-            Some(arg) if !arg.is_empty() => format!(" {} {} - {}", item.label, arg, item.description),
+            Some(arg) if !arg.is_empty() => {
+                format!(" {} {} - {}", item.label, arg, item.description)
+            }
             _ => format!(" {} - {}", item.label, item.description),
         };
         let truncated = truncate_display_width(&hint_text, hint_rect.width as usize);

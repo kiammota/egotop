@@ -184,7 +184,11 @@ pub fn evaluate_text_cells(params: &TextRenderParams<'_>, clip: Rect) -> Vec<Sce
             }
             TextEffectKind::Scroll => {
                 if matches!(params.direction, TextDirection::Up | TextDirection::Down) {
-                    let dir_sign = if params.direction == TextDirection::Up { -1.0 } else { 1.0 };
+                    let dir_sign = if params.direction == TextDirection::Up {
+                        -1.0
+                    } else {
+                        1.0
+                    };
                     let wrap_h = clip.height.max(1) as f32;
                     let shift = ((time * 3.0 * dir_sign) % wrap_h).round() as i32;
                     dy = shift;
@@ -219,7 +223,9 @@ pub fn evaluate_text_cells(params: &TextRenderParams<'_>, clip: Rect) -> Vec<Sce
         col_offset += cw;
     }
 
-    if params.effect == TextEffectKind::Typewriter && t < 0.99 && ((time * 4.0) as usize).is_multiple_of(2)
+    if params.effect == TextEffectKind::Typewriter
+        && t < 0.99
+        && ((time * 4.0) as usize).is_multiple_of(2)
     {
         let shown = ((total as f32) * t).ceil() as i32;
         let cursor_x = start_x.round() as i32 + shown.min(total_width as i32);

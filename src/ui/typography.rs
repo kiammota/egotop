@@ -144,11 +144,7 @@ pub fn slice_marquee_lines(
     if view_width == 0 || lines.is_empty() {
         return Vec::new();
     }
-    let content_w = lines
-        .iter()
-        .map(|l| l.chars().count())
-        .max()
-        .unwrap_or(0);
+    let content_w = lines.iter().map(|l| l.chars().count()).max().unwrap_or(0);
     if content_w == 0 {
         return Vec::new();
     }

@@ -29,9 +29,7 @@ pub use scanlines::ScanlinesEffect;
 pub use scene::{CoordAnchor, CoordValue, LayerSpec, SceneCell, SceneDrawItem};
 pub use text_fx::{TextDirection, TextEffectKind, TextRenderParams, evaluate_text_cells};
 pub use timeline::{LoopConfig, LoopMode, TimelineClock, evaluate_scene_tracks};
-pub use transition::{
-    AnimationCatalog, AnimationCatalogEntry, NativeTransition, TransitionPlayer,
-};
+pub use transition::{AnimationCatalog, AnimationCatalogEntry, NativeTransition, TransitionPlayer};
 pub use water::WaterEffect;
 
 /// The three strictly independent animation slot categories.

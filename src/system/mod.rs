@@ -95,14 +95,16 @@ impl SystemCollector {
             if self.cpu_history.len() >= HISTORY_CAPACITY {
                 self.cpu_history.pop_front();
             }
-            self.cpu_history.push_back(cpu_pct.round().clamp(0.0, 100.0) as u64);
+            self.cpu_history
+                .push_back(cpu_pct.round().clamp(0.0, 100.0) as u64);
         }
 
         if let Some(mem_pct) = hardware.memory.usage_percent() {
             if self.mem_history.len() >= HISTORY_CAPACITY {
                 self.mem_history.pop_front();
             }
-            self.mem_history.push_back(mem_pct.round().clamp(0.0, 100.0) as u64);
+            self.mem_history
+                .push_back(mem_pct.round().clamp(0.0, 100.0) as u64);
         }
 
         if self.net_rx_history.len() >= HISTORY_CAPACITY {

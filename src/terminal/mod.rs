@@ -16,6 +16,9 @@ use std::io::{self, Stdout};
 use std::sync::atomic::{AtomicBool, Ordering};
 
 static TERMINAL_ACTIVE: AtomicBool = AtomicBool::new(false);
+static TERMINATION_REQUESTED: AtomicBool = AtomicBool::new(false);
+#[cfg(unix)]
+static SIGNAL_HANDLERS_INSTALLED: AtomicBool = AtomicBool::new(false);
 
 pub struct TerminalGuard {
     pub terminal: Terminal<CrosstermBackend<Stdout>>,
@@ -24,14 +27,36 @@ pub struct TerminalGuard {
 impl TerminalGuard {
     pub fn enter() -> io::Result<Self> {
         install_panic_hook();
+        TERMINATION_REQUESTED.store(false, Ordering::SeqCst);
+        install_termination_handlers();
         enable_raw_mode()?;
-        let mut stdout = io::stdout();
-        execute!(stdout, EnterAlternateScreen, EnableMouseCapture, cursor::Hide)?;
+        // Mark the terminal active immediately so every partial setup failure can
+        // restore raw mode, the cursor, mouse capture, and the alternate screen.
         TERMINAL_ACTIVE.store(true, Ordering::SeqCst);
 
+        let mut stdout = io::stdout();
+        if let Err(error) = execute!(
+            stdout,
+            EnterAlternateScreen,
+            EnableMouseCapture,
+            cursor::Hide
+        ) {
+            let _ = restore_terminal();
+            return Err(error);
+        }
+
         let backend = CrosstermBackend::new(stdout);
-        let mut terminal = Terminal::new(backend)?;
-        terminal.clear()?;
+        let mut terminal = match Terminal::new(backend) {
+            Ok(terminal) => terminal,
+            Err(error) => {
+                let _ = restore_terminal();
+                return Err(error);
+            }
+        };
+        if let Err(error) = terminal.clear() {
+            let _ = restore_terminal();
+            return Err(error);
+        }
         Ok(Self { terminal })
     }
 }
@@ -39,6 +64,40 @@ impl TerminalGuard {
 impl Drop for TerminalGuard {
     fn drop(&mut self) {
         let _ = restore_terminal();
+    }
+}
+
+/// Returns true after the process receives a graceful termination signal. The app
+/// checks this in its main loop so `Drop` can restore raw mode and the alternate screen.
+pub fn termination_requested() -> bool {
+    TERMINATION_REQUESTED.load(Ordering::Relaxed)
+}
+
+#[cfg(unix)]
+extern "C" fn request_termination(_: libc::c_int) {
+    // AtomicBool::store is lock-free on supported Unix targets and performs no I/O.
+    TERMINATION_REQUESTED.store(true, Ordering::Relaxed);
+}
+
+fn install_termination_handlers() {
+    #[cfg(unix)]
+    if !SIGNAL_HANDLERS_INSTALLED.swap(true, Ordering::SeqCst) {
+        // A terminal emulator typically sends SIGHUP when its window closes. Catch
+        // it (and SIGTERM) so the event loop can leave the TUI and run TerminalGuard::drop.
+        unsafe {
+            libc::signal(
+                libc::SIGHUP,
+                request_termination as *const () as libc::sighandler_t,
+            );
+            libc::signal(
+                libc::SIGTERM,
+                request_termination as *const () as libc::sighandler_t,
+            );
+            libc::signal(
+                libc::SIGINT,
+                request_termination as *const () as libc::sighandler_t,
+            );
+        }
     }
 }
 

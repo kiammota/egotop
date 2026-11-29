@@ -324,13 +324,7 @@ pub fn rasterize_contour(
     }
 }
 
-fn draw_subpixel_line(
-    a: (f32, f32),
-    b: (f32, f32),
-    pw: usize,
-    ph: usize,
-    mask: &mut [bool],
-) {
+fn draw_subpixel_line(a: (f32, f32), b: (f32, f32), pw: usize, ph: usize, mask: &mut [bool]) {
     let mut x0 = a.0.round() as i32;
     let mut y0 = a.1.round() as i32;
     let x1 = b.0.round() as i32;

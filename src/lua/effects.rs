@@ -114,7 +114,9 @@ impl LuaCanvasInstance {
             owner_description: desc.clone(),
             script_name: spec.name.clone(),
             inner: None,
-            canvas_buf: Arc::new(Mutex::new(CanvasBuffer::new_named(name, desc, width, height))),
+            canvas_buf: Arc::new(Mutex::new(CanvasBuffer::new_named(
+                name, desc, width, height,
+            ))),
             theme_snapshot: theme,
         };
         inst.initialize_with_spec(spec, width, height);
@@ -187,7 +189,9 @@ impl LuaCanvasInstance {
             owner_description: desc.clone(),
             script_name: format!("inline:{name}"),
             inner: None,
-            canvas_buf: Arc::new(Mutex::new(CanvasBuffer::new_named(name, desc, width, height))),
+            canvas_buf: Arc::new(Mutex::new(CanvasBuffer::new_named(
+                name, desc, width, height,
+            ))),
             theme_snapshot: theme,
         };
         inst.initialize_with_inline(inline, width, height, fps.clamp(1, 60));
@@ -239,9 +243,14 @@ impl LuaCanvasInstance {
             }
             let resize_result = match fx.get::<Value>("on_resize") {
                 Ok(Value::Function(f)) => f.call::<()>((width, height, ctx.clone())),
-                _ => match fx.get::<Value>("resize") { Ok(Value::Function(f)) => f.call::<()>(ctx.clone()), _ => Ok(()) },
+                _ => match fx.get::<Value>("resize") {
+                    Ok(Value::Function(f)) => f.call::<()>(ctx.clone()),
+                    _ => Ok(()),
+                },
             };
-            if let Err(e) = resize_result { inner.last_error = Some(e.to_string()); }
+            if let Err(e) = resize_result {
+                inner.last_error = Some(e.to_string());
+            }
             self.canvas_buf.lock().unwrap().begin_frame();
             let canvas_handle =
                 LuaCanvasHandle::new(Arc::clone(&self.canvas_buf), self.theme_snapshot.clone());
@@ -442,8 +451,14 @@ impl LuaCanvasInstance {
             let _ = opts.set("ui", ui_tbl);
         }
         if let Ok(screen_tbl) = lua.create_table() {
-            let _ = screen_tbl.set("width", lua.create_function(move |_, ()| Ok(width)).unwrap());
-            let _ = screen_tbl.set("height", lua.create_function(move |_, ()| Ok(height)).unwrap());
+            let _ = screen_tbl.set(
+                "width",
+                lua.create_function(move |_, ()| Ok(width)).unwrap(),
+            );
+            let _ = screen_tbl.set(
+                "height",
+                lua.create_function(move |_, ()| Ok(height)).unwrap(),
+            );
             let _ = opts.set("screen", screen_tbl);
         }
         let _ = crate::lua::canvas::attach_math_helpers(&lua, &opts);
@@ -520,8 +535,18 @@ fn build_script_ctx(
     ctx.set("height", h)?;
     let cell_aspect = 0.5_f64;
     ctx.set("cell_aspect", cell_aspect)?;
-    ctx.set("aspect", if h == 0 { 1.0 } else { w as f64 * cell_aspect / h as f64 })?;
-    ctx.set("lod", ((w as f64 * h as f64 / 2400.0).sqrt()).clamp(0.0, 1.0))?;
+    ctx.set(
+        "aspect",
+        if h == 0 {
+            1.0
+        } else {
+            w as f64 * cell_aspect / h as f64
+        },
+    )?;
+    ctx.set(
+        "lod",
+        ((w as f64 * h as f64 / 2400.0).sqrt()).clamp(0.0, 1.0),
+    )?;
     ctx.set("dt", dt)?;
     ctx.set("t", elapsed)?;
     ctx.set("time", elapsed)?;

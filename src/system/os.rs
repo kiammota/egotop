@@ -124,11 +124,7 @@ fn read_uname() -> (Option<String>, Option<String>, Option<String>) {
             .to_string();
         if s.is_empty() { None } else { Some(s) }
     };
-    (
-        cstr(&uts.release),
-        cstr(&uts.machine),
-        cstr(&uts.nodename),
-    )
+    (cstr(&uts.release), cstr(&uts.machine), cstr(&uts.nodename))
 }
 
 fn detect_username() -> Option<String> {
@@ -210,7 +206,9 @@ fn extract_shell_version(bin: &str, raw: &str) -> Option<String> {
 }
 
 fn detect_terminal() -> Option<String> {
-    if env::var_os("KITTY_WINDOW_ID").is_some() || env::var("TERM").ok().as_deref() == Some("xterm-kitty") {
+    if env::var_os("KITTY_WINDOW_ID").is_some()
+        || env::var("TERM").ok().as_deref() == Some("xterm-kitty")
+    {
         let ver = probe_terminal_version("kitty");
         return Some(match ver {
             Some(v) => format!("Kitty {v}"),
@@ -288,7 +286,11 @@ fn probe_version_once(program: &str, arg: &str) -> Option<String> {
     let stdout = String::from_utf8_lossy(&output.stdout).trim().to_string();
     if stdout.is_empty() {
         let stderr = String::from_utf8_lossy(&output.stderr).trim().to_string();
-        if stderr.is_empty() { None } else { Some(stderr) }
+        if stderr.is_empty() {
+            None
+        } else {
+            Some(stderr)
+        }
     } else {
         Some(stdout)
     }
@@ -416,14 +418,21 @@ fn detect_locale() -> Option<String> {
     None
 }
 
-fn detect_gtk_settings() -> (Option<String>, Option<String>, Option<String>, Option<String>) {
+fn detect_gtk_settings() -> (
+    Option<String>,
+    Option<String>,
+    Option<String>,
+    Option<String>,
+) {
     let mut gtk_theme = env::var("GTK_THEME").ok().filter(|s| !s.trim().is_empty());
     let mut icons = None;
     let mut ui_font = None;
     let mut cursor_theme = env::var("XCURSOR_THEME")
         .ok()
         .filter(|s| !s.trim().is_empty());
-    let cursor_size = env::var("XCURSOR_SIZE").ok().filter(|s| !s.trim().is_empty());
+    let cursor_size = env::var("XCURSOR_SIZE")
+        .ok()
+        .filter(|s| !s.trim().is_empty());
 
     if let Some(cfg_dir) = dirs::config_dir() {
         for sub in ["gtk-3.0/settings.ini", "gtk-4.0/settings.ini"] {

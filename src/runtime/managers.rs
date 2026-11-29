@@ -83,7 +83,9 @@ impl ThemeManager {
             && entry.source_path.is_some()
         {
             let mut resolved = entry.theme.clone();
-            let _ = resolved.borders.apply_overrides(&target.config.theme.borders);
+            let _ = resolved
+                .borders
+                .apply_overrides(&target.config.theme.borders);
             *target.theme = resolved;
             return;
         }

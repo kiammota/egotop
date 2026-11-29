@@ -472,11 +472,7 @@ pub fn load_font(name: &str, ascii_fallback: bool) -> FigletFont {
         requested
     };
 
-    let cache_key = format!(
-        "{}:{}",
-        effective_name.to_ascii_lowercase(),
-        ascii_fallback
-    );
+    let cache_key = format!("{}:{}", effective_name.to_ascii_lowercase(), ascii_fallback);
     let cache = FONT_CACHE.get_or_init(|| Mutex::new(HashMap::new()));
     if let Ok(guard) = cache.lock()
         && let Some(cached) = guard.get(&cache_key)
@@ -515,15 +511,16 @@ const SUPPORTED_CHARS: &str = "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789!?.,:-_/+()@'
 
 fn build_builtin_font(kind: BuiltinFont, ascii_fallback: bool) -> FigletFont {
     let mut glyphs = HashMap::new();
-    let effective = if ascii_fallback && matches!(kind, BuiltinFont::AnsiShadow | BuiltinFont::Block) {
-        if kind == BuiltinFont::Block {
-            BuiltinFont::Standard
+    let effective =
+        if ascii_fallback && matches!(kind, BuiltinFont::AnsiShadow | BuiltinFont::Block) {
+            if kind == BuiltinFont::Block {
+                BuiltinFont::Standard
+            } else {
+                BuiltinFont::Doom
+            }
         } else {
-            BuiltinFont::Doom
-        }
-    } else {
-        kind
-    };
+            kind
+        };
 
     let height = match effective {
         BuiltinFont::Small => 3,
@@ -623,14 +620,7 @@ fn ansi_shadow_glyph(ch: char) -> &'static [&'static str] {
             "██║  ██║",
             "╚═╝  ╚═╝",
         ],
-        'I' => &[
-            "██╗",
-            "██║",
-            "██║",
-            "██║",
-            "██║",
-            "╚═╝",
-        ],
+        'I' => &["██╗", "██║", "██║", "██║", "██║", "╚═╝"],
         'J' => &[
             "     ██╗",
             "     ██║",
@@ -775,14 +765,7 @@ fn ansi_shadow_glyph(ch: char) -> &'static [&'static str] {
             "╚██████╔╝",
             " ╚═════╝ ",
         ],
-        '1' => &[
-            " ██╗",
-            "███║",
-            "╚██║",
-            " ██║",
-            " ██║",
-            " ╚═╝",
-        ],
+        '1' => &[" ██╗", "███║", "╚██║", " ██║", " ██║", " ╚═╝"],
         '2' => &[
             "██████╗ ",
             "╚════██╗",
@@ -847,14 +830,7 @@ fn ansi_shadow_glyph(ch: char) -> &'static [&'static str] {
             " █████╔╝",
             " ╚════╝ ",
         ],
-        '!' => &[
-            "██╗",
-            "██║",
-            "██║",
-            "╚═╝",
-            "██╗",
-            "╚═╝",
-        ],
+        '!' => &["██╗", "██║", "██║", "╚═╝", "██╗", "╚═╝"],
         '?' => &[
             "██████╗ ",
             "╚════██╗",
@@ -863,38 +839,10 @@ fn ansi_shadow_glyph(ch: char) -> &'static [&'static str] {
             "  ██╗   ",
             "  ╚═╝   ",
         ],
-        '.' => &[
-            "   ",
-            "   ",
-            "   ",
-            "   ",
-            "██╗",
-            "╚═╝",
-        ],
-        ',' => &[
-            "   ",
-            "   ",
-            "   ",
-            "██╗",
-            "╚██╗",
-            " ╚═╝",
-        ],
-        ':' => &[
-            "   ",
-            "██╗",
-            "╚═╝",
-            "██╗",
-            "╚═╝",
-            "   ",
-        ],
-        '-' => &[
-            "      ",
-            "      ",
-            "█████╗",
-            "╚════╝",
-            "      ",
-            "      ",
-        ],
+        '.' => &["   ", "   ", "   ", "   ", "██╗", "╚═╝"],
+        ',' => &["   ", "   ", "   ", "██╗", "╚██╗", " ╚═╝"],
+        ':' => &["   ", "██╗", "╚═╝", "██╗", "╚═╝", "   "],
+        '-' => &["      ", "      ", "█████╗", "╚════╝", "      ", "      "],
         '_' => &[
             "        ",
             "        ",
@@ -903,54 +851,12 @@ fn ansi_shadow_glyph(ch: char) -> &'static [&'static str] {
             "███████╗",
             "╚══════╝",
         ],
-        '\'' => &[
-            "██╗",
-            "╚██╗",
-            " ╚═╝",
-            "   ",
-            "   ",
-            "   ",
-        ],
-        '"' => &[
-            "██╗██╗",
-            "╚═╝╚═╝",
-            "      ",
-            "      ",
-            "      ",
-            "      ",
-        ],
-        '/' => &[
-            "   ██╗",
-            "  ██╔╝",
-            " ██╔╝ ",
-            "██╔╝  ",
-            "╚═╝   ",
-            "      ",
-        ],
-        '+' => &[
-            "      ",
-            "  ██╗ ",
-            "██████╗",
-            "╚═██╔═╝",
-            "  ╚═╝ ",
-            "      ",
-        ],
-        '(' => &[
-            " ██╗",
-            "██╔╝",
-            "██║ ",
-            "██║ ",
-            "╚██╗",
-            " ╚═╝",
-        ],
-        ')' => &[
-            "██╗ ",
-            "╚██╗",
-            " ██║",
-            " ██║",
-            "██╔╝",
-            "╚═╝ ",
-        ],
+        '\'' => &["██╗", "╚██╗", " ╚═╝", "   ", "   ", "   "],
+        '"' => &["██╗██╗", "╚═╝╚═╝", "      ", "      ", "      ", "      "],
+        '/' => &["   ██╗", "  ██╔╝", " ██╔╝ ", "██╔╝  ", "╚═╝   ", "      "],
+        '+' => &["      ", "  ██╗ ", "██████╗", "╚═██╔═╝", "  ╚═╝ ", "      "],
+        '(' => &[" ██╗", "██╔╝", "██║ ", "██║ ", "╚██╗", " ╚═╝"],
+        ')' => &["██╗ ", "╚██╗", " ██║", " ██║", "██╔╝", "╚═╝ "],
         '@' => &[
             " ██████╗ ",
             "██╔══███╗",
@@ -959,22 +865,8 @@ fn ansi_shadow_glyph(ch: char) -> &'static [&'static str] {
             "╚██████╗ ",
             " ╚═════╝ ",
         ],
-        ' ' => &[
-            "   ",
-            "   ",
-            "   ",
-            "   ",
-            "   ",
-            "   ",
-        ],
-        _ => &[
-            "   ",
-            "   ",
-            "   ",
-            "   ",
-            "   ",
-            "   ",
-        ],
+        ' ' => &["   ", "   ", "   ", "   ", "   ", "   "],
+        _ => &["   ", "   ", "   ", "   ", "   ", "   "],
     }
 }
 

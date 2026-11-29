@@ -12,8 +12,8 @@ pub struct SessionInfo {
 }
 
 pub fn collect_session_info(terminal_cols: u16, terminal_rows: u16) -> SessionInfo {
-    let desktop_env = non_empty_env("XDG_CURRENT_DESKTOP")
-        .or_else(|| non_empty_env("DESKTOP_SESSION"));
+    let desktop_env =
+        non_empty_env("XDG_CURRENT_DESKTOP").or_else(|| non_empty_env("DESKTOP_SESSION"));
 
     let is_hyprland = env::var_os("HYPRLAND_INSTANCE_SIGNATURE").is_some()
         || desktop_env

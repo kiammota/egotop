@@ -1,6 +1,8 @@
 use crate::animation::EasingCurve;
 use crate::config::paths;
-use crate::lua::canvas::{CanvasBuffer, LuaCanvasHandle, attach_math_helpers, build_theme_lua_table};
+use crate::lua::canvas::{
+    CanvasBuffer, LuaCanvasHandle, attach_math_helpers, build_theme_lua_table,
+};
 use crate::lua::configure_lua_vm;
 use crate::ui::theme::{Theme, blend_color, parse_color};
 use mlua::{Function, Lua, RegistryKey, Table, Value};
@@ -99,12 +101,10 @@ pub struct LuaAnimationRuntime {
 
 impl LuaAnimationRuntime {
     pub fn start(name: &str, screen_w: u16, screen_h: u16, target_fps: u32) -> Self {
-        let is_intro = crate::lua::validate_script_for_slot(
-            name,
-            crate::animation::AnimSlotKind::Intro,
-        )
-        .is_ok()
-            && !name.eq_ignore_ascii_case("none");
+        let is_intro =
+            crate::lua::validate_script_for_slot(name, crate::animation::AnimSlotKind::Intro)
+                .is_ok()
+                && !name.eq_ignore_ascii_case("none");
         let desc = format!("Independent Lua animation '{name}'");
         let mut rt = Self {
             active_id: name.to_string(),
@@ -157,8 +157,16 @@ impl LuaAnimationRuntime {
     }
 
     pub fn boxed_rect(&self, screen: Rect) -> Rect {
-        let w = screen.width.saturating_sub(6).clamp(24, 72).min(screen.width);
-        let h = screen.height.saturating_sub(4).clamp(14, 30).min(screen.height);
+        let w = screen
+            .width
+            .saturating_sub(6)
+            .clamp(24, 72)
+            .min(screen.width);
+        let h = screen
+            .height
+            .saturating_sub(4)
+            .clamp(14, 30)
+            .min(screen.height);
         let x = screen.x + screen.width.saturating_sub(w) / 2;
         let y = screen.y + screen.height.saturating_sub(h) / 2;
         Rect::new(x, y, w, h)
@@ -208,9 +216,14 @@ impl LuaAnimationRuntime {
         {
             let result = match mod_tbl.get::<Value>("on_resize") {
                 Ok(Value::Function(f)) => f.call::<()>((cw, ch, ctx.clone())),
-                _ => match mod_tbl.get::<Value>("resize") { Ok(Value::Function(f)) => f.call::<()>(ctx), _ => Ok(()) },
+                _ => match mod_tbl.get::<Value>("resize") {
+                    Ok(Value::Function(f)) => f.call::<()>(ctx),
+                    _ => Ok(()),
+                },
             };
-            if let Err(e) = result { self.last_error = Some(e.to_string()); }
+            if let Err(e) = result {
+                self.last_error = Some(e.to_string());
+            }
         }
     }
 
@@ -251,7 +264,8 @@ impl LuaAnimationRuntime {
                         Value::Table(ret) => Some(ret),
                         _ => None,
                     }
-                } else if t.get::<Function>("render").is_ok() || t.get::<Function>("update").is_ok() {
+                } else if t.get::<Function>("render").is_ok() || t.get::<Function>("update").is_ok()
+                {
                     Some(t)
                 } else {
                     None
@@ -438,41 +452,44 @@ impl LuaAnimationRuntime {
             let seqs = Arc::clone(&shared.sequences);
             api.set(
                 "sequence",
-                lua.create_function(move |lua, (steps_tbl, on_done): (Table, Option<Function>)| {
-                    let mut steps = Vec::new();
-                    for step_tbl in steps_tbl.sequence_values::<Table>().flatten() {
-                        let duration_ms = step_tbl.get::<f32>("duration_ms").unwrap_or(200.0).max(1.0);
-                        let easing = step_tbl
-                            .get::<String>("easing")
-                            .ok()
-                            .and_then(|s| EasingCurve::parse(&s).ok())
-                            .unwrap_or(EasingCurve::Linear);
-                        let on_start = step_tbl
-                            .get::<Function>("on_start")
-                            .ok()
-                            .and_then(|f| lua.create_registry_value(f).ok());
-                        let on_update = step_tbl
-                            .get::<Function>("on_update")
-                            .ok()
-                            .and_then(|f| lua.create_registry_value(f).ok());
-                        steps.push(SequenceStep {
-                            duration_ms,
-                            easing,
-                            started: false,
-                            on_start,
-                            on_update,
+                lua.create_function(
+                    move |lua, (steps_tbl, on_done): (Table, Option<Function>)| {
+                        let mut steps = Vec::new();
+                        for step_tbl in steps_tbl.sequence_values::<Table>().flatten() {
+                            let duration_ms =
+                                step_tbl.get::<f32>("duration_ms").unwrap_or(200.0).max(1.0);
+                            let easing = step_tbl
+                                .get::<String>("easing")
+                                .ok()
+                                .and_then(|s| EasingCurve::parse(&s).ok())
+                                .unwrap_or(EasingCurve::Linear);
+                            let on_start = step_tbl
+                                .get::<Function>("on_start")
+                                .ok()
+                                .and_then(|f| lua.create_registry_value(f).ok());
+                            let on_update = step_tbl
+                                .get::<Function>("on_update")
+                                .ok()
+                                .and_then(|f| lua.create_registry_value(f).ok());
+                            steps.push(SequenceStep {
+                                duration_ms,
+                                easing,
+                                started: false,
+                                on_start,
+                                on_update,
+                            });
+                        }
+                        let on_complete = on_done.and_then(|f| lua.create_registry_value(f).ok());
+                        seqs.lock().unwrap().push(ActiveSequence {
+                            steps,
+                            current_idx: 0,
+                            step_elapsed_ms: 0.0,
+                            on_complete,
+                            completed: false,
                         });
-                    }
-                    let on_complete = on_done.and_then(|f| lua.create_registry_value(f).ok());
-                    seqs.lock().unwrap().push(ActiveSequence {
-                        steps,
-                        current_idx: 0,
-                        step_elapsed_ms: 0.0,
-                        on_complete,
-                        completed: false,
-                    });
-                    Ok(())
-                })?,
+                        Ok(())
+                    },
+                )?,
             )?;
         }
 
@@ -537,8 +554,18 @@ impl LuaAnimationRuntime {
         let _ = ctx.set("height", ch);
         let cell_aspect = 0.5_f64;
         let _ = ctx.set("cell_aspect", cell_aspect);
-        let _ = ctx.set("aspect", if ch == 0 { 1.0 } else { cw as f64 * cell_aspect / ch as f64 });
-        let _ = ctx.set("lod", ((cw as f64 * ch as f64 / 2400.0).sqrt()).clamp(0.0, 1.0));
+        let _ = ctx.set(
+            "aspect",
+            if ch == 0 {
+                1.0
+            } else {
+                cw as f64 * cell_aspect / ch as f64
+            },
+        );
+        let _ = ctx.set(
+            "lod",
+            ((cw as f64 * ch as f64 / 2400.0).sqrt()).clamp(0.0, 1.0),
+        );
         let _ = ctx.set("dt", step_dt);
         let _ = ctx.set("t", t_secs);
         let _ = ctx.set("time", t_secs);
@@ -842,7 +869,10 @@ impl LuaAnimationRuntime {
 
     /// Draws the boxed layer into the caller's isolated buffer, never directly onto the frame.
     pub fn render_boxed_to_buffer(&self, buf: &mut Buffer, screen: Rect, theme: &Theme) {
-        let popup = self.boxed_rect(screen).intersection(screen).intersection(*buf.area());
+        let popup = self
+            .boxed_rect(screen)
+            .intersection(screen)
+            .intersection(*buf.area());
         if popup.width < 6 || popup.height < 5 {
             return;
         }

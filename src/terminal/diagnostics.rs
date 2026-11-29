@@ -129,7 +129,10 @@ impl TerminalDiagnostics {
             findings.push(DiagnosticFinding {
                 severity: CheckSeverity::Warning,
                 label: "Unicode".to_string(),
-                detail: format!("Limited Unicode in TERM='{}' (enabling ASCII fallback)", term.as_deref().unwrap_or("unknown")),
+                detail: format!(
+                    "Limited Unicode in TERM='{}' (enabling ASCII fallback)",
+                    term.as_deref().unwrap_or("unknown")
+                ),
             });
         } else {
             findings.push(DiagnosticFinding {

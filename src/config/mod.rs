@@ -17,8 +17,8 @@ pub use loader::{
 };
 pub use schema::{
     Align, BackgroundConfig, BorderStyle, Config, ConfigError, EffectKind, GeneralConfig,
-    GraphStyle, HeaderConfig, InitConfig, MatrixCharset, MatrixConfig, ParticlesConfig, RegionConfig,
-    RegionUnit, ScanlinesConfig, StartupConfig, StartupCursorConfig, StartupMode, StartupTrigger,
-    ThemeConfig, TypographyConfig, UiConfig, ViewMode, WaterConfig,
+    GraphStyle, HeaderConfig, InitConfig, MatrixCharset, MatrixConfig, ParticlesConfig,
+    RegionConfig, RegionUnit, ScanlinesConfig, StartupConfig, StartupCursorConfig, StartupMode,
+    StartupTrigger, ThemeConfig, TypographyConfig, UiConfig, ViewMode, WaterConfig,
 };
 pub use theme_loader::{ThemeEntry, load_all_themes};

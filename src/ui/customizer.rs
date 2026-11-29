@@ -1,9 +1,7 @@
 use crate::animation::{AnimationCatalog, BackgroundEffect};
 use crate::config::{Config, ThemeEntry};
 use crate::runtime::{DiagnosticEngine, DiagnosticSeverity};
-use crate::ui::container::{
-    ContainerConfig, collect_container_names, toggle_container_visible,
-};
+use crate::ui::container::{ContainerConfig, collect_container_names, toggle_container_visible};
 use crate::ui::theme::Theme;
 use crate::ui::widgets::{allocate_three_column_widths, pad_display_width, truncate_display_width};
 use ratatui::Frame;
@@ -123,12 +121,10 @@ pub fn toggle_component_visible(containers: &mut [ContainerConfig], name: &str) 
 }
 
 pub fn layout_items_summary(cfg: &Config) -> Vec<(String, String)> {
-    let mut items = vec![
-        (
-            "View Mode".to_string(),
-            cfg.general.view_mode.label().to_string(),
-        ),
-    ];
+    let mut items = vec![(
+        "View Mode".to_string(),
+        cfg.general.view_mode.label().to_string(),
+    )];
     let mut names = Vec::new();
     collect_container_names(&cfg.ui.containers, &mut names);
     for name in names {
@@ -143,7 +139,10 @@ pub fn layout_items_summary(cfg: &Config) -> Vec<(String, String)> {
             if visible { "Visible" } else { "Hidden" }.to_string(),
         ));
     }
-    items.push(("Save egotop.toml".to_string(), "Persist to ~/.config/egotop/".to_string()));
+    items.push((
+        "Save egotop.toml".to_string(),
+        "Persist to ~/.config/egotop/".to_string(),
+    ));
     items
 }
 
@@ -176,7 +175,11 @@ pub fn render_customizer(
     let block = Block::default()
         .borders(Borders::ALL)
         .border_set(theme.borders.as_ratatui_set())
-        .border_style(Style::default().fg(theme.primary).bg(theme.panel_background))
+        .border_style(
+            Style::default()
+                .fg(theme.primary)
+                .bg(theme.panel_background),
+        )
         .style(theme.panel_style())
         .title(Span::styled(
             " Customize — egotop ",
@@ -248,8 +251,10 @@ pub fn render_customizer(
                     let mark = if active { "● " } else { "  " };
                     let mut spans = vec![Span::styled(mark, Style::default().fg(theme.primary))];
                     if origin_w > 0 {
-                        let name_cell =
-                            format!("{} ", pad_display_width(&entry.name, name_w.saturating_sub(1)));
+                        let name_cell = format!(
+                            "{} ",
+                            pad_display_width(&entry.name, name_w.saturating_sub(1))
+                        );
                         let origin_cell = truncate_display_width(&format!("({origin})"), origin_w);
                         spans.push(Span::styled(
                             name_cell,
@@ -283,7 +288,11 @@ pub fn render_customizer(
                 .map(|entry| {
                     let is_startup = entry.id.eq_ignore_ascii_case(active_startup);
                     let mark = if is_startup { "★ " } else { "  " };
-                    let tag = if entry.is_community { "[TOML]" } else { "[NATIVE]" };
+                    let tag = if entry.is_community {
+                        "[TOML]"
+                    } else {
+                        "[NATIVE]"
+                    };
 
                     let mut spans = vec![Span::styled(mark, Style::default().fg(theme.accent))];
                     let name_cell = if tag_w > 0 || desc_w > 0 {
@@ -321,7 +330,12 @@ pub fn render_customizer(
             let mut cfg_view = config.clone();
             cfg_view.background.effect = bg_effect.kind();
             let rows = layout_items_summary(&cfg_view);
-            let max_key_w = rows.iter().map(|(k, _)| k.width()).max().unwrap_or(18).clamp(12, 28);
+            let max_key_w = rows
+                .iter()
+                .map(|(k, _)| k.width())
+                .max()
+                .unwrap_or(18)
+                .clamp(12, 28);
             let (key_w, _, val_w) =
                 allocate_three_column_widths(content_budget, max_key_w + 1, 10, 0);
             let items: Vec<ListItem> = rows
@@ -356,12 +370,19 @@ pub fn render_customizer(
 
     let hint = match state.tab {
         CustomizerTab::Themes => "↑/↓ navigate • Enter apply • s save • Tab switch tab • Esc close",
-        CustomizerTab::Animations => "↑/↓ navigate • p preview • Enter play • Tab switch tab • Esc close",
-        CustomizerTab::Layout => "↑/↓ navigate • Enter/Space toggle • s save egotop.toml • Esc close",
+        CustomizerTab::Animations => {
+            "↑/↓ navigate • p preview • Enter play • Tab switch tab • Esc close"
+        }
+        CustomizerTab::Layout => {
+            "↑/↓ navigate • Enter/Space toggle • s save egotop.toml • Esc close"
+        }
     };
     frame.render_widget(
-        Paragraph::new(Line::from(Span::styled(hint, Style::default().fg(theme.muted))))
-            .wrap(Wrap { trim: true }),
+        Paragraph::new(Line::from(Span::styled(
+            hint,
+            Style::default().fg(theme.muted),
+        )))
+        .wrap(Wrap { trim: true }),
         chunks[2],
     );
 }
@@ -405,7 +426,11 @@ pub fn render_help_overlay(frame: &mut Frame, screen: Rect, theme: &Theme) {
     let block = Block::default()
         .borders(Borders::ALL)
         .border_set(theme.borders.as_ratatui_set())
-        .border_style(Style::default().fg(theme.primary).bg(theme.panel_background))
+        .border_style(
+            Style::default()
+                .fg(theme.primary)
+                .bg(theme.panel_background),
+        )
         .style(theme.panel_style())
         .title(Span::styled(
             " Help — egotop ",
@@ -420,7 +445,9 @@ pub fn render_help_overlay(frame: &mut Frame, screen: Rect, theme: &Theme) {
         Line::from(vec![
             Span::styled(
                 format!("{k:<22} "),
-                Style::default().fg(theme.secondary).add_modifier(Modifier::BOLD),
+                Style::default()
+                    .fg(theme.secondary)
+                    .add_modifier(Modifier::BOLD),
             ),
             Span::styled(v.to_string(), Style::default().fg(theme.text)),
         ])
@@ -428,16 +455,31 @@ pub fn render_help_overlay(frame: &mut Frame, screen: Rect, theme: &Theme) {
 
     let lines = vec![
         kv(":", "Open command line (Neovim-style)"),
-        kv(":colorscheme <name>", "Switch colorscheme (built-in or ~/.config/egotop/themes/)"),
-        kv(":set border.<prop> <v>", "Customize border chars/style live in runtime"),
+        kv(
+            ":colorscheme <name>",
+            "Switch colorscheme (built-in or ~/.config/egotop/themes/)",
+        ),
+        kv(
+            ":set border.<prop> <v>",
+            "Customize border chars/style live in runtime",
+        ),
         kv(":animation [name]", "Open picker or play a user scene"),
-        kv(":layout [mode]", "Switch view mode (dashboard, compact, minimal) or preset"),
-        kv(":write [target] / :w", "Write runtime changes to ~/.config/egotop/"),
+        kv(
+            ":layout [mode]",
+            "Switch view mode (dashboard, compact, minimal) or preset",
+        ),
+        kv(
+            ":write [target] / :w",
+            "Write runtime changes to ~/.config/egotop/",
+        ),
         kv(":reload", "Reload configs from ~/.config/egotop/"),
         kv(":quit / :q", "Quit and restore terminal"),
         Line::from(""),
         kv("F2 / g", "Open visual customization panel"),
-        kv("r / p / v", "Refresh data / Pause animations / Cycle view mode"),
+        kv(
+            "r / p / v",
+            "Refresh data / Pause animations / Cycle view mode",
+        ),
         kv("q / Esc", "Close modal or quit"),
         Line::from(""),
         Line::from(Span::styled(

@@ -76,7 +76,10 @@ pub fn handle(config_override: Option<&Path>) -> Result<i32> {
     let catalog = AnimationCatalog::load();
     println!("[OK]   Animations available: {}", catalog.entries.len());
 
-    println!("[OK]   Embedded fonts available: {}", available_fonts().len());
+    println!(
+        "[OK]   Embedded fonts available: {}",
+        available_fonts().len()
+    );
 
     let layouts = load_layout_names();
     println!("[OK]   Layout presets discovered: {}", layouts.len());
@@ -105,9 +108,5 @@ pub fn handle(config_override: Option<&Path>) -> Result<i32> {
         failures, warnings
     );
 
-    if failures > 0 {
-        Ok(1)
-    } else {
-        Ok(0)
-    }
+    if failures > 0 { Ok(1) } else { Ok(0) }
 }

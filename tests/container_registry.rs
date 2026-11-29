@@ -1,9 +1,9 @@
 use egotop::config::ViewMode;
 use egotop::lua::load_lua_config_str;
-use egotop::ui::layout::compute_dashboard_layout;
 use egotop::ui::container::{
     ComponentAnimationConfig, ComponentKind, InlineLuaScript, MosaicDirection, MosaicNode,
 };
+use egotop::ui::layout::compute_dashboard_layout;
 use ratatui::layout::Rect;
 
 const REGISTRY_CONFIG: &str = r#"
@@ -218,7 +218,6 @@ fn deactivating_a_container_releases_its_animation_state() {
     assert!(store.get("system").is_none());
 }
 
-
 #[test]
 fn complete_runtime_configuration_round_trips_through_write_serializer() {
     let mut cfg = egotop::config::Config::default();
@@ -271,11 +270,18 @@ fn complete_runtime_configuration_round_trips_through_write_serializer() {
     cfg.ui.mosaic = Some(MosaicNode::Split {
         direction: MosaicDirection::Horizontal,
         ratio: 0.37,
-        first: Box::new(MosaicNode::Leaf { id: first_id.clone() }),
+        first: Box::new(MosaicNode::Leaf {
+            id: first_id.clone(),
+        }),
         second: Box::new(MosaicNode::Leaf { id: second_id }),
     });
 
-    let container = cfg.ui.containers.iter_mut().find(|item| item.name == first_id).unwrap();
+    let container = cfg
+        .ui
+        .containers
+        .iter_mut()
+        .find(|item| item.name == first_id)
+        .unwrap();
     container.description = "changed while running".into();
     container.kind = ComponentKind::Frames;
     container.order = 9;
@@ -336,8 +342,8 @@ fn complete_runtime_configuration_round_trips_through_write_serializer() {
             .as_nanos()
     ));
     egotop::config::save_config_to_path(&path, &cfg).expect("write config atomically");
-    let restored = egotop::lua::load_lua_config_from_path(&path)
-        .expect("restore serialized config");
+    let restored =
+        egotop::lua::load_lua_config_from_path(&path).expect("restore serialized config");
     let _ = std::fs::remove_file(&path);
 
     assert_eq!(
@@ -360,15 +366,21 @@ fn mosaic_respects_minimum_cell_geometry_and_falls_back_when_space_is_insufficie
     cfg.ui.mosaic = Some(MosaicNode::Split {
         direction: MosaicDirection::Horizontal,
         ratio: 0.05,
-        first: Box::new(MosaicNode::Leaf { id: "system".into() }),
+        first: Box::new(MosaicNode::Leaf {
+            id: "system".into(),
+        }),
         second: Box::new(MosaicNode::Split {
             direction: MosaicDirection::Vertical,
             ratio: 0.05,
-            first: Box::new(MosaicNode::Leaf { id: "processes".into() }),
+            first: Box::new(MosaicNode::Leaf {
+                id: "processes".into(),
+            }),
             second: Box::new(MosaicNode::Split {
                 direction: MosaicDirection::Vertical,
                 ratio: 0.05,
-                first: Box::new(MosaicNode::Leaf { id: "network".into() }),
+                first: Box::new(MosaicNode::Leaf {
+                    id: "network".into(),
+                }),
                 second: Box::new(MosaicNode::Leaf { id: "clock".into() }),
             }),
         }),
@@ -376,15 +388,28 @@ fn mosaic_respects_minimum_cell_geometry_and_falls_back_when_space_is_insufficie
     let large = compute_dashboard_layout(Rect::new(0, 0, 120, 40), &cfg, ViewMode::Dashboard);
     assert_eq!(large.containers.len(), 4);
     for panel in &large.containers {
-        assert!(panel.outer_rect.width >= 20, "{} is too narrow: {:?}", panel.name, panel.outer_rect);
-        assert!(panel.outer_rect.height >= 6, "{} is too short: {:?}", panel.name, panel.outer_rect);
+        assert!(
+            panel.outer_rect.width >= 20,
+            "{} is too narrow: {:?}",
+            panel.name,
+            panel.outer_rect
+        );
+        assert!(
+            panel.outer_rect.height >= 6,
+            "{} is too short: {:?}",
+            panel.name,
+            panel.outer_rect
+        );
         assert!(panel.outer_rect.right() <= large.area.right());
         assert!(panel.outer_rect.bottom() <= large.area.bottom());
     }
 
     let small = compute_dashboard_layout(Rect::new(0, 0, 52, 12), &cfg, ViewMode::Dashboard);
     assert!(!small.containers.is_empty());
-    assert!(small.containers.len() < 4, "unusable cells should be omitted instead of squeezed");
+    assert!(
+        small.containers.len() < 4,
+        "unusable cells should be omitted instead of squeezed"
+    );
     for panel in &small.containers {
         assert!(panel.outer_rect.width >= 20 || small.area.width < 20);
         assert!(panel.outer_rect.height >= 6 || small.area.height < 6);
@@ -416,10 +441,8 @@ fn inherited_container_style_preserves_configured_background_transparency() {
     );
 
     let layout = compute_dashboard_layout(Rect::new(0, 0, 100, 40), &cfg, ViewMode::Dashboard);
-    let mask = egotop::ui::layout::ExclusionMask::from_layout_with_styles(
-        &layout,
-        &cfg.container_styles,
-    );
+    let mask =
+        egotop::ui::layout::ExclusionMask::from_layout_with_styles(&layout, &cfg.container_styles);
     let system = layout.find_container("system").unwrap().outer_rect;
     assert!(!mask.contains(system.x, system.y));
 }
@@ -431,8 +454,12 @@ fn disabling_borders_does_not_change_mosaic_outer_geometry() {
     bordered.ui.mosaic = Some(MosaicNode::Split {
         direction: MosaicDirection::Horizontal,
         ratio: 0.5,
-        first: Box::new(MosaicNode::Leaf { id: "system".into() }),
-        second: Box::new(MosaicNode::Leaf { id: "processes".into() }),
+        first: Box::new(MosaicNode::Leaf {
+            id: "system".into(),
+        }),
+        second: Box::new(MosaicNode::Leaf {
+            id: "processes".into(),
+        }),
     });
     for container in &mut bordered.ui.containers {
         container.kind = ComponentKind::Activity;
@@ -449,6 +476,9 @@ fn disabling_borders_does_not_change_mosaic_outer_geometry() {
     let b = compute_dashboard_layout(Rect::new(0, 0, 100, 32), &borderless, ViewMode::Dashboard);
     assert_eq!(a.containers.len(), b.containers.len());
     for panel in &a.containers {
-        assert_eq!(panel.outer_rect, b.find_container(&panel.name).unwrap().outer_rect);
+        assert_eq!(
+            panel.outer_rect,
+            b.find_container(&panel.name).unwrap().outer_rect
+        );
     }
 }
