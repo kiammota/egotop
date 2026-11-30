@@ -178,27 +178,43 @@ impl ConfigurationRuntime {
         Some(self.process_changes(&ready))
     }
 
-    /// Manually reloads all watched configuration files through the unified pipeline.
+    /// Manually reloads the entire configuration environment through the unified pipeline.
+    ///
+    /// Full reload rebuilds themes, animations, layouts and fonts from disk, then
+    /// re-evaluates `egotop.lua` against that fresh environment. Failed validation
+    /// preserves the previous LastKnownGood state.
     pub fn reload_all(&mut self) -> RuntimeCommit {
         self.diagnostics
             .log_config(DiagnosticSeverity::Info, "Manual/full reload requested");
 
-        let mut batch = Vec::new();
-        if let Ok(entries) = fs::read_dir(&self.paths.themes_dir) {
-            for entry in entries.flatten() {
-                let p = entry.path();
-                if matches!(p.extension().and_then(|e| e.to_str()), Some("lua" | "toml")) {
-                    batch.push(PendingChange {
-                        path: p,
-                        kind: WatchEventKind::Modified,
-                        last_event_at: Instant::now(),
-                        event_count: 1,
-                    });
-                }
-            }
+        let generation = self.alloc_generation();
+        let mut commit = RuntimeCommit {
+            generation,
+            full_reload: true,
+            ..RuntimeCommit::default()
+        };
+
+        // Fresh baselines — do not inherit stale LKG maps for a full reload.
+        let mut next_themes = crate::lua::load_all_lua_themes();
+        if next_themes.is_empty() {
+            next_themes = builtin_themes_lookup();
         }
+        let mut next_animations = AnimationCatalog::load();
+        let mut next_layouts: BTreeMap<String, LayoutPreset> = BTreeMap::new();
+        let mut next_fonts: BTreeSet<String> = BTreeSet::new();
+        let mut next_config = self.lkg.config.clone();
+
+        // Scan and validate every on-disk theme (lua + toml), layout, font, animation package.
+        let mut batch = Vec::new();
+        collect_theme_entries(&self.paths.themes_dir, &mut batch);
         collect_animation_entries(&self.paths.animations_dir, &mut batch);
         collect_toml_entries(&self.paths.layouts_dir, &mut batch);
+        collect_font_entries(&self.paths.root_dir.join("fonts"), &mut batch);
+        // Also collect fonts from the standard fonts path helper when distinct.
+        let fonts_dir = paths::fonts_path();
+        if fonts_dir != self.paths.root_dir.join("fonts") {
+            collect_font_entries(&fonts_dir, &mut batch);
+        }
         if self.paths.config_path.is_file() {
             batch.push(PendingChange {
                 path: self.paths.config_path.clone(),
@@ -208,7 +224,7 @@ impl ConfigurationRuntime {
             });
         }
 
-        // Also detect files that disappeared from disk since the previous snapshot
+        // Removed resources still tracked in the registry.
         let missing: Vec<PathBuf> = self
             .registry
             .all()
@@ -224,15 +240,111 @@ impl ConfigurationRuntime {
             });
         }
 
-        if batch.is_empty() {
-            return RuntimeCommit {
-                generation: self.lkg.generation,
-                summary: "Configuration up to date (no custom files found)".to_string(),
-                ..RuntimeCommit::default()
-            };
+        if batch.is_empty() && !self.paths.config_path.is_file() {
+            // Nothing on disk; still refresh catalogs from builtins.
+            if self.lkg.try_commit_generation(generation) {
+                self.lkg.themes = next_themes;
+                self.lkg.animations = next_animations;
+                self.lkg.layouts = next_layouts;
+                self.lkg.custom_fonts = next_fonts;
+                commit.themes_updated = true;
+                commit.animations_updated = true;
+                commit.layouts_updated = true;
+                commit.fonts_updated = true;
+                commit.summary = "Configuration reloaded from builtins (no custom files)".into();
+            }
+            return commit;
         }
 
-        self.process_changes(&batch)
+        // Mark catalog rebuilds so managers always re-apply on a full reload.
+        commit.themes_updated = true;
+        commit.animations_updated = true;
+        commit.layouts_updated = true;
+        commit.fonts_updated = true;
+
+        let mut unique_targets: Vec<(ResourceKind, String, PathBuf, WatchEventKind)> = Vec::new();
+        for ch in &batch {
+            let Some((kind, key, effective_path)) = self.classify_path(&ch.path) else {
+                continue;
+            };
+            if let Some(existing) = unique_targets
+                .iter_mut()
+                .find(|(_, _, p, _)| *p == effective_path)
+            {
+                existing.3 = ch.kind;
+            } else {
+                unique_targets.push((kind, key, effective_path, ch.kind));
+            }
+        }
+        unique_targets.sort_by_key(|(k, _, _, _)| resource_sort_order(*k));
+
+        let mut all_ok = true;
+        for (kind, key, path, ev_kind) in unique_targets {
+            if ev_kind == WatchEventKind::Removed || !path.exists() {
+                if !self.handle_removal(
+                    kind,
+                    &key,
+                    &path,
+                    &mut next_themes,
+                    &mut next_animations,
+                    &mut next_layouts,
+                    &mut next_fonts,
+                    &mut commit,
+                ) {
+                    all_ok = false;
+                }
+                continue;
+            }
+            let Ok(raw_text) = fs::read_to_string(&path) else {
+                all_ok = false;
+                let id = ResourceId::new(kind, &key);
+                let diag = Diagnostic::error("E1000", "Failed to read configuration file")
+                    .with_location(Some(&path), None, None);
+                self.diagnostics.set_resource_diagnostics(&id, vec![diag]);
+                continue;
+            };
+            if !self.run_pipeline_on_text(
+                kind,
+                &key,
+                &path,
+                raw_text,
+                &mut next_config,
+                &mut next_themes,
+                &mut next_animations,
+                &mut next_layouts,
+                &mut next_fonts,
+                &mut commit,
+            ) {
+                all_ok = false;
+            }
+        }
+
+        if !all_ok {
+            commit.had_errors = true;
+            commit.generation = self.lkg.generation;
+            commit.full_reload = true;
+            commit.summary = format!(
+                "Reload failed ({} error(s)) — previous configuration preserved",
+                self.diagnostics.error_count()
+            );
+            self.diagnostics.log_config(
+                DiagnosticSeverity::Error,
+                "Validation failed. Previous configuration preserved.",
+            );
+            return commit;
+        }
+
+        if self.lkg.try_commit_generation(generation) {
+            self.lkg.config = next_config;
+            self.lkg.themes = next_themes;
+            self.lkg.animations = next_animations;
+            self.lkg.layouts = next_layouts;
+            self.lkg.custom_fonts = next_fonts;
+            commit.summary = "Configuration successfully reloaded".to_string();
+            self.diagnostics
+                .log_config(DiagnosticSeverity::Info, "Full environment reloaded.");
+        }
+        commit
     }
 
     /// Evaluates an explicit candidate in memory against a target `generation` ID
@@ -666,7 +778,10 @@ impl ConfigurationRuntime {
         let themes_norm = fs::canonicalize(&self.paths.themes_dir)
             .unwrap_or_else(|_| self.paths.themes_dir.clone());
         if (p.starts_with(&themes_norm) || raw_path.starts_with(&self.paths.themes_dir))
-            && p.extension().and_then(|e| e.to_str()) == Some("toml")
+            && matches!(
+                p.extension().and_then(|e| e.to_str()),
+                Some("toml" | "lua")
+            )
         {
             let key = p
                 .file_stem()
@@ -700,7 +815,10 @@ impl ConfigurationRuntime {
         let layouts_norm = fs::canonicalize(&self.paths.layouts_dir)
             .unwrap_or_else(|_| self.paths.layouts_dir.clone());
         if (p.starts_with(&layouts_norm) || raw_path.starts_with(&self.paths.layouts_dir))
-            && p.extension().and_then(|e| e.to_str()) == Some("toml")
+            && matches!(
+                p.extension().and_then(|e| e.to_str()),
+                Some("toml" | "lua")
+            )
         {
             let key = p
                 .file_stem()
@@ -708,6 +826,27 @@ impl ConfigurationRuntime {
                 .unwrap_or("custom")
                 .to_string();
             return Some((ResourceKind::Layout, key, raw_path.to_path_buf()));
+        }
+
+        // Custom FIGlet fonts: fonts/*.flf under the config root.
+        let fonts_dir = self.paths.root_dir.join("fonts");
+        let fonts_norm =
+            fs::canonicalize(&fonts_dir).unwrap_or_else(|_| fonts_dir.clone());
+        let fonts_std = paths::fonts_path();
+        let fonts_std_norm =
+            fs::canonicalize(&fonts_std).unwrap_or_else(|_| fonts_std.clone());
+        if (p.starts_with(&fonts_norm)
+            || p.starts_with(&fonts_std_norm)
+            || raw_path.starts_with(&fonts_dir)
+            || raw_path.starts_with(&fonts_std))
+            && p.extension().and_then(|e| e.to_str()) == Some("flf")
+        {
+            let key = p
+                .file_stem()
+                .and_then(|s| s.to_str())
+                .unwrap_or("custom")
+                .to_string();
+            return Some((ResourceKind::Font, key, raw_path.to_path_buf()));
         }
 
         None
@@ -788,6 +927,51 @@ fn collect_toml_entries(dir: &Path, out: &mut Vec<PendingChange>) {
     for entry in entries.flatten() {
         let path = entry.path();
         if path.extension().and_then(|e| e.to_str()) == Some("toml") {
+            out.push(PendingChange {
+                path,
+                kind: WatchEventKind::Modified,
+                last_event_at: Instant::now(),
+                event_count: 1,
+            });
+        }
+    }
+}
+
+fn collect_theme_entries(dir: &Path, out: &mut Vec<PendingChange>) {
+    let Ok(entries) = fs::read_dir(dir) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if matches!(
+            path.extension().and_then(|e| e.to_str()),
+            Some("lua" | "toml")
+        ) {
+            // Skip private helpers such as themes/_util.lua
+            if path
+                .file_stem()
+                .and_then(|s| s.to_str())
+                .is_some_and(|s| s.starts_with('_'))
+            {
+                continue;
+            }
+            out.push(PendingChange {
+                path,
+                kind: WatchEventKind::Modified,
+                last_event_at: Instant::now(),
+                event_count: 1,
+            });
+        }
+    }
+}
+
+fn collect_font_entries(dir: &Path, out: &mut Vec<PendingChange>) {
+    let Ok(entries) = fs::read_dir(dir) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if path.extension().and_then(|e| e.to_str()) == Some("flf") {
             out.push(PendingChange {
                 path,
                 kind: WatchEventKind::Modified,

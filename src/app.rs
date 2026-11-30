@@ -1704,10 +1704,53 @@ impl App {
             viewport,
         };
         RuntimeResourceManager::apply_commit(commit, self.runtime.state(), &mut target);
+
+        // Configuration-derived runtime objects that managers do not own.
+        if commit.full_reload || commit.config_updated {
+            self.view_mode = self.config.general.view_mode;
+            self.refresh_container_ids();
+            // Drop canvas/callback instances so they are recreated from the new
+            // container definitions and inline Lua chunks on the next frame.
+            self.anim_store.clear();
+            // Rebuild background with theme + lua effect specs from the new config.
+            self.effect = BackgroundPipeline::from_config_and_lua(
+                &self.config.background,
+                &self.config.background.lua_effects,
+                sz.width.max(1),
+                sz.height.max(1),
+                Some(&self.theme),
+            );
+        } else if commit.themes_updated {
+            self.effect.set_theme(&self.theme);
+        }
+
+        if commit.full_reload || commit.config_updated || commit.animations_updated {
+            // Recreate the intro/scene Lua animation runtime when the selected
+            // startup animation or catalog changes; leave terminal I/O alone.
+            let name = self.config.general.startup_animation.trim().to_string();
+            if name.is_empty() || name.eq_ignore_ascii_case("none") {
+                self.lua_anim = None;
+            } else if self.startup_cursor.pending {
+                // Still gated by the wait-for-input screen.
+            } else {
+                self.lua_anim = Some(LuaAnimationRuntime::start_with_theme(
+                    &name,
+                    sz.width.max(1),
+                    sz.height.max(1),
+                    self.config.general.animation_fps,
+                    self.theme.clone(),
+                ));
+                if self.lua_anim.as_ref().is_some_and(LuaAnimationRuntime::is_intro) {
+                    self.transition.stop();
+                }
+            }
+        }
+
         if commit.config_updated
             || commit.themes_updated
             || commit.animations_updated
             || commit.layouts_updated
+            || commit.full_reload
         {
             self.set_toast(commit.summary.clone());
         }

@@ -262,6 +262,22 @@ pub fn load_lua_config_str(
 }
 
 /// Loads all Lua themes from `~/.config/egotop/themes/*.lua` as well as embedded builtin themes.
+/// Evaluate a single theme Lua source in an isolated VM (no package.loaded reuse).
+pub fn load_theme_from_source(
+    code: &str,
+    fallback_name: &str,
+    source_path: &Path,
+) -> Option<ThemeEntry> {
+    let lua = Lua::new();
+    configure_lua_vm(&lua, source_path.parent()).ok()?;
+    let mut entry = eval_theme_chunk(&lua, code, fallback_name, Some(source_path.to_path_buf()))?;
+    if entry.name.is_empty() {
+        entry.name = fallback_name.to_string();
+    }
+    entry.source_path = Some(source_path.to_path_buf());
+    Some(entry)
+}
+
 pub fn load_all_lua_themes() -> BTreeMap<String, ThemeEntry> {
     let mut map = BTreeMap::new();
     let lua = Lua::new();

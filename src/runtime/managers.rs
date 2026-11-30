@@ -34,6 +34,18 @@ impl RuntimeResourceManager {
             return;
         }
 
+        // Full reload always rebuilds every configuration-derived subsystem so
+        // no stale theme, animation, layout, or background instance survives.
+        if commit.full_reload {
+            ThemeManager::apply(lkg, target);
+            AnimationManager::apply(lkg, target);
+            LayoutManager::apply(lkg, target);
+            AppConfigManager::apply(lkg, target);
+            BackgroundManager::apply(lkg, target);
+            FontManager::apply(lkg, target);
+            return;
+        }
+
         if commit.themes_updated {
             ThemeManager::apply(lkg, target);
         }

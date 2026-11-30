@@ -249,13 +249,14 @@ fn parse_lua_resource(
             })
         }
         ResourceKind::Theme => {
-            let themes = crate::lua::load_all_lua_themes();
-            let key = key_hint.to_ascii_lowercase();
-            let entry = themes.get(&key).cloned().unwrap_or_else(|| ThemeEntry {
-                name: key_hint.to_string(),
-                theme: crate::ui::theme::preset_theme(key_hint),
-                source_path: Some(path.to_path_buf()),
-            });
+            // Evaluate this theme file in a fresh Lua VM so package.loaded cannot
+            // serve a stale module from a previous reload generation.
+            let entry = crate::lua::load_theme_from_source(&raw_text, key_hint, path)
+                .unwrap_or_else(|| ThemeEntry {
+                    name: key_hint.to_string(),
+                    theme: crate::ui::theme::preset_theme(key_hint),
+                    source_path: Some(path.to_path_buf()),
+                });
             Ok(ParsedResource {
                 id: ResourceId::new(ResourceKind::Theme, &entry.name),
                 path: path.to_path_buf(),

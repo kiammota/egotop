@@ -52,6 +52,9 @@ pub struct RuntimeCommit {
     pub animations_updated: bool,
     pub layouts_updated: bool,
     pub fonts_updated: bool,
+    /// True when the commit was produced by a full `:reload` / rescan that rebuilt
+    /// configuration-derived resources from disk rather than an incremental file change.
+    pub full_reload: bool,
     pub had_errors: bool,
     pub summary: String,
 }
