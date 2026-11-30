@@ -353,9 +353,9 @@ pub fn render_border_block_to_buf(
     if let Some(title) = &border.title
         && !title.is_empty()
     {
-        let title_lower = title.to_lowercase();
+        // Preserve the exact casing supplied by the configuration / Lua API.
         block = block.title(Span::styled(
-            format!(" {title_lower} "),
+            format!(" {title} "),
             Style::default()
                 .fg(ctx.theme.primary)
                 .add_modifier(Modifier::BOLD),
@@ -386,10 +386,10 @@ fn render_borderless_title_to_buf(
     } else {
         (area.x, area.width)
     };
-    let title_lower = title.to_lowercase();
+    // Preserve the exact casing supplied by the configuration / Lua API.
     let title_area = Rect::new(title_x, area.y, max_w, 1);
     let span = Span::styled(
-        format!(" {title_lower} "),
+        format!(" {title} "),
         Style::default()
             .fg(ctx.theme.primary)
             .add_modifier(Modifier::BOLD),

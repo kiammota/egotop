@@ -527,7 +527,7 @@ fn full_dashboard_and_cursor_startup_render_via_test_backend() {
         dumped.push('\n');
     }
     assert!(dumped.contains("system"));
-    assert!(dumped.contains("delorean dmc-12"));
+    assert!(dumped.contains("DeLorean DMC-12") || dumped.contains("delorean dmc-12"));
     assert!(dumped.contains(":canvas"));
     assert!(dumped.contains(":background"));
     assert!(dumped.contains("━"));
@@ -1109,10 +1109,12 @@ fn completion_excludes_exact_matches_and_preserves_alternatives() {
     let res_reload = CompletionEngine::complete("reload", 6, &registry, &ctx);
     assert!(!res_reload.items.iter().any(|i| i.insert_text == "reload"));
     // :write was removed completely
-    assert!(CompletionEngine::complete("w", 1, &registry, &ctx)
-        .items
-        .iter()
-        .all(|i| i.insert_text != "write"));
+    assert!(
+        CompletionEngine::complete("w", 1, &registry, &ctx)
+            .items
+            .iter()
+            .all(|i| i.insert_text != "write")
+    );
     let res_a = CompletionEngine::complete("a", 1, &registry, &ctx);
     assert!(res_a.items.iter().any(|i| i.insert_text == "animation"));
 
@@ -3305,10 +3307,7 @@ fn background_persistence_and_command_single_submission() {
 
     let reloaded = load_from_path(&path).unwrap();
     assert!((reloaded.background.opacity - 0.42).abs() < 0.01);
-    assert_eq!(
-        reloaded.background.base.color.as_deref(),
-        Some("#102030")
-    );
+    assert_eq!(reloaded.background.base.color.as_deref(), Some("#102030"));
 
     let mut pipeline = BackgroundPipeline::from_config(&reloaded.background, 80, 24);
     assert_eq!(pipeline.layer_count(), 0);
@@ -3462,8 +3461,8 @@ fn container_titles_render_without_borders_and_avoid_content_overlap() {
         greeting.outer_rect.right(),
     );
     assert!(
-        welcome_row.contains(" arch linux "),
-        "Expected ' arch linux ' in borderless distro top row, got: {welcome_row:?}"
+        welcome_row.contains(" Arch Linux "),
+        "Expected ' Arch Linux ' (original casing) in borderless distro top row, got: {welcome_row:?}"
     );
     assert!(!welcome_row.contains('╭') && !welcome_row.contains('─'));
     let welcome_cell = buf
@@ -3478,8 +3477,8 @@ fn container_titles_render_without_borders_and_avoid_content_overlap() {
         system.outer_rect.right(),
     );
     assert!(
-        sys_row.contains(" system "),
-        "Expected ' system ' in borderless system top row, got: {sys_row:?}"
+        sys_row.contains(" System "),
+        "Expected ' System ' (original casing) in borderless system top row, got: {sys_row:?}"
     );
     assert!(!sys_row.contains('╭') && !sys_row.contains('─'));
 }
@@ -3569,7 +3568,7 @@ fn animations_respect_container_bounds_exclusion_mask_and_resize() {
             .map(|x| buf.cell((x, anim_box.outer_rect.y)).unwrap().symbol())
             .collect();
         assert!(
-            top_row.contains(" animbox "),
+            top_row.contains(" AnimBox "),
             "Scene/background animation overwrote AnimBox title at {w}x{h}: {top_row:?}"
         );
 
@@ -3578,7 +3577,7 @@ fn animations_respect_container_bounds_exclusion_mask_and_resize() {
             .map(|x| buf.cell((x, sys.outer_rect.y)).unwrap().symbol())
             .collect();
         assert!(
-            sys_top.contains(" system "),
+            sys_top.contains(" System "),
             "Scene/background animation overwrote System title at {w}x{h}: {sys_top:?}"
         );
     }
@@ -3925,7 +3924,7 @@ fn lua_canvas_api_zbuffer_clipping_christmas_tree_and_layout_alignment() {
         .map(|x| rendered[(x, tree_comp.outer_rect.y)].symbol())
         .collect();
     assert!(
-        tree_top_row.contains(" christmas tree "),
+        tree_top_row.contains(" Christmas Tree "),
         "Christmas Canvas border/title corrupted: {tree_top_row:?}"
     );
     let footer_comp = layout.find_container("status_footer").unwrap();
