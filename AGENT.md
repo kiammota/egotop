@@ -37,7 +37,8 @@ Global borders live in `Config.border`. A container with no local `border` inher
 | `src/app.rs` | Main app state, event loop, rendering orchestration, commands, and runtime integration. |
 | `src/cli/` | Clap CLI, configuration inspection/validation, fonts, doctor, and context commands. |
 | `src/command/` | Interactive command registry, parser, and completion. |
-| `src/config/` | Native `Config` schema, Lua-only config loader, path resolution, theme and animation data models. |
+| `src/config/` | Native `Config` schema, Lua-only config loader, active/isolated resource path context, theme and animation data models. |
+| `src/packages/` | Configuration Core & package manager: SHA-256 identity/integrity, `manifest.toml` & `registry.toml`, dependency discovery, atomic ZIP publish/install, isolated profiles, `:config`/`:configs off` runtime switching & rollback. |
 | `src/lua/` | Public Lua API (`egotop.text`, `egotop.animation`, `egotop.container`, etc.), embedded modules, VM setup, canvas primitives, effects, animation runtime, metrics, fonts, serialization. |
 | `src/runtime/` | Resource registry, Lua-only parse/validation pipeline, diagnostics, last-known-good state, file watcher, debouncer, reload coordinator. |
 | `src/system/` | System snapshot collection and Linux/desktop/session helpers. |

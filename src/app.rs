@@ -999,6 +999,40 @@ impl App {
             ParsedCommand::Quit => self.should_quit = true,
             ParsedCommand::Help => self.show_help = true,
             ParsedCommand::Reload => self.reload_all(guard)?,
+            ParsedCommand::Config(None) => {
+                let pkg_paths = crate::packages::PackagePaths::default_paths();
+                match crate::packages::list_installed_configs(&pkg_paths) {
+                    Ok((records, active)) if !records.is_empty() => {
+                        let summary = records
+                            .iter()
+                            .map(|r| {
+                                let mark = if active.as_deref() == Some(r.identity_hash.as_str()) {
+                                    "*"
+                                } else {
+                                    ""
+                                };
+                                format!("{mark}{}@{}", r.name, r.version)
+                            })
+                            .collect::<Vec<_>>()
+                            .join(", ");
+                        self.set_toast(format!(
+                            "Installed configs: {summary} (use :config <name> or :configs off)"
+                        ));
+                    }
+                    Ok(_) => self.set_toast(
+                        "No external configs installed (use `egotop install <config>`)",
+                    ),
+                    Err(err) => self.set_toast(format!("Config list error: {err}")),
+                }
+            }
+            ParsedCommand::Config(Some(target)) => {
+                let sz = guard.terminal.size()?;
+                self.switch_runtime_config(&target, sz.width, sz.height);
+            }
+            ParsedCommand::ConfigsOff => {
+                let sz = guard.terminal.size()?;
+                self.restore_original_config(sz.width, sz.height);
+            }
             ParsedCommand::Restore => self.restore_default_config(guard)?,
             ParsedCommand::Check => {
                 let sz = guard.terminal.size()?;
@@ -1623,6 +1657,91 @@ impl App {
         }
     }
 
+
+    fn switch_runtime_config(&mut self, target: &str, width: u16, height: u16) {
+        let pkg_paths = crate::packages::PackagePaths::default_paths();
+        let prev_profile = crate::packages::resolve_active_profile(&pkg_paths);
+        let mut state = crate::packages::RuntimeProfileState {
+            profile: prev_profile,
+            config: self.config.clone(),
+            config_path: self.config_path.clone(),
+            themes: self.themes_map.clone(),
+            theme: self.theme.clone(),
+            anim_store: std::mem::take(&mut self.anim_store),
+            lua_anim: self.lua_anim.take(),
+        };
+
+        match crate::packages::switch_runtime_profile(&pkg_paths, target, &mut state) {
+            Ok(active) => {
+                self.apply_switched_profile(state, width, height);
+                self.set_toast(format!("Activated configuration '{}'", active.display_label()));
+            }
+            Err(err) => {
+                self.anim_store = state.anim_store;
+                self.lua_anim = state.lua_anim;
+                self.set_toast(err);
+            }
+        }
+    }
+
+    fn restore_original_config(&mut self, width: u16, height: u16) {
+        let pkg_paths = crate::packages::PackagePaths::default_paths();
+        let prev_profile = crate::packages::resolve_active_profile(&pkg_paths);
+        let mut state = crate::packages::RuntimeProfileState {
+            profile: prev_profile,
+            config: self.config.clone(),
+            config_path: self.config_path.clone(),
+            themes: self.themes_map.clone(),
+            theme: self.theme.clone(),
+            anim_store: std::mem::take(&mut self.anim_store),
+            lua_anim: self.lua_anim.take(),
+        };
+
+        match crate::packages::restore_original_runtime_profile(&pkg_paths, &mut state) {
+            Ok(_) => {
+                self.apply_switched_profile(state, width, height);
+                self.set_toast("Restored original configuration (:configs off)");
+            }
+            Err(err) => {
+                self.anim_store = state.anim_store;
+                self.lua_anim = state.lua_anim;
+                self.set_toast(err);
+            }
+        }
+    }
+
+    fn apply_switched_profile(
+        &mut self,
+        state: crate::packages::RuntimeProfileState,
+        width: u16,
+        height: u16,
+    ) {
+        self.anim_store = state.anim_store;
+        self.lua_anim = state.lua_anim;
+        self.config = state.config;
+        self.config_path = state.config_path.clone();
+        self.themes_map = state.themes;
+        self.theme_list = self.themes_map.values().cloned().collect();
+        self.theme = state.theme;
+        if self.term_diagnostics.should_adapt_colors() {
+            adapt_theme_colors(&mut self.theme);
+        }
+        self.container_ids.clear();
+        collect_container_names(&self.config.ui.containers, &mut self.container_ids);
+        self.effect = BackgroundPipeline::from_config_with_lua(
+            &self.config.background,
+            &self.config.background.lua_effects,
+            width,
+            height,
+            self.theme.clone(),
+        );
+        self.runtime = ConfigurationRuntime::start(
+            RuntimePaths::default_with_config(state.config_path),
+            self.config.clone(),
+            true,
+        );
+        self.view_mode = self.config.general.view_mode;
+    }
 
     fn reload_all(&mut self, guard: &TerminalGuard) -> Result<()> {
         let commit = self.runtime.reload_all();

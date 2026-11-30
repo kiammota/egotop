@@ -94,7 +94,8 @@ The ownership invariants are enforced directly by Rust types and module privacy 
 
 | Module | Responsibility |
 | --- | --- |
-| `src/config/` | Native `Config` schema, Lua-only config loader (`egotop.lua`), path resolution, theme/animation data structures. |
+| `src/config/` | Native `Config` schema, Lua-only config loader (`egotop.lua`), isolated active resource root context (`paths.rs`), theme/animation data structures. |
+| `src/packages/` | Shareable configuration package manager: canonical SHA-256 identity & integrity hashing, `manifest.toml`/`registry.toml`, dependency discovery, atomic ZIP publish/install, doctor diagnostics, and runtime profile switching with rollback. |
 | `src/lua/` | Lua 5.4 VM, `egotop.*` public API (`api.rs`), embedded builtins (`builtins.rs`), low-level `CanvasBuffer`, effects, intro animation runtime, metrics, fonts, serializer. |
 | `src/ui/canvas.rs` | Native `Canvas`, `CanvasNode`, `TextNode`, `AnimationNode`, and automatic tiling layout engine. |
 | `src/ui/container.rs` | `ContainerConfig` (owning `Canvas`), border resolution, container styles and sizes. |

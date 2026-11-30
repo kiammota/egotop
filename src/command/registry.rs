@@ -10,6 +10,7 @@ pub enum CompletionProviderKind {
     Layout,
     Container,
     SetOption,
+    ConfigProfile,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -38,6 +39,18 @@ impl CommandRegistry {
     pub fn new() -> Self {
         Self {
             commands: vec![
+                CommandDescriptor {
+                    name: "config",
+                    aliases: &["configs"],
+                    description: "List or switch installed configurations, or run :configs off to restore original",
+                    usage: ":config [name|hash|off] / :configs off",
+                    args: &[CommandArgSpec {
+                        name: "[name|hash|off]",
+                        required: false,
+                        description: "Installed configuration name, identity hash, or 'off'",
+                    }],
+                    provider: CompletionProviderKind::ConfigProfile,
+                },
                 CommandDescriptor {
                     name: "colorscheme",
                     aliases: &["theme"],

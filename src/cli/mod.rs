@@ -2,6 +2,10 @@ pub mod config;
 pub mod context;
 pub mod doctor;
 pub mod fonts;
+pub mod install;
+pub mod publish;
+pub mod remove;
+pub mod ui;
 
 use anyhow::Result;
 use clap::{Parser, Subcommand, ValueEnum};
@@ -9,8 +13,9 @@ use crossterm::terminal;
 use egotop_app_launch::launch_tui;
 use std::path::PathBuf;
 
-use crate::config::{StartupMode, load_or_create};
+use crate::config::{StartupMode, load_or_create, paths};
 use crate::lua::builtins::DEFAULT_EGOTOP_LUA;
+use crate::packages::{ActiveProfileContext, PackagePaths, resolve_active_profile};
 
 #[derive(Debug, Clone, Copy, ValueEnum)]
 pub enum CliStartup {
@@ -29,14 +34,20 @@ impl From<CliStartup> for StartupMode {
 
 #[derive(Debug, Subcommand)]
 pub enum Commands {
-    /// Inspect, locate, show, or validate configuration
+    /// List installed configurations, activate one, or run show/path/validate
     Config(config::ConfigArgs),
+    /// Package and publish a configuration into ~/.config/egotop-publishes/
+    Publish(publish::PublishArgs),
+    /// Install a published configuration into ~/.config/egotop/configs/
+    Install(install::InstallArgs),
+    /// Safely remove an installed configuration
+    Remove(remove::RemoveArgs),
     /// List available built-in and custom FIGlet fonts
     Fonts(fonts::FontsArgs),
     /// List declared runtime contexts
     Context(context::ContextArgs),
-    /// Verify installation, configuration, and runtime environment health
-    Doctor,
+    /// Diagnose Egotop and the active or specified configuration
+    Doctor(doctor::DoctorArgs),
 }
 
 #[derive(Debug, Parser)]
@@ -49,7 +60,7 @@ pub struct Cli {
     #[command(subcommand)]
     pub command: Option<Commands>,
 
-    /// Path to configuration file (defaults to ~/.config/egotop/egotop.lua)
+    /// Path to configuration file (defaults to active profile or ~/.config/egotop/egotop.lua)
     #[arg(short, long, global = true, value_name = "PATH")]
     pub config: Option<PathBuf>,
 
@@ -86,9 +97,12 @@ pub fn run() -> Result<i32> {
     if let Some(cmd) = cli.command {
         return match cmd {
             Commands::Config(args) => config::handle(args, cli.config.as_deref()),
+            Commands::Publish(args) => publish::handle(args, cli.config.as_deref()),
+            Commands::Install(args) => install::handle(args),
+            Commands::Remove(args) => remove::handle(args),
             Commands::Fonts(args) => fonts::handle(args),
             Commands::Context(args) => context::handle(args),
-            Commands::Doctor => doctor::handle(cli.config.as_deref()),
+            Commands::Doctor(args) => doctor::handle(args),
         };
     }
 
@@ -104,7 +118,35 @@ mod egotop_app_launch {
     use super::*;
 
     pub fn launch_tui(cli: Cli) -> Result<i32> {
-        let loaded = load_or_create(cli.config.as_deref())?;
+        let pkg_paths = PackagePaths::default_paths();
+        let active_profile = if cli.config.is_none() {
+            resolve_active_profile(&pkg_paths)
+        } else {
+            ActiveProfileContext::Original {
+                config_path: cli.config.clone().unwrap(),
+                resource_root: paths::original_root_path(),
+            }
+        };
+
+        // Activate isolated resource root when launching an external configuration profile.
+        match &active_profile {
+            ActiveProfileContext::External { package_dir, .. } => {
+                paths::set_active_resource_root(Some(package_dir.clone()));
+            }
+            ActiveProfileContext::Original { .. } => {
+                paths::set_active_resource_root(None);
+            }
+        }
+
+        let effective_path = cli
+            .config
+            .as_deref()
+            .or_else(|| match &active_profile {
+                ActiveProfileContext::External { config_path, .. } => Some(config_path.as_path()),
+                ActiveProfileContext::Original { .. } => None,
+            });
+
+        let loaded = load_or_create(effective_path)?;
         let mut cfg = loaded.config;
 
         if let Some(p) = cli.page {

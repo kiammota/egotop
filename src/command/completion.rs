@@ -283,6 +283,9 @@ impl CompletionEngine {
                 CompletionProviderKind::Container => {
                     complete_container(&prev_args, &current_token, ctx.containers)
                 }
+                CompletionProviderKind::ConfigProfile => {
+                    complete_config_profile(&current_token)
+                }
                 CompletionProviderKind::SetOption => {
                     complete_set_option(&prev_args, &current_token)
                 }
@@ -880,4 +883,37 @@ mod tests {
             ["system"]
         );
     }
+}
+
+fn complete_config_profile(current_token: &str) -> Vec<CompletionItem> {
+    let mut items = vec![CompletionItem {
+        insert_text: "off".to_string(),
+        label: "off".to_string(),
+        description: "Restore original user configuration".to_string(),
+        expected_arg: None,
+    }];
+    let pkg_paths = crate::packages::PackagePaths::default_paths();
+    if let Ok((records, _)) = crate::packages::list_installed_configs(&pkg_paths) {
+        for rec in records {
+            items.push(CompletionItem {
+                insert_text: rec.name.clone(),
+                label: format!("{}@{}", rec.name, rec.version),
+                description: format!(
+                    "by {} ({})",
+                    rec.author,
+                    crate::packages::short_identity(&rec.identity_hash)
+                ),
+                expected_arg: None,
+            });
+        }
+    }
+    let lead = current_token.to_ascii_lowercase();
+    items
+        .into_iter()
+        .filter(|item| {
+            lead.is_empty()
+                || item.insert_text.to_ascii_lowercase().starts_with(&lead)
+                || item.label.to_ascii_lowercase().starts_with(&lead)
+        })
+        .collect()
 }

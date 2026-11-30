@@ -4,6 +4,7 @@ pub mod cli;
 pub mod command;
 pub mod config;
 pub mod lua;
+pub mod packages;
 pub mod runtime;
 pub mod system;
 pub mod terminal;

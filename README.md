@@ -21,6 +21,7 @@ Most terminal dashboards offer fixed panels and a small set of static toggles. E
 - **Integrated animation nodes**: spinners, typewriters, frame sequences, matrix, particles, ASCII geometry, and Lua animation scripts running inside Canvas allocations via the native animation engine.
 - **Global border defaults** with optional per-container overrides and container style rules.
 - **Live system telemetry** for CPU, memory, disks, GPUs, network, session, and uptime.
+- **Shareable configuration packages & runtime profiles**: `egotop publish`, `egotop install`, `egotop config`, `egotop doctor`, `egotop remove`, plus `:config` and `:configs off` hot switching with SHA-256 identity & integrity verification.
 - **Automatic file watching, validation diagnostics, and last-known-good hot reload**.
 
 ## Install
@@ -117,17 +118,19 @@ Run `egotop` and press `:` for the interactive command line:
 Useful CLI commands:
 
 ```sh
-egotop config path
-egotop config show
-egotop config validate
-egotop fonts list
+egotop publish
+egotop install matrix
+egotop config
+egotop config matrix
 egotop doctor
+egotop remove matrix
 ```
 
 ## Documentation
 
 - [Project overview](docs/project.md) — purpose, philosophy, capabilities, and scope.
 - [Architecture](docs/architecture.md) — Rust modules, Container–Canvas–Node ownership, layout engine, rendering pipeline, and reload lifecycle.
+- [Configuration Packages & Runtime Profiles](docs/packages.md) — manifests, SHA-256 identity/integrity, ZIP packaging, CLI, and `:config` / `:configs off`.
 - [Canvas and Nodes API](docs/api/canvas.md) — complete reference for `egotop.text()`, `egotop.animation()`, `egotop.container()`, and Canvas layout.
 - [Lua API reference](docs/api/README.md) — index of all public Lua APIs.
 - [Lua API kickstart](docs/api/kickstart.md) — getting started with working examples.
