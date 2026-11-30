@@ -975,6 +975,8 @@ fn check_unknown_fields(
                     "show_indicators",
                     "show_fps",
                     "format",
+                    "color",
+                    "align",
                 ],
                 path,
                 raw,

@@ -37,16 +37,7 @@ registry:register("header", {
     region = "top",
     height = 1,
     transparent = true,
-    render = function(canvas, ctx)
-        local sys = egotop.sys()
-        local name = "egotop"
-        local time = sys.time or "--:--:--"
-        local cpu = sys.cpu and sys.cpu.usage and string.format("%.0f", sys.cpu.usage) or "--"
-        local mem = sys.memory and sys.memory.usage and string.format("%.0f", sys.memory.usage) or "--"
-        local line = string.format("%s  │  %s  │  CPU %s%%  │  MEM %s%%", name, time, cpu, mem)
-        local fg = (ctx.theme and ctx.theme.primary) or "#39FF88"
-        canvas:text(0, 0, line, fg)
-    end,
+    kind = "header",
 })
 
 local sys_panel = telemetry_panel.setup({
@@ -73,9 +64,10 @@ registry:register("system", {
     title = "System",
     border = { enabled = true },
     padding = 1,
-    init = sys_panel.init,
-    update = sys_panel.update,
-    render = sys_panel.render,
+    fields = sys_panel.fields,
+    init = telemetry_panel.init,
+    update = telemetry_panel.update,
+    render = telemetry_panel.render,
 })
 
 registry:register("delorian.gif", {
@@ -89,11 +81,7 @@ registry:register("status_footer", {
     region = "bottom",
     height = 1,
     transparent = true,
-    render = function(canvas, ctx)
-        local fg = (ctx.theme and ctx.theme.primary) or "#39FF88"
-        local text = "Monitoring system telemetry"
-        canvas:text(0, 0, "● " .. text, fg)
-    end,
+    kind = "spinner",
 })
 
 registry:layout(egotop.mosaic({

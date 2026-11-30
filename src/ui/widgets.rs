@@ -412,16 +412,124 @@ fn render_static_to_canvas(
     }
 }
 
-fn render_dynamic_to_canvas(
-    _buf: &mut Buffer,
-    _area: Rect,
+fn render_header_to_canvas(
+    buf: &mut Buffer,
+    area: Rect,
     cont: &ContainerConfig,
-    _ctx: &RenderContext,
+    ctx: &RenderContext,
 ) {
+    let header = &ctx.config.header;
+    if !header.enabled || area.width == 0 || area.height == 0 {
+        return;
+    }
+
+    let now = chrono::Local::now();
+    let time = if header.show_clock {
+        now.format(&ctx.config.general.time_format).to_string()
+    } else {
+        String::new()
+    };
+    let date = if header.show_date {
+        now.format(&ctx.config.general.date_format).to_string()
+    } else {
+        String::new()
+    };
+    let cpu = ctx
+        .snapshot
+        .hardware
+        .cpu
+        .usage_percent
+        .map(|value| format!("{value:.0}"))
+        .unwrap_or_else(|| "--".to_string());
+    let memory = ctx
+        .snapshot
+        .hardware
+        .memory
+        .usage_percent()
+        .map(|value| format!("{value:.0}"))
+        .unwrap_or_else(|| "--".to_string());
+    let view = ctx.view_mode.label().to_ascii_lowercase();
+    let mut indicators = view.clone();
+    if ctx.paused {
+        indicators.push_str(" · paused");
+    }
+    let fps = if header.show_fps {
+        format!("{:.0}", ctx.fps)
+    } else {
+        String::new()
+    };
+
+    let line = if let Some(format) = header.format.as_deref() {
+        format
+            .replace("{name}", &ctx.config.general.name)
+            .replace("{time}", &time)
+            .replace("{date}", &date)
+            .replace("{cpu}", &cpu)
+            .replace("{mem}", &memory)
+            .replace("{fps}", &fps)
+            .replace("{view}", if header.show_indicators { &view } else { "" })
+            .replace(
+                "{indicators}",
+                if header.show_indicators {
+                    &indicators
+                } else {
+                    ""
+                },
+            )
+            .replace("{status}", if ctx.paused { "paused" } else { "running" })
+    } else {
+        let mut parts = vec![ctx.config.general.name.clone()];
+        if header.show_clock {
+            parts.push(time);
+        }
+        if header.show_date {
+            parts.push(date);
+        }
+        parts.push(format!("CPU {cpu}% · MEM {memory}%"));
+        if header.show_indicators {
+            parts.push(indicators);
+        }
+        if header.show_fps {
+            parts.push(format!("{:.0} FPS", ctx.fps));
+        }
+        parts.join("  │  ")
+    };
+
+    // A header is deliberately a single line, even if a larger region was assigned.
+    let one_line = Rect::new(area.x, area.y, area.width, 1);
+    let color = header
+        .color
+        .as_deref()
+        .or(cont.color.as_deref())
+        .map(|value| parse_color(value, ctx.theme.primary))
+        .unwrap_or(ctx.theme.primary);
+    let align = match header.align {
+        crate::config::Align::Left => Alignment::Left,
+        crate::config::Align::Center => Alignment::Center,
+        crate::config::Align::Right => Alignment::Right,
+    };
+    let visible =
+        truncate_display_width(line.lines().next().unwrap_or_default(), area.width as usize);
+    Paragraph::new(Line::from(Span::styled(
+        visible,
+        Style::default().fg(color),
+    )))
+    .alignment(align)
+    .render(one_line, buf);
+}
+
+fn render_dynamic_to_canvas(
+    buf: &mut Buffer,
+    area: Rect,
+    cont: &ContainerConfig,
+    ctx: &RenderContext,
+) {
+    if cont.kind == ComponentKind::Header {
+        render_header_to_canvas(buf, area, cont, ctx);
+    }
     // Visual presentation for system/telemetry/hardware/cpu/memory/etc. lives in Lua.
     // Containers should use kind=Canvas with inline render or a panel script.
     // Legacy kinds intentionally render nothing so no presentation remains in Rust.
-    let _ = cont;
 }
 
 fn render_text_to_canvas(
@@ -780,4 +888,114 @@ pub fn allocate_three_column_widths(
     let name_w = pref_name.min(available_width.saturating_sub(tag_w));
     let desc_w = available_width.saturating_sub(name_w + tag_w);
     (name_w, tag_w, desc_w)
+}
+
+#[cfg(test)]
+mod header_render_tests {
+    use super::*;
+    use crate::config::Config;
+    use crate::system::SystemCollector;
+
+    fn header_context<'a>(
+        config: &'a Config,
+        theme: &'a Theme,
+        snapshot: &'a SystemSnapshot,
+        reveal: &'a RevealState,
+    ) -> RenderContext<'a> {
+        RenderContext {
+            config,
+            theme,
+            snapshot,
+            reveal,
+            view_mode: ViewMode::Dashboard,
+            paused: false,
+            show_help: false,
+            fps: 60.0,
+            status_toast: None,
+            transparent_bg: true,
+            config_error_count: 0,
+        }
+    }
+
+    #[test]
+    fn header_configuration_reaches_renderer_and_runtime_changes_are_visible() {
+        let bundle = crate::lua::load_lua_config_str(
+            r##"
+            egotop.config({ name = "first-name" })
+            egotop.header({
+                enabled = true,
+                format = "{name}",
+                show_clock = false,
+                show_date = false,
+                show_indicators = false,
+                color = "#123456",
+                align = "right",
+            })
+            egotop.layout({
+                containers = {
+                    { id = "header", kind = "header", region = "top", height = 1 },
+                },
+            })
+            "##,
+            "header-render-integration-test",
+            None,
+        )
+        .expect("Lua Header configuration should load");
+        let mut config = bundle.config;
+        let container = config
+            .ui
+            .containers
+            .iter()
+            .find(|container| container.name == "header")
+            .expect("the Lua layout should register its Header")
+            .clone();
+        assert_eq!(container.kind, ComponentKind::Header);
+        let theme = Theme::from_config(&config.theme);
+        let mut collector = SystemCollector::new();
+        let snapshot = collector.collect(40, 4);
+        let reveal = RevealState::complete();
+        let area = Rect::new(0, 0, 40, 2);
+        let mut buffer = Buffer::empty(area);
+
+        {
+            let context = header_context(&config, &theme, &snapshot, &reveal);
+            render_dynamic_to_canvas(&mut buffer, area, &container, &context);
+        }
+        let first_line = (0..40)
+            .map(|x| buffer[(x, 0)].symbol())
+            .collect::<Vec<_>>()
+            .concat();
+        assert!(first_line.ends_with("first-name"));
+        assert_eq!(buffer[(30, 0)].fg, Color::Rgb(0x12, 0x34, 0x56));
+        assert!(buffer[(0, 1)].symbol().trim().is_empty());
+
+        config.general.name = "updated".into();
+        let mut updated = Buffer::empty(area);
+        {
+            let context = header_context(&config, &theme, &snapshot, &reveal);
+            render_dynamic_to_canvas(&mut updated, area, &container, &context);
+        }
+        let updated_line = (0..40)
+            .map(|x| updated[(x, 0)].symbol())
+            .collect::<Vec<_>>()
+            .concat();
+        assert!(updated_line.ends_with("updated"));
+    }
+
+    #[test]
+    fn disabled_header_leaves_its_canvas_untouched() {
+        let mut config = Config::base_default();
+        config.header.enabled = false;
+        let theme = Theme::from_config(&config.theme);
+        let mut collector = SystemCollector::new();
+        let snapshot = collector.collect(20, 2);
+        let mut container = ContainerConfig::default();
+        container.kind = ComponentKind::Header;
+        let area = Rect::new(0, 0, 20, 1);
+        let mut buffer = Buffer::empty(area);
+        let reveal = RevealState::complete();
+        let context = header_context(&config, &theme, &snapshot, &reveal);
+        render_dynamic_to_canvas(&mut buffer, area, &container, &context);
+        assert!(buffer.content.iter().all(|cell| cell.symbol() == " "));
+    }
 }

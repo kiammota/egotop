@@ -133,7 +133,10 @@ impl Default for BackgroundLayerSpec {
 
 /// Stateful runtime instance for an animated background layer.
 pub enum BackgroundLayerRuntime {
-    Legacy(Box<dyn BackgroundEffect>),
+    Legacy {
+        effect: Box<dyn BackgroundEffect>,
+        spec: Option<Box<BackgroundLayerSpec>>,
+    },
     Lua {
         name: String,
         spec: Box<BackgroundLayerSpec>,
@@ -166,7 +169,7 @@ pub struct FloatingGlyph {
 
 impl BackgroundLayerRuntime {
     pub fn from_legacy(effect: Box<dyn BackgroundEffect>) -> Self {
-        Self::Legacy(effect)
+        Self::Legacy { effect, spec: None }
     }
 
     pub fn from_spec(
@@ -221,7 +224,10 @@ impl BackgroundLayerRuntime {
             .unwrap_or_else(|| spec.effect.label());
 
         if spec.effect == BackgroundLayerKind::None {
-            return Self::Legacy(Box::new(NoneEffect));
+            return Self::Legacy {
+                effect: Box::new(NoneEffect),
+                spec: Some(Box::new(spec)),
+            };
         }
 
         // Unified Lua canvas resolution for all named animations/effects without special-casing any effect.
@@ -277,7 +283,10 @@ impl BackgroundLayerRuntime {
                 }
                 let mut eff = MatrixEffect::new();
                 eff.resize(width, height, &m_cfg);
-                Self::Legacy(Box::new(eff))
+                Self::Legacy {
+                    effect: Box::new(eff),
+                    spec: Some(Box::new(spec)),
+                }
             }
             BackgroundLayerKind::Particles => {
                 let mut p_cfg = cfg.clone();
@@ -295,7 +304,10 @@ impl BackgroundLayerRuntime {
                 }
                 let mut eff = ParticlesEffect::new();
                 eff.resize(width, height, &p_cfg);
-                Self::Legacy(Box::new(eff))
+                Self::Legacy {
+                    effect: Box::new(eff),
+                    spec: Some(Box::new(spec)),
+                }
             }
             BackgroundLayerKind::Waves => {
                 let mut w_cfg = cfg.clone();
@@ -314,7 +326,10 @@ impl BackgroundLayerRuntime {
                 }
                 let mut eff = WaterEffect::new();
                 eff.resize(width, height, &w_cfg);
-                Self::Legacy(Box::new(eff))
+                Self::Legacy {
+                    effect: Box::new(eff),
+                    spec: Some(Box::new(spec)),
+                }
             }
             BackgroundLayerKind::Scanlines => {
                 let mut s_cfg = cfg.clone();
@@ -329,9 +344,15 @@ impl BackgroundLayerRuntime {
                 }
                 let mut eff = ScanlinesEffect::new();
                 eff.resize(width, height, &s_cfg);
-                Self::Legacy(Box::new(eff))
+                Self::Legacy {
+                    effect: Box::new(eff),
+                    spec: Some(Box::new(spec)),
+                }
             }
-            BackgroundLayerKind::None => Self::Legacy(Box::new(NoneEffect)),
+            BackgroundLayerKind::None => Self::Legacy {
+                effect: Box::new(NoneEffect),
+                spec: Some(Box::new(spec)),
+            },
             BackgroundLayerKind::Starfield => Self::Procedural {
                 stars: seed_stars(width, height, spec.density),
                 glyphs: Vec::new(),
@@ -374,7 +395,7 @@ impl BackgroundLayerRuntime {
 
     pub fn resize(&mut self, width: u16, height: u16, cfg: &BackgroundConfig) {
         match self {
-            Self::Legacy(eff) => eff.resize(width, height, cfg),
+            Self::Legacy { effect, .. } => effect.resize(width, height, cfg),
             Self::Lua { adapter, .. } => adapter.resize(width, height, cfg),
             Self::Procedural {
                 spec,
@@ -393,7 +414,7 @@ impl BackgroundLayerRuntime {
 
     pub fn update(&mut self, dt_secs: f32, cfg: &BackgroundConfig) {
         match self {
-            Self::Legacy(eff) => eff.update(dt_secs, cfg),
+            Self::Legacy { effect, .. } => effect.update(dt_secs, cfg),
             Self::Lua { spec, adapter, .. } => {
                 let mut lcfg = cfg.clone();
                 lcfg.speed = (cfg.speed * spec.speed).clamp(0.05, 10.0);
@@ -448,7 +469,18 @@ impl BackgroundLayerRuntime {
         truecolor: bool,
     ) {
         match self {
-            Self::Legacy(eff) => eff.render(buf, area, cfg, theme),
+            Self::Legacy { effect, spec } => {
+                if let Some(spec) = spec {
+                    if !spec.visible || spec.opacity <= 0.01 {
+                        return;
+                    }
+                    let mut layer_config = cfg.clone();
+                    layer_config.opacity = (cfg.opacity * spec.opacity).clamp(0.0, 1.0);
+                    effect.render(buf, area, &layer_config, theme);
+                } else {
+                    effect.render(buf, area, cfg, theme);
+                }
+            }
             Self::Lua { spec, adapter, .. } => {
                 if !spec.visible || spec.opacity <= 0.01 {
                     return;
@@ -457,7 +489,9 @@ impl BackgroundLayerRuntime {
                 if reg.width == 0 || reg.height == 0 {
                     return;
                 }
-                adapter.render(buf, reg, cfg, theme);
+                let mut layer_config = cfg.clone();
+                layer_config.opacity = (cfg.opacity * spec.opacity).clamp(0.0, 1.0);
+                adapter.render(buf, reg, &layer_config, theme);
             }
             Self::Procedural {
                 spec,
@@ -476,7 +510,7 @@ impl BackgroundLayerRuntime {
                 let primary = resolve_scene_color(spec.color.as_deref(), theme, theme.primary);
                 let secondary =
                     resolve_scene_color(spec.secondary_color.as_deref(), theme, theme.secondary);
-                let alpha = spec.opacity.clamp(0.0, 1.0);
+                let alpha = (cfg.opacity * spec.opacity).clamp(0.0, 1.0);
 
                 match spec.effect {
                     BackgroundLayerKind::Starfield => {
@@ -778,7 +812,7 @@ impl BackgroundPipeline {
                 name.eq_ignore_ascii_case(index_or_name.trim())
                     || crate::lua::normalize_animation_alias(name) == target
             }
-            BackgroundLayerRuntime::Legacy(eff) => eff
+            BackgroundLayerRuntime::Legacy { effect, .. } => effect
                 .kind()
                 .label()
                 .eq_ignore_ascii_case(index_or_name.trim()),
@@ -852,7 +886,7 @@ impl BackgroundPipeline {
         self.layers
             .first()
             .map(|(_, l)| match l {
-                BackgroundLayerRuntime::Legacy(eff) => eff.kind(),
+                BackgroundLayerRuntime::Legacy { effect, .. } => effect.kind(),
                 BackgroundLayerRuntime::Lua { adapter, .. } => adapter.kind(),
                 BackgroundLayerRuntime::Procedural { spec, .. } => match spec.effect {
                     BackgroundLayerKind::MatrixRain => EffectKind::Matrix,
@@ -1085,4 +1119,44 @@ fn render_custom_ascii(
         cells,
     };
     composite_scene_items(vec![item], reg, buf, truecolor);
+}
+
+#[cfg(test)]
+mod layer_spec_tests {
+    use super::*;
+    use ratatui::buffer::Buffer;
+    use ratatui::layout::Rect;
+
+    #[test]
+    fn legacy_layers_respect_visibility_and_zero_opacity() {
+        let cfg = BackgroundConfig::default();
+        let theme = Theme::from_config(&crate::config::ThemeConfig::default());
+        let assets = BTreeMap::new();
+        let area = Rect::new(0, 0, 40, 12);
+
+        for spec in [
+            BackgroundLayerSpec {
+                effect: BackgroundLayerKind::MatrixRain,
+                visible: false,
+                ..Default::default()
+            },
+            BackgroundLayerSpec {
+                effect: BackgroundLayerKind::MatrixRain,
+                opacity: 0.0,
+                ..Default::default()
+            },
+        ] {
+            let layer = BackgroundLayerRuntime::from_spec_with_theme(
+                spec,
+                area.width,
+                area.height,
+                &cfg,
+                &assets,
+                Some(&theme),
+            );
+            let mut buffer = Buffer::empty(area);
+            layer.render(&mut buffer, area, &cfg, &theme, true);
+            assert!(buffer.content.iter().all(|cell| cell.symbol() == " "));
+        }
+    }
 }

@@ -386,6 +386,11 @@ impl LuaCanvasInstance {
         let Ok(state_tbl) = lua.create_table() else {
             return;
         };
+        if let Some(fields) = &inline.fields {
+            if let Ok(fields_tbl) = lua.create_sequence_from(fields.iter().cloned()) {
+                let _ = state_tbl.set("fields", fields_tbl);
+            }
+        }
         let Ok(state_key) = lua.create_registry_value(state_tbl) else {
             return;
         };
@@ -556,6 +561,7 @@ fn build_script_ctx(
         ctx.set("state", st)?;
     }
     ctx.set("theme", build_theme_lua_table(lua, theme_snap)?)?;
+    crate::lua::metrics::attach_to_context(lua, &ctx)?;
     attach_math_helpers(lua, &ctx)?;
     Ok(ctx)
 }
@@ -643,5 +649,115 @@ impl BackgroundEffect for LuaEffectAdapter {
             return;
         }
         self.host.render(buf, area, theme);
+    }
+}
+
+#[cfg(test)]
+mod inline_context_tests {
+    use super::*;
+
+    #[test]
+    fn inline_canvas_callback_gets_live_metrics_and_declared_panel_state() {
+        let source_lua = Lua::new();
+        let render = source_lua
+            .load(
+                r#"
+                return function(canvas, ctx)
+                    assert(type(ctx.sys) == "table")
+                    assert(type(ctx.metrics.cpu) == "table")
+                    assert(type(egotop.sys().network.interfaces) == "table")
+                    assert(ctx.state.fields[1] == "cpu")
+                    canvas:text(0, 0, "metrics-ready")
+                end
+                "#,
+            )
+            .eval::<Function>()
+            .unwrap();
+        let inline = InlineLuaScript {
+            render_chunk: Some(render.dump(false)),
+            fields: Some(vec!["cpu".into()]),
+            ..InlineLuaScript::default()
+        };
+        let theme = Theme::from_config(&crate::config::ThemeConfig::default());
+        let mut instance = LuaCanvasInstance::from_inline_named(
+            "metrics-test",
+            "Metrics callback test",
+            &inline,
+            24,
+            4,
+            30,
+            theme.clone(),
+        );
+
+        instance.update(0.05, 1.0);
+        assert_eq!(instance.last_error(), None);
+
+        let mut buffer = Buffer::empty(Rect::new(0, 0, 24, 4));
+        instance.render(&mut buffer, Rect::new(0, 0, 24, 4), &theme);
+        let rendered = (0..24)
+            .map(|x| buffer[(x, 0)].symbol())
+            .collect::<Vec<_>>()
+            .concat();
+        assert!(rendered.contains("metrics-ready"));
+    }
+
+    #[test]
+    fn telemetry_constructor_produces_an_executable_panel() {
+        let bundle = crate::lua::load_lua_config_str(
+            r#"
+            local registry = egotop.container_registry()
+            registry:register("panel", {
+                content = egotop.telemetry({ "os", "cpu_usage", "ram" }),
+            })
+            registry:start({ "panel" })
+            "#,
+            "telemetry-runtime-test",
+            None,
+        )
+        .expect("telemetry config should load");
+        let panel = bundle.config.ui.containers.first().unwrap();
+        let mut instance = LuaCanvasInstance::from_inline_named(
+            "panel",
+            "Telemetry constructor runtime test",
+            panel.inline_lua.as_ref().unwrap(),
+            64,
+            12,
+            30,
+            bundle.theme.clone(),
+        );
+        instance.update(0.05, 1.0);
+        assert_eq!(instance.last_error(), None);
+    }
+
+    #[test]
+    fn built_in_telemetry_panel_runs_after_callback_isolation() {
+        let bundle = crate::lua::load_lua_config_str(
+            crate::lua::builtins::DEFAULT_EGOTOP_LUA,
+            "embedded-egotop-test",
+            None,
+        )
+        .expect("default Lua config should load");
+        let panel = bundle
+            .config
+            .ui
+            .containers
+            .iter()
+            .find(|container| container.name == "system")
+            .expect("default system panel should be registered");
+        let inline = panel
+            .inline_lua
+            .as_ref()
+            .expect("system panel should own inline callbacks");
+        let mut instance = LuaCanvasInstance::from_inline_named(
+            "system",
+            "Default telemetry panel",
+            inline,
+            64,
+            24,
+            30,
+            bundle.theme.clone(),
+        );
+        instance.update(0.05, 1.0);
+        assert_eq!(instance.last_error(), None);
     }
 }

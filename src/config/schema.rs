@@ -377,8 +377,12 @@ pub struct HeaderConfig {
     pub show_date: bool,
     pub show_indicators: bool,
     pub show_fps: bool,
-    /// Optional Lua-style format string, e.g. "{name} | {time} | CPU {cpu}%"
+    /// Optional Lua-style format string, e.g. "{name} | {time} | CPU {cpu}%".
     pub format: Option<String>,
+    /// Optional foreground color. When absent, the active theme's primary color is used.
+    pub color: Option<String>,
+    /// Horizontal alignment within the header's one-line region.
+    pub align: Align,
 }
 
 impl Default for HeaderConfig {
@@ -390,6 +394,8 @@ impl Default for HeaderConfig {
             show_indicators: true,
             show_fps: false,
             format: None,
+            color: None,
+            align: Align::Left,
         }
     }
 }

@@ -94,6 +94,7 @@ pub struct LuaAnimationRuntime {
     is_intro: bool,
     lua: Option<Lua>,
     shared: RuntimeShared,
+    theme: Theme,
     target_fps: u32,
     accum_dt: f32,
     pub last_error: Option<String>,
@@ -101,6 +102,22 @@ pub struct LuaAnimationRuntime {
 
 impl LuaAnimationRuntime {
     pub fn start(name: &str, screen_w: u16, screen_h: u16, target_fps: u32) -> Self {
+        Self::start_with_theme(
+            name,
+            screen_w,
+            screen_h,
+            target_fps,
+            Theme::from_config(&crate::config::ThemeConfig::default()),
+        )
+    }
+
+    pub fn start_with_theme(
+        name: &str,
+        screen_w: u16,
+        screen_h: u16,
+        target_fps: u32,
+        theme: Theme,
+    ) -> Self {
         let is_intro =
             crate::lua::validate_script_for_slot(name, crate::animation::AnimSlotKind::Intro)
                 .is_ok()
@@ -135,6 +152,7 @@ impl LuaAnimationRuntime {
                 shader_init_called: Arc::new(Mutex::new(false)),
                 duration_limit_ms: Arc::new(Mutex::new(None)),
             },
+            theme,
             target_fps: target_fps.clamp(1, 60),
             accum_dt: 0.0,
             last_error: None,
@@ -324,12 +342,15 @@ impl LuaAnimationRuntime {
 
         api.set("name", shared.name.clone())?;
         api.set("description", shared.description.clone())?;
+        let metrics =
+            lua.create_function(|lua, ()| crate::lua::metrics::current_snapshot_to_lua(lua))?;
+        api.set("sys", metrics.clone())?;
+        api.set("metrics", metrics)?;
 
         // Isolated canvas bound exclusively to this animation unit
-        let theme = Theme::from_config(&crate::config::ThemeConfig::default());
         api.set(
             "canvas",
-            LuaCanvasHandle::new(Arc::clone(&shared.canvas_buf), theme),
+            LuaCanvasHandle::new(Arc::clone(&shared.canvas_buf), self.theme.clone()),
         )?;
 
         {
@@ -542,12 +563,12 @@ impl LuaAnimationRuntime {
 
     fn build_shader_ctx(&self, lua: &Lua, cw: u16, ch: u16, step_dt: f32) -> Option<Table> {
         let t_secs = self.shared.elapsed_ms / 1000.0;
-        let theme = Theme::from_config(&crate::config::ThemeConfig::default());
         let state_guard = self.shared.shader_state.lock().unwrap();
         let st = state_guard
             .as_ref()
             .and_then(|k| lua.registry_value::<Table>(k).ok())?;
         let ctx = lua.create_table().ok()?;
+        let _ = crate::lua::metrics::attach_to_context(lua, &ctx);
         let _ = ctx.set("name", self.active_id.as_str());
         let _ = ctx.set("description", self.description.as_str());
         let _ = ctx.set("width", cw);
@@ -572,7 +593,7 @@ impl LuaAnimationRuntime {
         let _ = ctx.set("elapsed", t_secs);
         let _ = ctx.set("fps", self.target_fps);
         let _ = ctx.set("state", st);
-        if let Ok(tt) = build_theme_lua_table(lua, &theme) {
+        if let Ok(tt) = build_theme_lua_table(lua, &self.theme) {
             let _ = ctx.set("theme", tt);
         }
         let rc = Arc::clone(&self.shared.reveal_progress);
@@ -955,6 +976,24 @@ mod intro_compositor_tests {
             "finite intro tween must finish after one pass"
         );
         assert_eq!(intro.reveal_progress(), 1.0);
+    }
+
+    #[test]
+    fn animation_canvas_context_uses_the_resolved_application_theme() {
+        let lua = Lua::new();
+        let mut theme_config = crate::config::ThemeConfig::default();
+        theme_config.primary = "#123456".to_string();
+        let theme = Theme::from_config(&theme_config);
+        let animation = LuaAnimationRuntime::start_with_theme("fade", 40, 12, 30, theme);
+        let state = lua.create_table().unwrap();
+        *animation.shared.shader_state.lock().unwrap() =
+            Some(lua.create_registry_value(state).unwrap());
+
+        let context = animation
+            .build_shader_ctx(&lua, 40, 12, 1.0 / 30.0)
+            .expect("animation context should be available when state is registered");
+        let context_theme: Table = context.get("theme").unwrap();
+        assert_eq!(context_theme.get::<String>("primary").unwrap(), "#123456");
     }
 
     #[test]

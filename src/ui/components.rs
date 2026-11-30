@@ -11,7 +11,7 @@ use crate::ui::theme::{Theme, parse_color};
 use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
 use ratatui::style::{Color, Modifier, Style};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 const SPINNER_DOTS: &[&str] = &["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"];
 const SPINNER_LINE: &[&str] = &["-", "\\", "|", "/"];
@@ -81,6 +81,7 @@ pub enum ComponentAnimState {
 pub struct ComponentAnimationStore {
     states: HashMap<String, ComponentAnimState>,
     canvas_overlays: HashMap<String, LuaCanvasState>,
+    paused_canvases: HashSet<String>,
 }
 
 impl ComponentAnimationStore {
@@ -91,6 +92,21 @@ impl ComponentAnimationStore {
     pub fn clear(&mut self) {
         self.states.clear();
         self.canvas_overlays.clear();
+        self.paused_canvases.clear();
+    }
+
+    /// Pause updates for a container-local Canvas without discarding its last frame.
+    pub fn pause_canvas(&mut self, name: &str) -> bool {
+        self.paused_canvases.insert(name.to_string())
+    }
+
+    /// Resume updates for a container-local Canvas.
+    pub fn resume_canvas(&mut self, name: &str) -> bool {
+        self.paused_canvases.remove(name)
+    }
+
+    pub fn is_canvas_paused(&self, name: &str) -> bool {
+        self.paused_canvases.contains(name)
     }
 
     pub fn get(&self, name: &str) -> Option<&ComponentAnimState> {
@@ -118,6 +134,8 @@ impl ComponentAnimationStore {
         self.states.retain(|name, _| active.contains(name.as_str()));
         self.canvas_overlays
             .retain(|name, _| active.contains(name.as_str()));
+        self.paused_canvases
+            .retain(|name| active.contains(name.as_str()));
 
         for placed in &layout.containers {
             let cont = &placed.config;
@@ -178,6 +196,7 @@ impl ComponentAnimationStore {
                     (sname, None)
                 };
 
+                let canvas_paused = self.paused_canvases.contains(&cont.name);
                 let needs_recreate = match self.states.get(&cont.name) {
                     Some(ComponentAnimState::LuaCanvas(st)) => st.script_key != script_key,
                     _ => true,
@@ -206,7 +225,9 @@ impl ComponentAnimationStore {
                             theme,
                         )
                     };
-                    instance.update(dt_secs, speed);
+                    if !canvas_paused {
+                        instance.update(dt_secs, speed);
+                    }
                     self.states.insert(
                         cont.name.clone(),
                         ComponentAnimState::LuaCanvas(LuaCanvasState {
@@ -225,7 +246,9 @@ impl ComponentAnimationStore {
                         st.width = w;
                         st.height = h;
                     }
-                    st.instance.update(dt_secs, speed);
+                    if !canvas_paused {
+                        st.instance.update(dt_secs, speed);
+                    }
                 }
                 continue;
             }
@@ -725,5 +748,31 @@ fn fill_bg(buf: &mut Buffer, area: Rect, bg: Color) {
                 cell.set_bg(bg);
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod canvas_pause_tests {
+    use super::ComponentAnimationStore;
+
+    #[test]
+    fn canvas_pause_and_resume_are_idempotent() {
+        let mut store = ComponentAnimationStore::new();
+
+        assert!(!store.is_canvas_paused("system"));
+        assert!(store.pause_canvas("system"));
+        assert!(store.is_canvas_paused("system"));
+        assert!(!store.pause_canvas("system"));
+        assert!(store.resume_canvas("system"));
+        assert!(!store.is_canvas_paused("system"));
+        assert!(!store.resume_canvas("system"));
+    }
+
+    #[test]
+    fn clearing_animation_store_clears_paused_canvas_state() {
+        let mut store = ComponentAnimationStore::new();
+        store.pause_canvas("system");
+        store.clear();
+        assert!(!store.is_canvas_paused("system"));
     }
 }

@@ -91,6 +91,10 @@ pub fn configure_lua_vm(lua: &Lua, extra_root: Option<&Path>) -> mlua::Result<()
     let next_idx = searchers.raw_len() + 1;
     searchers.set(next_idx, fallback)?;
 
+    // Isolated canvas and animation VMs share the same read-only telemetry bridge.
+    // The main configuration API replaces this metrics-only namespace when it registers.
+    metrics::register_sys_globals(lua)?;
+
     Ok(())
 }
 
@@ -447,6 +451,14 @@ mod tests {
         let bundle = load_lua_config_str(builtins::DEFAULT_EGOTOP_LUA, "egotop.lua", None).unwrap();
         assert_eq!(bundle.config.general.name, "egotop");
         assert_eq!(bundle.config.footer.text, "Monitoring system telemetry");
+        let footer = bundle
+            .config
+            .ui
+            .containers
+            .iter()
+            .find(|container| container.name == "status_footer")
+            .unwrap();
+        assert_eq!(footer.kind, crate::ui::container::ComponentKind::Spinner);
         assert!(!bundle.config.init.wait_for_input);
         assert!(
             bundle.effect_specs.is_empty(),

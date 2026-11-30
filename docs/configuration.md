@@ -88,6 +88,9 @@ Every section uses TOML `#[serde(default)]` semantics: omitted fields fall back 
 | `show_date` | boolean | `true` | Shows current date |
 | `show_indicators` | boolean | `true` | Shows active effect, page, and view mode badges |
 | `show_fps` | boolean | `false` | Shows smoothed render FPS |
+| `format` | string (optional) | unset | Custom one-line format using `{name}`, `{time}`, `{date}`, `{cpu}`, `{mem}`, `{fps}`, `{view}`, `{indicators}`, and `{status}`; unset uses the composed default header |
+| `color` | string (optional) | unset | Header foreground color; when unset, the active theme's primary color is used |
+| `align` | string | `"left"` | Horizontal alignment inside the header region: `"left"`, `"center"`, or `"right"` |
 
 ### `[background]` and Effect Subtables
 

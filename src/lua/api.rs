@@ -1,5 +1,7 @@
 use crate::config::schema::BackgroundBaseType;
-use crate::config::{Align, BorderStyle, GraphStyle, StartupTrigger, ThemeConfig, ViewMode};
+use crate::config::{
+    Align, BorderStyle, GraphStyle, RegionConfig, RegionUnit, StartupTrigger, ThemeConfig, ViewMode,
+};
 use crate::lua::{LuaConfigBundle, LuaEffectSpec};
 use crate::ui::borders::parse_border_style;
 use crate::ui::container::{
@@ -356,10 +358,19 @@ pub fn register_egotop_api(lua: &Lua, state: Arc<Mutex<LuaConfigBundle>>) -> mlu
     egotop.set(
         "telemetry",
         lua.create_function(|lua, fields: Table| {
-            let t = lua.create_table()?;
-            t.set("kind", "telemetry")?;
-            t.set("fields", fields)?;
-            Ok(t)
+            let require: Function = lua.globals().get("require")?;
+            let module: Table = require.call("panels.telemetry")?;
+            let setup: Function = module.get("setup")?;
+            let configured: Table = setup.call(fields)?;
+            let declaration = lua.create_table()?;
+            declaration.set("kind", "canvas")?;
+            declaration.set("fields", configured.get::<Table>("fields")?)?;
+            for key in ["init", "update", "render"] {
+                if let Ok(callback) = module.get::<Function>(key) {
+                    declaration.set(key, callback)?;
+                }
+            }
+            Ok(declaration)
         })?,
     )?;
     egotop.set(
@@ -555,7 +566,9 @@ fn apply_general_config(tbl: &Table, bundle: &mut LuaConfigBundle) {
     if let Ok(v) = tbl.get::<String>("greeting") {
         g.greeting = v;
     }
-    if let Ok(v) = tbl.get::<Option<String>>("user_override") {
+    if tbl.contains_key("user_override").unwrap_or(false)
+        && let Ok(v) = tbl.get::<Option<String>>("user_override")
+    {
         g.user_override = v;
     }
     if let Ok(v) = tbl.get::<String>("message") {
@@ -760,10 +773,17 @@ fn apply_background_config(tbl: &Table, bundle: &mut LuaConfigBundle) {
         bg.density = den.clamp(0.05, 1.0);
     }
     if let Ok(base) = tbl.get::<Table>("base") {
-        if let Ok(kind_str) = base.get::<String>("type") {
+        let explicit_kind = base.get::<String>("type").ok();
+        if let Some(kind_str) = explicit_kind.as_deref() {
             match kind_str.trim().to_ascii_lowercase().as_str() {
+                "theme" => {
+                    bg.base.kind = BackgroundBaseType::Theme;
+                    bg.base.color = None;
+                    bg.transparent = false;
+                }
                 "transparent" => {
                     bg.base.kind = BackgroundBaseType::Transparent;
+                    bg.base.color = None;
                     bg.transparent = true;
                 }
                 "gradient" => {
@@ -781,15 +801,26 @@ fn apply_background_config(tbl: &Table, bundle: &mut LuaConfigBundle) {
             if color.eq_ignore_ascii_case("transparent") {
                 bg.transparent = true;
                 bg.base.kind = BackgroundBaseType::Transparent;
+                bg.base.color = None;
             } else {
                 bg.base.color = Some(color);
+                if explicit_kind.is_none() {
+                    bg.base.kind = BackgroundBaseType::Solid;
+                    bg.transparent = false;
+                }
             }
         }
         if let Ok(op) = base.get::<f32>("opacity") {
             bg.base.opacity = op.clamp(0.0, 1.0);
         }
-        if let Ok(grad_tbl) = base.get::<Table>("gradient") {
-            bg.base.gradient = parse_gradient_table(&grad_tbl);
+        if let Ok(grad_tbl) = base.get::<Table>("gradient")
+            && let Some(gradient) = parse_gradient_table(&grad_tbl)
+        {
+            bg.base.gradient = Some(gradient);
+            if explicit_kind.is_none() && bg.base.color.is_none() {
+                bg.base.kind = BackgroundBaseType::Gradient;
+                bg.transparent = false;
+            }
         }
     }
 
@@ -844,17 +875,32 @@ fn apply_background_config(tbl: &Table, bundle: &mut LuaConfigBundle) {
                     effect: kind,
                     ..Default::default()
                 };
-                if let Ok(sp) = lt.get::<f32>("speed") {
-                    spec.speed = sp;
+                if let Some(visible) = lt.get::<Option<bool>>("visible").ok().flatten() {
+                    spec.visible = visible;
                 }
-                if let Ok(den) = lt.get::<f32>("density") {
-                    spec.density = den;
+                if let Ok(opacity) = lt.get::<f32>("opacity") {
+                    spec.opacity = opacity.clamp(0.0, 1.0);
                 }
-                if let Ok(zi) = lt.get::<i32>("z_index") {
-                    spec.z_index = zi;
+                if let Ok(speed) = lt.get::<f32>("speed") {
+                    spec.speed = speed.clamp(0.05, 10.0);
                 }
-                if let Ok(asset) = lt.get::<Option<String>>("asset") {
-                    spec.asset = asset;
+                if let Ok(density) = lt.get::<f32>("density") {
+                    spec.density = density.clamp(0.05, 1.0);
+                }
+                if let Ok(intensity) = lt.get::<f32>("intensity") {
+                    spec.intensity = intensity.clamp(0.0, 2.0);
+                }
+                if let Ok(z_index) = lt.get::<i32>("z_index") {
+                    spec.z_index = z_index;
+                }
+                spec.color = lt.get::<Option<String>>("color").unwrap_or(None);
+                spec.secondary_color = lt.get::<Option<String>>("secondary_color").unwrap_or(None);
+                spec.chars = lt.get::<Option<String>>("chars").unwrap_or(None);
+                spec.direction = lt.get::<Option<String>>("direction").unwrap_or(None);
+                spec.asset = lt.get::<Option<String>>("asset").unwrap_or(None);
+                spec.sprite = lt.get::<Option<String>>("sprite").unwrap_or(None);
+                if let Ok(region) = lt.get::<Table>("region") {
+                    spec.region = Some(parse_region_table(&region));
                 }
                 bg.layers.push(spec);
             }
@@ -863,7 +909,9 @@ fn apply_background_config(tbl: &Table, bundle: &mut LuaConfigBundle) {
     if let Some(en) = tbl.get::<Option<bool>>("enabled").ok().flatten() {
         bg.enabled = en;
     }
-    if let Ok(preset) = tbl.get::<Option<String>>("preset") {
+    if tbl.contains_key("preset").unwrap_or(false)
+        && let Ok(preset) = tbl.get::<Option<String>>("preset")
+    {
         bg.preset = preset;
     }
 }
@@ -885,8 +933,18 @@ fn apply_header_config(tbl: &Table, bundle: &mut LuaConfigBundle) {
     if let Some(v) = tbl.get::<Option<bool>>("show_fps").ok().flatten() {
         h.show_fps = v;
     }
-    if let Ok(v) = tbl.get::<Option<String>>("format") {
+    if tbl.contains_key("format").unwrap_or(false)
+        && let Ok(v) = tbl.get::<Option<String>>("format")
+    {
         h.format = v;
+    }
+    if tbl.contains_key("color").unwrap_or(false)
+        && let Ok(v) = tbl.get::<Option<String>>("color")
+    {
+        h.color = v;
+    }
+    if let Ok(v) = tbl.get::<String>("align") {
+        h.align = parse_align(&v);
     }
 }
 
@@ -898,16 +956,22 @@ fn apply_footer_config(tbl: &Table, bundle: &mut LuaConfigBundle) {
     if let Ok(v) = tbl.get::<String>("text") {
         f.text = v;
     }
-    if let Ok(v) = tbl.get::<Option<String>>("icon") {
+    if tbl.contains_key("icon").unwrap_or(false)
+        && let Ok(v) = tbl.get::<Option<String>>("icon")
+    {
         f.icon = v;
     }
-    if let Ok(v) = tbl.get::<Option<String>>("color") {
+    if tbl.contains_key("color").unwrap_or(false)
+        && let Ok(v) = tbl.get::<Option<String>>("color")
+    {
         f.color = v;
     }
     if let Ok(v) = tbl.get::<String>("align") {
         f.align = parse_align(&v);
     }
-    if let Ok(v) = tbl.get::<Option<String>>("animation") {
+    if tbl.contains_key("animation").unwrap_or(false)
+        && let Ok(v) = tbl.get::<Option<String>>("animation")
+    {
         f.animation = v;
     }
     if let Ok(v) = tbl.get::<u32>("fps") {
@@ -952,6 +1016,26 @@ fn parse_align(raw: &str) -> Align {
         "center" => Align::Center,
         "right" => Align::Right,
         _ => Align::Left,
+    }
+}
+
+fn parse_region_table(tbl: &Table) -> RegionConfig {
+    let unit = match tbl
+        .get::<String>("unit")
+        .unwrap_or_else(|_| "percent".to_string())
+        .trim()
+        .to_ascii_lowercase()
+        .as_str()
+    {
+        "cells" | "cell" => RegionUnit::Cells,
+        _ => RegionUnit::Percent,
+    };
+    RegionConfig {
+        x: tbl.get::<u16>("x").unwrap_or(0),
+        y: tbl.get::<u16>("y").unwrap_or(0),
+        width: tbl.get::<u16>("width").unwrap_or(100),
+        height: tbl.get::<u16>("height").unwrap_or(100),
+        unit,
     }
 }
 
@@ -1208,20 +1292,33 @@ fn parse_container_table(tbl: &Table, index: usize) -> mlua::Result<ContainerCon
         c.animation = Some(anim);
     }
 
-    // Inline isolated canvas callbacks: init / update / render (or on_render) / resize
-    let init_fn = tbl.get::<Function>("init").ok();
-    let update_fn = tbl.get::<Function>("update").ok();
-    let render_fn = tbl
-        .get::<Function>("render")
-        .or_else(|_| tbl.get::<Function>("on_render"))
-        .ok();
-    let resize_fn = tbl.get::<Function>("resize").ok();
+    // Inline isolated canvas callbacks may live on the container declaration itself or
+    // inside a constructor returned as `content = ...` (for example egotop.telemetry()).
+    let content_callbacks = tbl.get::<Table>("content").ok();
+    let callback = |name: &str, alias: Option<&str>| -> Option<Function> {
+        tbl.get::<Function>(name)
+            .ok()
+            .or_else(|| alias.and_then(|key| tbl.get::<Function>(key).ok()))
+            .or_else(|| {
+                content_callbacks.as_ref().and_then(|content| {
+                    content
+                        .get::<Function>(name)
+                        .ok()
+                        .or_else(|| alias.and_then(|key| content.get::<Function>(key).ok()))
+                })
+            })
+    };
+    let init_fn = callback("init", None);
+    let update_fn = callback("update", None);
+    let render_fn = callback("render", Some("on_render"));
+    let resize_fn = callback("resize", None);
     if init_fn.is_some() || update_fn.is_some() || render_fn.is_some() || resize_fn.is_some() {
         c.inline_lua = Some(InlineLuaScript {
             init_chunk: init_fn.map(|f| f.dump(false)),
             update_chunk: update_fn.map(|f| f.dump(false)),
             render_chunk: render_fn.map(|f| f.dump(false)),
             resize_chunk: resize_fn.map(|f| f.dump(false)),
+            fields: c.content.fields.clone(),
         });
         c.kind = ComponentKind::Canvas;
         c.category = ComponentCategory::Animated;
@@ -1317,5 +1414,320 @@ fn parse_component_kind(raw: &str) -> ComponentKind {
         "ascii_object" => ComponentKind::AsciiObject,
         "canvas" | "lua" | "shader" | "christmas_tree" => ComponentKind::Canvas,
         _ => ComponentKind::Text,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn documented_minimal_configuration_loads_with_header_telemetry_and_footer() {
+        let bundle = crate::lua::load_lua_config_str(
+            r##"
+            egotop.config({
+                name = "egotop",
+                refresh_rate_ms = 1000,
+                animation_fps = 30,
+            })
+            egotop.header({
+                enabled = true,
+                format = "{name}  |  {time}  |  CPU {cpu}%  |  RAM {mem}%",
+            })
+            egotop.footer({ enabled = true, text = "System telemetry", icon = "dots" })
+            egotop.layout({
+                padding = 1,
+                gap = 1,
+                containers = {
+                    { id = "header", kind = "header", region = "top", height = 1, transparent = true },
+                    {
+                        id = "system",
+                        title = "System",
+                        content = egotop.telemetry({ "os", "host", "uptime", "cpu", "ram" }),
+                    },
+                    { id = "footer", kind = "spinner", region = "bottom", height = 1, transparent = true },
+                },
+            })
+            "##,
+            "documented-minimal-config-test",
+            None,
+        )
+        .expect("the complete minimal documentation example should load");
+
+        assert_eq!(bundle.config.general.name, "egotop");
+        assert_eq!(bundle.config.ui.containers.len(), 3);
+        let header = bundle
+            .config
+            .ui
+            .containers
+            .iter()
+            .find(|c| c.name == "header")
+            .unwrap();
+        assert_eq!(header.kind, ComponentKind::Header);
+        let system = bundle
+            .config
+            .ui
+            .containers
+            .iter()
+            .find(|c| c.name == "system")
+            .unwrap();
+        assert_eq!(system.kind, ComponentKind::Canvas);
+        assert!(
+            system
+                .inline_lua
+                .as_ref()
+                .and_then(|lua| lua.render_chunk.as_ref())
+                .is_some()
+        );
+        let footer = bundle
+            .config
+            .ui
+            .containers
+            .iter()
+            .find(|c| c.name == "footer")
+            .unwrap();
+        assert_eq!(footer.kind, ComponentKind::Spinner);
+        assert_eq!(bundle.config.footer.icon.as_deref(), Some("dots"));
+    }
+
+    #[test]
+    fn full_configuration_vm_exposes_the_live_metrics_api() {
+        let lua = Lua::new();
+        let state = Arc::new(Mutex::new(LuaConfigBundle::default()));
+        register_egotop_api(&lua, state).unwrap();
+        lua.load(
+            r#"
+            local live = egotop.sys()
+            assert(type(live) == "table")
+            assert(type(live.os) == "table")
+            assert(type(live.cpu) == "table")
+            assert(type(live.memory) == "table")
+            assert(type(live.network.interfaces) == "table")
+            assert(type(egotop.metrics) == "function")
+            assert(type(egotop.metrics()) == "table")
+            "#,
+        )
+        .exec()
+        .expect("the full configuration VM should expose system metrics");
+    }
+
+    #[test]
+    fn header_configuration_updates_all_renderer_properties() {
+        let lua = Lua::new();
+        let state = Arc::new(Mutex::new(LuaConfigBundle::default()));
+        register_egotop_api(&lua, Arc::clone(&state)).unwrap();
+        lua.load(
+            r##"
+            egotop.header({
+                enabled = true,
+                show_clock = false,
+                show_date = false,
+                show_indicators = false,
+                show_fps = true,
+                format = "{name} {cpu} {mem} {fps}",
+                color = "#123456",
+                align = "right",
+            })
+            "##,
+        )
+        .exec()
+        .unwrap();
+
+        let bundle = state.lock().unwrap();
+        assert!(bundle.config.header.enabled);
+        assert!(!bundle.config.header.show_clock);
+        assert!(!bundle.config.header.show_date);
+        assert!(!bundle.config.header.show_indicators);
+        assert!(bundle.config.header.show_fps);
+        assert_eq!(
+            bundle.config.header.format.as_deref(),
+            Some("{name} {cpu} {mem} {fps}")
+        );
+        assert_eq!(bundle.config.header.color.as_deref(), Some("#123456"));
+        assert_eq!(bundle.config.header.align, Align::Right);
+    }
+
+    #[test]
+    fn partial_configuration_updates_preserve_omitted_optional_values() {
+        let bundle = crate::lua::load_lua_config_str(
+            r##"
+            egotop.config({ user_override = "kimas" })
+            egotop.config({ name = "Egotop" })
+
+            egotop.header({ format = "{name}", color = "#123456" })
+            egotop.header({ enabled = false })
+
+            egotop.footer({ icon = "dots", color = "#abcdef", animation = "pulse" })
+            egotop.footer({ text = "updated" })
+
+            egotop.background({ preset = "matrix" })
+            egotop.background({ speed = 1.5 })
+            "##,
+            "partial-update-test",
+            None,
+        )
+        .expect("partial configuration updates should load");
+
+        assert_eq!(
+            bundle.config.general.user_override.as_deref(),
+            Some("kimas")
+        );
+        assert_eq!(bundle.config.header.format.as_deref(), Some("{name}"));
+        assert_eq!(bundle.config.header.color.as_deref(), Some("#123456"));
+        assert!(!bundle.config.header.enabled);
+        assert_eq!(bundle.config.footer.icon.as_deref(), Some("dots"));
+        assert_eq!(bundle.config.footer.color.as_deref(), Some("#abcdef"));
+        assert_eq!(bundle.config.footer.animation.as_deref(), Some("pulse"));
+        assert_eq!(bundle.config.footer.text, "updated");
+        assert_eq!(bundle.config.background.preset.as_deref(), Some("matrix"));
+        assert_eq!(bundle.config.background.speed, 1.5);
+    }
+
+    #[test]
+    fn telemetry_constructor_returns_a_renderable_canvas_declaration() {
+        let bundle = crate::lua::load_lua_config_str(
+            r#"
+            local registry = egotop.container_registry()
+            registry:register("telemetry", {
+                title = "Telemetry",
+                content = egotop.telemetry({ "cpu", "ram" }),
+            })
+            registry:start({ "telemetry" })
+            "#,
+            "telemetry-constructor-test",
+            None,
+        )
+        .expect("telemetry constructor should load");
+        let panel = bundle
+            .config
+            .ui
+            .containers
+            .iter()
+            .find(|container| container.name == "telemetry")
+            .unwrap();
+        assert_eq!(panel.kind, ComponentKind::Canvas);
+        assert_eq!(
+            panel.content.fields.as_deref(),
+            Some(&["cpu".to_string(), "ram".to_string()][..])
+        );
+        assert!(
+            panel
+                .inline_lua
+                .as_ref()
+                .and_then(|script| script.render_chunk.as_ref())
+                .is_some()
+        );
+    }
+
+    #[test]
+    fn background_base_and_layer_options_reach_the_runtime_schema() {
+        let bundle = crate::lua::load_lua_config_str(
+            r##"
+            egotop.background({
+                base = { color = "#123456", opacity = 0.75 },
+                layers = {
+                    {
+                        effect = "starfield",
+                        visible = false,
+                        opacity = 0.25,
+                        speed = 2.5,
+                        density = 0.7,
+                        intensity = 0.8,
+                        z_index = 4,
+                        color = "#abcdef",
+                        secondary_color = "#fedcba",
+                        chars = "*+.",
+                        direction = "right",
+                        asset = "scene",
+                        sprite = "ASCII",
+                        region = { x = 10, y = 20, width = 30, height = 40, unit = "cells" },
+                    },
+                },
+            })
+            "##,
+            "background-options-test",
+            None,
+        )
+        .expect("background configuration should load");
+
+        assert_eq!(
+            bundle.config.background.base.kind,
+            BackgroundBaseType::Solid
+        );
+        assert_eq!(
+            bundle.config.background.base.color.as_deref(),
+            Some("#123456")
+        );
+        assert_eq!(bundle.config.background.base.opacity, 0.75);
+        assert_eq!(bundle.config.background.layers.len(), 1);
+        let layer = &bundle.config.background.layers[0];
+        assert_eq!(
+            layer.effect,
+            crate::animation::BackgroundLayerKind::Starfield
+        );
+        assert!(!layer.visible);
+        assert_eq!(layer.opacity, 0.25);
+        assert_eq!(layer.speed, 2.5);
+        assert_eq!(layer.density, 0.7);
+        assert_eq!(layer.intensity, 0.8);
+        assert_eq!(layer.z_index, 4);
+        assert_eq!(layer.color.as_deref(), Some("#abcdef"));
+        assert_eq!(layer.secondary_color.as_deref(), Some("#fedcba"));
+        assert_eq!(layer.chars.as_deref(), Some("*+."));
+        assert_eq!(layer.direction.as_deref(), Some("right"));
+        assert_eq!(layer.asset.as_deref(), Some("scene"));
+        assert_eq!(layer.sprite.as_deref(), Some("ASCII"));
+        assert_eq!(layer.region.as_ref().unwrap().unit, RegionUnit::Cells);
+        assert_eq!(layer.region.as_ref().unwrap().x, 10);
+    }
+
+    #[test]
+    fn changing_background_base_back_to_theme_clears_transparent_mode() {
+        let bundle = crate::lua::load_lua_config_str(
+            r#"
+            egotop.background({ base = { type = "transparent" } })
+            egotop.background({ base = { type = "theme" } })
+            "#,
+            "background-theme-reset-test",
+            None,
+        )
+        .expect("background reset configuration should load");
+        assert_eq!(
+            bundle.config.background.base.kind,
+            BackgroundBaseType::Theme
+        );
+        assert!(!bundle.config.background.transparent);
+    }
+
+    #[test]
+    fn container_callbacks_receive_configured_fields_in_inline_state() {
+        let bundle = crate::lua::load_lua_config_str(
+            r#"
+            local registry = egotop.container_registry()
+            registry:register("panel", {
+                fields = { "cpu", "memory" },
+                render = function(canvas, ctx)
+                    assert(ctx.state.fields[1] == "cpu")
+                    assert(ctx.state.fields[2] == "memory")
+                end,
+            })
+            registry:start({ "panel" })
+            "#,
+            "inline-fields-test",
+            None,
+        )
+        .expect("inline configuration should parse");
+        let panel = bundle
+            .config
+            .ui
+            .containers
+            .iter()
+            .find(|container| container.name == "panel")
+            .unwrap();
+        let inline = panel.inline_lua.as_ref().unwrap();
+        assert_eq!(
+            inline.fields.as_deref(),
+            Some(&["cpu".to_string(), "memory".to_string()][..])
+        );
     }
 }

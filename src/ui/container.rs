@@ -394,6 +394,9 @@ pub struct InlineLuaScript {
     pub update_chunk: Option<Vec<u8>>,
     pub render_chunk: Option<Vec<u8>>,
     pub resize_chunk: Option<Vec<u8>>,
+    /// JSON-compatible configuration copied into `ctx.state` for isolated callbacks.
+    /// Callback bytecode is loaded in a fresh VM, so Lua closure upvalues are not retained.
+    pub fields: Option<Vec<String>>,
 }
 
 /// Independent, non-nestable UI container.

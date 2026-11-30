@@ -11,7 +11,7 @@ use egotop::command::{
     WriteTarget, parse_command,
 };
 use egotop::config::{
-    AnimationDefinition, AnimationPackage, BackgroundConfig, BorderStyle, Config,
+    Align, AnimationDefinition, AnimationPackage, BackgroundConfig, BorderStyle, Config,
     DeclarativeAnimation, EffectKind, PackageOrigin, RegionConfig, RegionUnit, StartupMode,
     ThemeEntry, UiConfig, ViewMode, load_from_path, load_or_create, load_packages_from_dir,
     validate_safe_asset_path,
@@ -1911,6 +1911,9 @@ danger = "#FF5555"
 
     let mut initial_cfg = Config::default();
     initial_cfg.theme.name = "bamboo".to_string();
+    initial_cfg.header.align = Align::Center;
+    initial_cfg.header.color = Some("#123456".to_string());
+    initial_cfg.header.format = Some("{name} | {time}".to_string());
     std::fs::write(
         &paths.config_path,
         toml::to_string_pretty(&initial_cfg).unwrap(),
@@ -2068,6 +2071,15 @@ border = "invalid-color"
         runtime.diagnostics().active_errors()
     );
     assert_eq!(runtime.diagnostics().error_count(), 0);
+    assert_eq!(runtime.state().config.header.align, Align::Center);
+    assert_eq!(
+        runtime.state().config.header.color.as_deref(),
+        Some("#123456")
+    );
+    assert_eq!(
+        runtime.state().config.header.format.as_deref(),
+        Some("{name} | {time}")
+    );
     {
         let mut target = ManagedAppTarget {
             config: &mut active_cfg,

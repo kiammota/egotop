@@ -4,7 +4,7 @@
 //! No presentation logic lives here.
 
 use crate::system::{SystemSnapshot, format_bytes};
-use mlua::{Lua, Table, Value};
+use mlua::{Lua, Table};
 use std::sync::{Arc, Mutex, OnceLock};
 
 static METRICS: OnceLock<Arc<Mutex<Option<SystemSnapshot>>>> = OnceLock::new();
@@ -156,6 +156,16 @@ pub fn snapshot_to_lua(lua: &Lua, snap: &SystemSnapshot) -> mlua::Result<Table> 
         mem_hist.set(i + 1, *v)?;
     }
     root.set("mem_history", mem_hist)?;
+    let net_rx_hist = lua.create_table()?;
+    for (i, value) in snap.net_rx_history.iter().enumerate() {
+        net_rx_hist.set(i + 1, *value)?;
+    }
+    root.set("net_rx_history", net_rx_hist)?;
+    let net_tx_hist = lua.create_table()?;
+    for (i, value) in snap.net_tx_history.iter().enumerate() {
+        net_tx_hist.set(i + 1, *value)?;
+    }
+    root.set("net_tx_history", net_tx_hist)?;
 
     // Helpers
     let format_bytes_fn = lua.create_function(|_, n: u64| Ok(format_bytes(n)))?;
@@ -172,30 +182,140 @@ pub fn snapshot_to_lua(lua: &Lua, snap: &SystemSnapshot) -> mlua::Result<Table> 
     Ok(root)
 }
 
-/// Register `egotop.sys` / `egotop.metrics` on the egotop table.
+/// Returns the latest published snapshot as a Lua table. Before the first collection,
+/// the same top-level and nested tables are present, with unavailable scalar metrics omitted.
+pub fn current_snapshot_to_lua(lua: &Lua) -> mlua::Result<Table> {
+    let snapshot = store()
+        .lock()
+        .map_err(|error| mlua::Error::runtime(error.to_string()))?
+        .clone();
+    match snapshot {
+        Some(snapshot) => snapshot_to_lua(lua, &snapshot),
+        None => empty_snapshot_to_lua(lua),
+    }
+}
+
+fn empty_snapshot_to_lua(lua: &Lua) -> mlua::Result<Table> {
+    let root = lua.create_table()?;
+    for key in [
+        "os", "cpu", "memory", "disks", "gpus", "session", "activity", "network",
+    ] {
+        root.set(key, lua.create_table()?)?;
+    }
+    root.set("mem", root.get::<Table>("memory")?)?;
+    for key in ["interfaces"] {
+        root.get::<Table>("network")?
+            .set(key, lua.create_table()?)?;
+    }
+    for key in [
+        "cpu_history",
+        "mem_history",
+        "net_rx_history",
+        "net_tx_history",
+    ] {
+        root.set(key, lua.create_table()?)?;
+    }
+    root.set(
+        "format_bytes",
+        lua.create_function(|_, n: u64| Ok(format_bytes(n)))?,
+    )?;
+    root.set(
+        "format_uptime",
+        lua.create_function(|_, n: u64| Ok(crate::system::format_uptime(n)))?,
+    )?;
+    let now = chrono::Local::now();
+    root.set("time", now.format("%H:%M:%S").to_string())?;
+    root.set("date", now.format("%Y-%m-%d").to_string())?;
+    root.set("datetime", now.format("%Y-%m-%d %H:%M:%S").to_string())?;
+    Ok(root)
+}
+
+/// Registers the metrics functions on an `egotop` table.
 pub fn register_sys_api(lua: &Lua, egotop: &Table) -> mlua::Result<()> {
-    let read = lua.create_function(|lua, ()| {
-        let guard = store()
-            .lock()
-            .map_err(|e| mlua::Error::runtime(e.to_string()))?;
-        match guard.as_ref() {
-            Some(snap) => Ok(Value::Table(snapshot_to_lua(lua, snap)?)),
-            None => {
-                // Empty placeholder so scripts do not error before first frame
-                let empty = lua.create_table()?;
-                empty.set("os", lua.create_table()?)?;
-                empty.set("cpu", lua.create_table()?)?;
-                empty.set("memory", lua.create_table()?)?;
-                empty.set("activity", lua.create_table()?)?;
-                empty.set("session", lua.create_table()?)?;
-                empty.set("network", lua.create_table()?)?;
-                empty.set("time", "--:--:--")?;
-                empty.set("date", "----/--/--")?;
-                Ok(Value::Table(empty))
-            }
-        }
-    })?;
+    let read = lua.create_function(|lua, ()| current_snapshot_to_lua(lua))?;
     egotop.set("sys", read.clone())?;
     egotop.set("metrics", read)?;
     Ok(())
+}
+
+/// Installs the read-only metrics namespace used by isolated canvas and animation VMs.
+/// The full configuration VM replaces this table with its complete `egotop` API afterwards.
+pub fn register_sys_globals(lua: &Lua) -> mlua::Result<()> {
+    let egotop = lua.create_table()?;
+    register_sys_api(lua, &egotop)?;
+    lua.globals().set("egotop", egotop)?;
+    Ok(())
+}
+
+/// Adds an immutable-in-practice metrics snapshot to a callback context.
+/// Lua owns presentation; this table contains only collected data and formatter helpers.
+pub fn attach_to_context(lua: &Lua, context: &Table) -> mlua::Result<()> {
+    let snapshot = current_snapshot_to_lua(lua)?;
+    context.set("sys", snapshot.clone())?;
+    context.set("metrics", snapshot)?;
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn metrics_snapshot_has_a_stable_documented_shape() {
+        let lua = Lua::new();
+        let mut collector = crate::system::SystemCollector::new();
+        let snapshot = collector.collect(100, 30);
+        let table = snapshot_to_lua(&lua, &snapshot).expect("snapshot should convert to Lua");
+        lua.globals().set("sys", table).unwrap();
+        lua.load(
+            r#"
+            assert(type(sys.os) == "table")
+            assert(type(sys.cpu) == "table")
+            assert(type(sys.cpu.per_core) == "table")
+            assert(type(sys.memory) == "table" and sys.mem == sys.memory)
+            assert(type(sys.disks) == "table")
+            assert(type(sys.gpus) == "table")
+            assert(type(sys.session) == "table")
+            assert(type(sys.activity) == "table")
+            assert(type(sys.network) == "table")
+            assert(type(sys.network.interfaces) == "table")
+            assert(type(sys.cpu_history) == "table")
+            assert(type(sys.mem_history) == "table")
+            assert(type(sys.net_rx_history) == "table")
+            assert(type(sys.net_tx_history) == "table")
+            assert(type(sys.format_bytes) == "function")
+            assert(type(sys.format_uptime) == "function")
+            assert(type(sys.time) == "string")
+            assert(type(sys.date) == "string")
+            assert(type(sys.datetime) == "string")
+            assert(sys.format_bytes(1024) ~= "")
+            assert(sys.format_uptime(65) ~= "")
+            "#,
+        )
+        .exec()
+        .expect("documented metrics shape should be available");
+    }
+
+    #[test]
+    fn isolated_metrics_namespace_and_context_are_available_before_first_sample() {
+        let lua = Lua::new();
+        register_sys_globals(&lua).unwrap();
+        let context = lua.create_table().unwrap();
+        attach_to_context(&lua, &context).unwrap();
+        lua.globals().set("ctx", context).unwrap();
+        lua.load(
+            r#"
+            local live = egotop.sys()
+            assert(type(live) == "table")
+            assert(type(live.os) == "table")
+            assert(type(live.cpu) == "table")
+            assert(type(live.memory) == "table")
+            assert(type(ctx.sys) == "table")
+            assert(ctx.sys == ctx.metrics)
+            assert(type(ctx.sys.network.interfaces) == "table")
+            "#,
+        )
+        .exec()
+        .expect("metrics should have a stable empty shape before collection");
+    }
 }
