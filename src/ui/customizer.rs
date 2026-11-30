@@ -469,8 +469,8 @@ pub fn render_help_overlay(frame: &mut Frame, screen: Rect, theme: &Theme) {
             "Switch view mode (dashboard, compact, minimal) or preset",
         ),
         kv(
-            ":write [target] / :w",
-            "Write runtime changes to ~/.config/egotop/",
+            ":reload / :r",
+            "Reload configuration from ~/.config/egotop/",
         ),
         kv(":reload", "Reload configs from ~/.config/egotop/"),
         kv(":quit / :q", "Quit and restore terminal"),

@@ -8,7 +8,7 @@ use egotop::animation::{
 use egotop::command::{
     AnimationAction, BackgroundCommand, CommandLineState, CommandRegistry, CompletionContext,
     CompletionEngine, ContainerCommand, ContainerProperty, LayoutSelection, ParsedCommand,
-    WriteTarget, parse_command,
+    parse_command,
 };
 use egotop::config::{
     Align, AnimationDefinition, AnimationPackage, BackgroundConfig, BorderStyle, Config,
@@ -192,19 +192,11 @@ fn flat_container_layout_fixed_relative_fill_padding_gap_visibility() {
 
 #[test]
 fn command_parser_and_contextual_completion_engine() {
-    // Scenarios 8 & 9: :w / :write and :q / :quit (and :save must NOT exist)
-    assert_eq!(
-        parse_command(":w").unwrap(),
-        ParsedCommand::Write(WriteTarget::All)
-    );
-    assert_eq!(
-        parse_command(":write").unwrap(),
-        ParsedCommand::Write(WriteTarget::All)
-    );
-    assert_eq!(
-        parse_command(":write config").unwrap(),
-        ParsedCommand::Write(WriteTarget::Config)
-    );
+    // :write was removed — configuration is edited on disk and auto-reloaded.
+    assert!(parse_command(":w").is_err());
+    assert!(parse_command(":write").is_err());
+    assert!(parse_command(":write config").is_err());
+    // Scenarios: :q / :quit still work (and :save must NOT exist)
     assert_eq!(parse_command(":q").unwrap(), ParsedCommand::Quit);
     assert_eq!(parse_command(":quit").unwrap(), ParsedCommand::Quit);
     assert!(parse_command(":save").is_err());
@@ -235,7 +227,8 @@ fn command_parser_and_contextual_completion_engine() {
 
     let registry = CommandRegistry::new();
     assert!(registry.find("save").is_none());
-    assert_eq!(registry.find("w").unwrap().name, "write");
+    assert!(registry.find("w").is_none());
+    assert!(registry.find("write").is_none());
     assert_eq!(registry.find("q").unwrap().name, "quit");
 
     let mut cfg = Config::default();
@@ -268,7 +261,7 @@ fn command_parser_and_contextual_completion_engine() {
         containers: &containers,
     };
 
-    // No duplicate entries for command aliases (:w / :write, :q / :quit)
+    // No duplicate entries for command aliases (:q / :quit)
     let all_cmds = CompletionEngine::complete("", 0, &registry, &ctx);
     assert_eq!(
         all_cmds
@@ -276,7 +269,7 @@ fn command_parser_and_contextual_completion_engine() {
             .iter()
             .filter(|i| i.insert_text == "write")
             .count(),
-        1
+        0
     );
     assert_eq!(
         all_cmds
@@ -1110,11 +1103,16 @@ fn completion_excludes_exact_matches_and_preserves_alternatives() {
         res.items
     );
 
-    // Typing an alias (e.g. "w" or "anim") still suggests the full command until the full command name is typed
-    let res = CompletionEngine::complete("w", 1, &registry, &ctx);
-    assert!(res.items.iter().any(|i| i.insert_text == "write"));
-    let res_write = CompletionEngine::complete("write", 5, &registry, &ctx);
-    assert!(!res_write.items.iter().any(|i| i.insert_text == "write"));
+    // Typing an alias (e.g. "r" or "anim") still suggests the full command until the full command name is typed
+    let res = CompletionEngine::complete("r", 1, &registry, &ctx);
+    assert!(res.items.iter().any(|i| i.insert_text == "reload"));
+    let res_reload = CompletionEngine::complete("reload", 6, &registry, &ctx);
+    assert!(!res_reload.items.iter().any(|i| i.insert_text == "reload"));
+    // :write was removed completely
+    assert!(CompletionEngine::complete("w", 1, &registry, &ctx)
+        .items
+        .iter()
+        .all(|i| i.insert_text != "write"));
     let res_a = CompletionEngine::complete("a", 1, &registry, &ctx);
     assert!(res_a.items.iter().any(|i| i.insert_text == "animation"));
 
@@ -2160,8 +2158,8 @@ egotop.header({
     runtime
         .watcher()
         .inject_event(std::path::PathBuf::new(), WatchEventKind::Rescan);
-    assert!(runtime.poll().is_none());
-    std::thread::sleep(Duration::from_millis(140));
+    let _ = runtime.poll(); // enqueue rescan into debouncer
+    std::thread::sleep(Duration::from_millis(200));
     let rescan_commit = runtime
         .poll()
         .expect("rescan recovery should trigger reload_all");
@@ -3267,13 +3265,10 @@ fn fastfetch_collector_container_add_remove_persistence_and_restore() {
 }
 
 #[test]
-fn background_persistence_and_write_command_single_submission() {
-    // 1. :w and :wq parse distinctly
-    assert_eq!(
-        parse_command(":w").unwrap(),
-        ParsedCommand::Write(WriteTarget::All)
-    );
-    assert_eq!(parse_command(":wq").unwrap(), ParsedCommand::WriteQuit);
+fn background_persistence_and_command_single_submission() {
+    // 1. :write removed; :wq quits without writing
+    assert!(parse_command(":w").is_err());
+    assert_eq!(parse_command(":wq").unwrap(), ParsedCommand::Quit);
 
     // 2. CommandLineState::submit clears buffer, closes popup/command mode, and runs once
     let registry = CommandRegistry::new();

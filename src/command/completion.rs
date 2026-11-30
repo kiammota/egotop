@@ -286,24 +286,6 @@ impl CompletionEngine {
                 CompletionProviderKind::SetOption => {
                     complete_set_option(&prev_args, &current_token)
                 }
-                CompletionProviderKind::WriteTarget => {
-                    if prev_args.is_empty() {
-                        complete_from_pairs(
-                            &current_token,
-                            &[
-                                ("all", "Write egotop.lua"),
-                                ("config", "Write ~/.config/egotop/egotop.lua"),
-                                (
-                                    "theme",
-                                    "Write active theme colors and borders into egotop.lua",
-                                ),
-                            ],
-                            None,
-                        )
-                    } else {
-                        Vec::new()
-                    }
-                }
             },
             &current_token,
         );

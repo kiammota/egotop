@@ -5,7 +5,7 @@ use crate::animation::{
 use crate::command::{
     AnimationAction, BackgroundCommand, BorderCommand, CanvasCommand, CommandLineState,
     CommandRegistry, CompletionContext, ContainerCommand, ContainerProperty, IntroCommand,
-    LayoutSelection, ParsedCommand, WriteTarget, parse_command,
+    LayoutSelection, ParsedCommand, parse_command,
 };
 use crate::config::{
     BorderStyle, Config, EffectKind, StartupMode, StartupTrigger, ThemeEntry, ViewMode,
@@ -996,10 +996,6 @@ impl App {
 
         match parsed {
             ParsedCommand::Quit => self.should_quit = true,
-            ParsedCommand::WriteQuit => {
-                self.save_main_config();
-                self.should_quit = true;
-            }
             ParsedCommand::Help => self.show_help = true,
             ParsedCommand::Reload => self.reload_all(guard)?,
             ParsedCommand::Restore => self.restore_default_config(guard)?,
@@ -1025,7 +1021,6 @@ impl App {
                 self.show_help = false;
                 self.diagnostics_ui.open_mode(DiagnosticsViewMode::Errors);
             }
-            ParsedCommand::Write(target) => self.execute_write(target),
             ParsedCommand::Colorscheme(None) => {
                 self.customizer.open_tab(CustomizerTab::Themes);
             }
@@ -1034,7 +1029,7 @@ impl App {
                 if let Some(entry) = self.themes_map.get(&key).cloned() {
                     self.apply_theme_entry(&entry);
                     self.set_toast(format!(
-                        "Colorscheme '{}' applied (use :write to persist)",
+                        "Colorscheme '{}' applied",
                         entry.name
                     ));
                 } else {
@@ -1648,13 +1643,6 @@ impl App {
         }
     }
 
-    fn execute_write(&mut self, target: WriteTarget) {
-        match target {
-            WriteTarget::Config | WriteTarget::Theme | WriteTarget::All => {
-                self.save_main_config();
-            }
-        }
-    }
 
     fn reload_all(&mut self, guard: &TerminalGuard) -> Result<()> {
         let commit = self.runtime.reload_all();
@@ -1705,14 +1693,10 @@ impl App {
         };
         RuntimeResourceManager::apply_commit(commit, self.runtime.state(), &mut target);
 
-        // Configuration-derived runtime objects that managers do not own.
         if commit.full_reload || commit.config_updated {
             self.view_mode = self.config.general.view_mode;
             self.refresh_container_ids();
-            // Drop canvas/callback instances so they are recreated from the new
-            // container definitions and inline Lua chunks on the next frame.
             self.anim_store.clear();
-            // Rebuild background with theme + lua effect specs from the new config.
             self.effect = BackgroundPipeline::from_config_and_lua(
                 &self.config.background,
                 &self.config.background.lua_effects,
@@ -1725,13 +1709,11 @@ impl App {
         }
 
         if commit.full_reload || commit.config_updated || commit.animations_updated {
-            // Recreate the intro/scene Lua animation runtime when the selected
-            // startup animation or catalog changes; leave terminal I/O alone.
             let name = self.config.general.startup_animation.trim().to_string();
             if name.is_empty() || name.eq_ignore_ascii_case("none") {
                 self.lua_anim = None;
             } else if self.startup_cursor.pending {
-                // Still gated by the wait-for-input screen.
+                // wait-for-input still active
             } else {
                 self.lua_anim = Some(LuaAnimationRuntime::start_with_theme(
                     &name,

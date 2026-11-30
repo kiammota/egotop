@@ -60,7 +60,7 @@ If validation fails, Egotop displays an English error message in the bottom stat
 ## Persistent Border Configuration
 
 Runtime `:set border.*` changes are temporary until saved:
-- Run `:write` (or `:w`, `:write config`, `:write theme`) to write `[theme.borders]` into `~/.config/egotop/egotop.lua`.
+- Edit `egotop.lua` or theme modules on disk to persist border settings; the filesystem watcher reloads automatically.
 - You can also configure borders directly in `~/.config/egotop/egotop.lua` or inside a theme file under `~/.config/egotop/themes/*.lua`:
 
 ```toml

@@ -54,8 +54,20 @@ impl RuntimePaths {
         {
             roots.push(parent.to_path_buf());
         }
-        for dir in [&self.themes_dir, &self.animations_dir, &self.layouts_dir] {
-            if !roots.iter().any(|r| dir.starts_with(r)) {
+        // Explicit resource directories (also covered by root_dir when nested under
+        // ~/.config/egotop, but listed so non-standard layouts stay watched).
+        for dir in [
+            &self.themes_dir,
+            &self.animations_dir,
+            &self.layouts_dir,
+            &self.root_dir.join("effects"),
+            &self.root_dir.join("fonts"),
+            &self.root_dir.join("panels"),
+        ] {
+            if dir.as_os_str().is_empty() {
+                continue;
+            }
+            if !roots.iter().any(|r| dir.starts_with(r) || r.starts_with(dir)) {
                 roots.push(dir.clone());
             }
         }
@@ -155,6 +167,12 @@ impl ConfigurationRuntime {
 
         let now = Instant::now();
         for ev in events {
+            // Rescan markers use an empty path; never drop them as noise.
+            if ev.kind != WatchEventKind::Rescan
+                && crate::runtime::watcher::is_ignored_watch_path(&ev.path)
+            {
+                continue;
+            }
             if self.classify_path(&ev.path).is_some() || ev.kind == WatchEventKind::Rescan {
                 self.debouncer.push(ev.path, ev.kind, now);
             }
@@ -173,9 +191,29 @@ impl ConfigurationRuntime {
             return None;
         }
 
+        // Ensure newly created config directories stay under watch, then run the
+        // same full transactional reload used by `:reload`. Incremental
+        // process_changes remains available for explicit single-resource
+        // candidates (process_raw_candidate); debounced FS events always
+        // rebuild the complete configuration-derived environment.
         let roots = self.paths.watch_roots();
         self.watcher.ensure_roots_watched(&roots);
-        Some(self.process_changes(&ready))
+        self.diagnostics.log_config(
+            DiagnosticSeverity::Info,
+            format!(
+                "Filesystem change settled ({} path(s)) — starting full reload",
+                ready.len()
+            ),
+        );
+        let mut commit = self.reload_all();
+        if !commit.had_errors && commit.summary.is_empty() {
+            commit.summary = "Configuration automatically reloaded".to_string();
+        } else if !commit.had_errors
+            && commit.summary == "Configuration successfully reloaded"
+        {
+            commit.summary = "Configuration automatically reloaded".to_string();
+        }
+        Some(commit)
     }
 
     /// Manually reloads the entire configuration environment through the unified pipeline.
@@ -423,6 +461,7 @@ impl ConfigurationRuntime {
         g
     }
 
+    #[allow(dead_code)] // retained for targeted resource pipelines / tests
     fn process_changes(&mut self, changes: &[PendingChange]) -> RuntimeCommit {
         let generation = self.alloc_generation();
         let mut commit = RuntimeCommit {

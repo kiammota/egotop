@@ -40,7 +40,7 @@ All commands are registered in `CommandRegistry` (`src/command/registry.rs`), pa
   :colorscheme bamboo
   :colorscheme nord
   ```
-- **Expected behavior:** Without arguments, opens the **Themes** tab of the customizer. With `name`, switches theme immediately in memory (use `:write` to persist).
+- **Expected behavior:** Without arguments, opens the **Themes** tab of the customizer. With `name`, switches theme immediately in memory (edit the Lua files on disk; changes auto-reload).
 
 ### `:set`
 
@@ -176,20 +176,6 @@ All commands are registered in `CommandRegistry` (`src/command/registry.rs`), pa
   ```
 - **Expected behavior:** Controls background effects directly without container interference.
 
-### `:write`
-
-- **Aliases:** `:w`
-- **Description:** Persist current runtime changes to `~/.config/egotop/`.
-- **Syntax:** `:write [all|config|window|theme]`
-- **Arguments:** target defaults to `all`.
-- **Examples:**
-  ```text
-  :write
-  :w
-  :write window
-  :write config
-  ```
-- **Expected behavior:** Writes `egotop.lua` and/or `window configuration (Lua)` cleanly using pretty TOML serialization.
 
 ### `:reload`
 

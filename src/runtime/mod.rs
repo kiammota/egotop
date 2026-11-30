@@ -21,4 +21,4 @@ pub use registry::{
     LoadStatus, ResourceId, ResourceKind, ResourceRecord, ResourceRegistry, ValidationStatus,
 };
 pub use state::{LastKnownGoodState, RuntimeCommit};
-pub use watcher::{FileWatchEvent, FileWatcher};
+pub use watcher::{FileWatchEvent, FileWatcher, is_ignored_watch_path};

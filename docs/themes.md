@@ -61,7 +61,7 @@ Every color field accepts:
   ```
   Type `:colorscheme ` and press `Tab` / `Shift+Tab` to cycle through all built-in and user themes registered in the Theme Manager.
 - Switching via visual customizer: click `[⚙]` on the window border or press `F2` / `g`, select a theme under **Themes**, and press `Enter`.
-- Runtime colorscheme changes are temporary until persisted with `:write` (or `s` in the customizer).
+- Runtime colorscheme changes apply immediately. Persist by editing `egotop.lua` or theme modules on disk (auto-reloaded). The customizer `s` key still writes a snapshot if needed.
 
 ## Validation and Troubleshooting
 

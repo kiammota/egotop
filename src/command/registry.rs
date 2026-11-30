@@ -10,7 +10,6 @@ pub enum CompletionProviderKind {
     Layout,
     Container,
     SetOption,
-    WriteTarget,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -185,18 +184,6 @@ impl CommandRegistry {
                     usage: ":errors",
                     args: &[],
                     provider: CompletionProviderKind::None,
-                },
-                CommandDescriptor {
-                    name: "write",
-                    aliases: &["w"],
-                    description: "Write runtime settings to ~/.config/egotop/",
-                    usage: ":write [all|config|theme]",
-                    args: &[CommandArgSpec {
-                        name: "[target]",
-                        required: false,
-                        description: "Configuration target to write",
-                    }],
-                    provider: CompletionProviderKind::WriteTarget,
                 },
                 CommandDescriptor {
                     name: "help",

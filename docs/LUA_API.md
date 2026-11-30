@@ -455,11 +455,9 @@ Animation APIs such as `every`, `after`, `tween`, and `sequence` schedule work w
 
 ### Persistence behavior
 
-`:write` and `:w` persist the current runtime configuration to the main configuration path. If the target path has a `.lua` extension, Egotop writes Lua that calls `egotop.restore_config_json(...)`; it is a serialized configuration snapshot, not a copy of the original handwritten Lua source. Other supported configuration output uses TOML serialization. Writes use a temporary sibling file followed by an atomic rename.
+Egotop no longer provides `:write`. Edit `egotop.lua` and resource modules on disk; the filesystem watcher triggers a full transactional reload automatically. Use `:reload` to force a manual full reload.
 
-The command parser accepts `:write [all|config|theme]`, but these targets currently take the same main-config save path; they do not produce independent theme-only or config-only files. Do not rely on the suffix as a selective export feature. Use `:reload` after editing files to load the current configuration through the normal validation/reload pipeline.
-
-The Lua configuration functions are evaluated when the configuration is loaded or reloaded. They are not exposed as a live command prompt. Runtime state can be adjusted with the documented commands, then persisted with `:write`.
+The Lua configuration functions are evaluated when the configuration is loaded or reloaded. They are not exposed as a live command prompt. Runtime state can be adjusted with the documented commands; durable settings belong in the on-disk Lua configuration.
 
 ## 15. Runtime commands
 
@@ -477,7 +475,6 @@ Commands are entered in Egotop's command line. The current command parser provid
 | `:border ...` / `:borders` | Change border presentation. |
 | `:set <property> <value>` | Update supported theme/border properties. |
 | `:reload` / `:r` | Reload configuration and Lua modules. |
-| `:write [all|config|theme]` / `:w` | Persist current configuration. |
 | `:check` | Run the configuration check path. |
 | `:messages` / `:msg` | Open runtime messages. |
 | `:errors` / `:err` | Open configuration/runtime diagnostics. |

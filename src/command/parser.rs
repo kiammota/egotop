@@ -101,12 +101,7 @@ pub enum LayoutSelection {
     Preset(String),
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum WriteTarget {
-    All,
-    Config,
-    Theme,
-}
+
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ParsedCommand {
@@ -114,7 +109,6 @@ pub enum ParsedCommand {
     Reload,
     Messages,
     Errors,
-    Write(WriteTarget),
     Animation {
         action: AnimationAction,
         name: Option<String>,
@@ -132,7 +126,6 @@ pub enum ParsedCommand {
     Help,
     Check,
     Restore,
-    WriteQuit,
     Quit,
 }
 
@@ -148,26 +141,14 @@ pub fn parse_command(raw: &str) -> Result<ParsedCommand, String> {
 
     match head.as_str() {
         "q" | "quit" => Ok(ParsedCommand::Quit),
-        "wq" => Ok(ParsedCommand::WriteQuit),
+        "wq" => Ok(ParsedCommand::Quit),
         "h" | "help" => Ok(ParsedCommand::Help),
         "r" | "reload" => Ok(ParsedCommand::Reload),
         "check" => Ok(ParsedCommand::Check),
         "restore" => Ok(ParsedCommand::Restore),
         "msg" | "messages" => Ok(ParsedCommand::Messages),
         "err" | "errors" => Ok(ParsedCommand::Errors),
-        "w" | "write" => {
-            let target = match rest.first().map(|s| s.to_ascii_lowercase()).as_deref() {
-                None | Some("all") => WriteTarget::All,
-                Some("config") => WriteTarget::Config,
-                Some("theme") => WriteTarget::Theme,
-                Some(other) => {
-                    return Err(format!(
-                        "Unknown write target '{other}' (expected all, config, or theme)"
-                    ));
-                }
-            };
-            Ok(ParsedCommand::Write(target))
-        }
+
         "colorscheme" | "theme" => Ok(ParsedCommand::Colorscheme(
             rest.first().map(|s| (*s).to_string()),
         )),

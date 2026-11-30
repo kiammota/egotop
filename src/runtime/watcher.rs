@@ -159,6 +159,7 @@ impl FileWatcher {
     }
 }
 
+
 fn translate_notify_event(ev: Event) -> Vec<FileWatchEvent> {
     if ev.need_rescan() {
         return vec![FileWatchEvent {
@@ -190,14 +191,36 @@ fn translate_notify_event(ev: Event) -> Vec<FileWatchEvent> {
         .collect()
 }
 
-fn is_ignored_editor_artifact(path: &Path) -> bool {
+/// Paths that must never trigger a configuration reload (editor junk, VCS, build output).
+pub fn is_ignored_watch_path(path: &Path) -> bool {
     let Some(name) = path.file_name().and_then(|s| s.to_str()) else {
         return true;
     };
-    name.starts_with(".#")
+    if name.starts_with(".#")
         || name.ends_with('~')
         || name.ends_with(".swp")
+        || name.ends_with(".swo")
         || name.ends_with(".swx")
         || name.ends_with(".tmp")
-        || name == "4913" // Vim/Neovim test probe file during atomic save checks
+        || name.ends_with(".bak")
+        || name.ends_with(".log")
+        || name == "4913" // Vim/Neovim probe during atomic save checks
+        || name == "Cargo.lock"
+        || name == "target"
+    {
+        return true;
+    }
+    for comp in path.components() {
+        let Some(c) = comp.as_os_str().to_str() else {
+            continue;
+        };
+        if c == ".git" || c == "target" || c == "node_modules" {
+            return true;
+        }
+    }
+    false
+}
+
+fn is_ignored_editor_artifact(path: &Path) -> bool {
+    is_ignored_watch_path(path)
 }

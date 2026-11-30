@@ -145,3 +145,8 @@ Live preview is active whenever the OS file watcher is enabled (the default for 
 - True incremental AST patching is not performed; each candidate is a full re-evaluation of the entrypoint. Debouncing and the incomplete-source short-circuit keep this responsive for normal editing.
 - Errors reported while the buffer is incomplete are intentionally non-blocking; they disappear once the source becomes complete and valid.
 - Very large configuration files or heavy Lua modules loaded from the entrypoint still pay the full evaluation cost on every successful change.
+
+
+## Automatic filesystem reload
+
+After debounced filesystem events on watched configuration roots (`egotop.lua`, `themes/`, `animations/`, `layouts/`, `effects/`, `fonts/`, `panels/`), the runtime invokes the same full `reload_all()` path used by `:reload`. Editor swap files, `.git/`, and `target/` are ignored. Failed automatic reloads preserve LastKnownGood and keep the watcher active.
