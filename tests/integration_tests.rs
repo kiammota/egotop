@@ -102,7 +102,11 @@ fn config_rejects_invalid_lua_and_out_of_range_values() {
 
     std::fs::write(&path, "egotop.config({ broken = \n").unwrap();
     let err = load_from_path(&path).unwrap_err();
-    assert!(err.to_string().contains("Lua"));
+    assert!(
+        err.to_string().contains("INCOMPLETE")
+            || err.to_string().contains("Lua")
+            || err.to_string().contains("SYNTAX")
+    );
 
     let _ = std::fs::remove_file(&path);
 }
@@ -1947,7 +1951,7 @@ egotop.theme({ name = "bamboo" })
     let mut active_transition = TransitionPlayer::new("none", &active_anims, 0);
 
     // 2. Invalid Lua syntax preserves LastKnownGood
-    let broken_syntax = "egotop.config({ name = ";  // unclosed
+    let broken_syntax = "egotop.config({ name = "; // unclosed
     std::fs::write(&paths.config_path, broken_syntax).unwrap();
     let commit = runtime.reload_all();
     assert!(commit.had_errors);
@@ -2517,13 +2521,19 @@ text = "Hello EgoTop"
     );
     assert!(reject.is_err(), "TOML ApplicationConfig must be rejected");
     let diags = reject.err().unwrap();
-    assert!(diags.iter().any(|d| d.code == "E1001" && d.message.contains("Lua")));
+    assert!(
+        diags
+            .iter()
+            .any(|d| d.code == "E1001" && d.message.contains("Lua"))
+    );
 
     // Build an equivalent Config programmatically for the remainder of the test
     // (animation state preservation does not depend on the TOML parser).
     let mut parsed_cfg = Config::default();
     // Minimal containers matching the old TOML fixture intent
-    use egotop::ui::container::{ContainerConfig, ComponentKind, ComponentCategory, ComponentContent};
+    use egotop::ui::container::{
+        ComponentCategory, ComponentContent, ComponentKind, ContainerConfig,
+    };
     parsed_cfg.ui.containers = vec![
         ContainerConfig {
             name: "hdr".into(),
@@ -2560,7 +2570,9 @@ text = "Hello EgoTop"
     if let Some(egotop::ui::components::ComponentAnimState::Spinner(s1)) = anim_store.get("spin") {
         let idx_1 = s1.frame_idx;
         anim_store.update_all(0.25, &layout, &parsed_cfg, &catalog);
-        if let Some(egotop::ui::components::ComponentAnimState::Spinner(s2)) = anim_store.get("spin") {
+        if let Some(egotop::ui::components::ComponentAnimState::Spinner(s2)) =
+            anim_store.get("spin")
+        {
             assert_ne!(idx_1, s2.frame_idx, "spinner frame index should advance");
         }
     }

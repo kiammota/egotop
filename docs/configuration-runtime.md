@@ -65,7 +65,7 @@ Supports reverse dependency traversal (`dependents_of`) and cycle detection (`de
 
 ### 5. Three-Stage Parsing & Validation Pipeline (`src/runtime/pipeline.rs`)
 Each stage emits structured `Diagnostic` values independently:
-1. **`parse_resource`**: Parses UTF-8 text via `toml::from_str` / FLF parser and builds typed `ParsedPayload`, mapping `toml::de::Error::span()` byte offsets to exact 1-based `(line, column)`.
+1. **`parse_resource`**: For Lua application config (`egotop.lua`) a two-phase check is used. First a compile-only classification (`classify_lua_source`) distinguishes **incomplete** source (while typing: unclosed functions, tables, strings, blocks) from definite **syntax** errors. Incomplete source is never executed and produces diagnostic `E1010`; the last known-good configuration stays active. Complete source is then fully evaluated with the egotop Lua API; runtime errors become `E1003`. Theme / animation / layout / font resources use the appropriate parser (Lua, TOML, or FLF) and map offsets to exact 1-based `(line, column)` where available.
 2. **`validate_schema`**: Checks allowed fields (catching unknown keys as `E1002`), value ranges, and schema versions (`E1005`).
 3. **`validate_semantics`**: Cross-checks color specs (`E1004`), border characters, theme/animation/font references (`E1006`), keyframe bounds (`E1007`), safe relative animation assets (`E1008`), and circular dependencies (`E1009`).
 
@@ -116,3 +116,32 @@ Applies only the dirty subsystems reported in `RuntimeCommit` via focused manage
 ### Registering New Validators
 1. Add structural checks inside `validate_schema` (`check_unknown_fields` / range checks) for new TOML keys or limits, returning `E1002`/`E1005`.
 2. Add cross-resource or domain checks inside `validate_semantics` using `ValidationContext` (`themes`, `animations`, `fonts`, `registry`), emitting structured `Diagnostic` entries with exact `with_location`, `with_field`, and `with_expected_actual`.
+
+---
+
+## Live Lua configuration preview
+
+Egotop watches `egotop.lua` (and related Lua resources) continuously. Edits are debounced (default 120 ms) so rapid keystrokes and atomic editor saves (write-temp → rename) collapse into a single candidate evaluation.
+
+### How incomplete code is handled
+
+While a function, table, conditional, or string is still being typed, the Lua source is **incomplete**. The runtime performs a compile-only check via `mlua`/`lua_load` and never executes the chunk. Diagnostic `E1010` is recorded; the previously validated visual state (containers, background, canvas, mosaic, animations) remains unchanged. Once the construct is closed and the source compiles, a full transactional evaluation runs.
+
+### Transactional apply
+
+1. Build a candidate `Config` from the Lua API calls.
+2. Run schema and semantic validation.
+3. On success, commit a new generation of `LastKnownGoodState` and apply only the dirty subsystems (theme, layout, background, animation definitions, etc.).
+4. On any failure (incomplete, syntax, runtime, schema, semantic), discard the candidate; the active terminal interface is left untouched.
+
+Animations and unrelated runtime state are preserved across successful partial updates whenever the corresponding definitions did not change.
+
+### Enabling / disabling
+
+Live preview is active whenever the OS file watcher is enabled (the default for a normal interactive session). It can be forced with a full `:reload` or by restarting Egotop. There is no separate per-file toggle; the same pipeline serves both live edits and explicit reloads.
+
+### Limitations
+
+- True incremental AST patching is not performed; each candidate is a full re-evaluation of the entrypoint. Debouncing and the incomplete-source short-circuit keep this responsive for normal editing.
+- Errors reported while the buffer is incomplete are intentionally non-blocking; they disappear once the source becomes complete and valid.
+- Very large configuration files or heavy Lua modules loaded from the entrypoint still pay the full evaluation cost on every successful change.

@@ -22,6 +22,96 @@ pub use effects::{LuaCanvasInstance, LuaEffectAdapter, LuaEffectSpec};
 pub use fonts::{list_lua_fonts, load_lua_font};
 pub use serializer::serialize_config_to_lua;
 
+/// Outcome of a lightweight Lua parse/compile check used by the live preview pipeline.
+/// Distinguishes incomplete source (while the user is still typing) from hard syntax
+/// errors so the runtime can keep the last known-good interface without executing
+/// partial chunks.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum LuaParseOutcome {
+    /// Source is syntactically incomplete (e.g. unclosed function, table, or string).
+    /// Must not be executed.
+    Incomplete {
+        message: String,
+        line: Option<u32>,
+        column: Option<u32>,
+    },
+    /// Source has a definite syntax error that is not merely incompleteness.
+    SyntaxError {
+        message: String,
+        line: Option<u32>,
+        column: Option<u32>,
+    },
+    /// Source compiles successfully (runtime validation still required).
+    Ok,
+}
+
+fn is_incomplete_lua_message(msg: &str) -> bool {
+    let lower = msg.to_ascii_lowercase();
+    lower.contains("near '<eof>'")
+        || lower.contains("near <eof>")
+        || lower.contains("unexpected end of data")
+        || lower.contains("unexpected end of file")
+        || lower.contains("unfinished string")
+        || lower.contains("unfinished long string")
+        || lower.contains("unfinished long comment")
+        || lower.contains("unfinished comment")
+        || (lower.contains("<eof>")
+            && (lower.contains("expected")
+                || lower.contains("unexpected symbol")
+                || lower.contains("syntax error")))
+}
+
+/// Best-effort extraction of 1-based line/column from a Lua / mlua error message.
+fn extract_lua_location(msg: &str) -> (Option<u32>, Option<u32>) {
+    // Common forms:
+    //   [string "egotop.lua"]:12: message
+    //   egotop.lua:12:34: message
+    //   stdin:5: message
+    for part in msg.split(|c: char| c == ':' || c == ']') {
+        let trimmed = part
+            .trim()
+            .trim_start_matches(|c: char| c == '[' || c == '"');
+        if let Ok(n) = trimmed.parse::<u32>() {
+            // Heuristic: first pure number after a path-like token is the line.
+            // A following number may be the column when present.
+            let rest = msg.splitn(2, &format!(":{n}")).nth(1).unwrap_or("");
+            let col = rest
+                .trim_start_matches(':')
+                .split(|c: char| !c.is_ascii_digit())
+                .next()
+                .and_then(|s| s.parse::<u32>().ok());
+            return (Some(n), col);
+        }
+    }
+    (None, None)
+}
+
+/// Compile-only check that never executes user code. Used by the live-preview
+/// pipeline to decide whether a candidate buffer is safe to evaluate.
+pub fn classify_lua_source(code: &str, chunk_name: &str) -> LuaParseOutcome {
+    let lua = Lua::new();
+    match lua.load(code).set_name(chunk_name).into_function() {
+        Ok(_) => LuaParseOutcome::Ok,
+        Err(e) => {
+            let message = e.to_string();
+            let (line, column) = extract_lua_location(&message);
+            if is_incomplete_lua_message(&message) {
+                LuaParseOutcome::Incomplete {
+                    message,
+                    line,
+                    column,
+                }
+            } else {
+                LuaParseOutcome::SyntaxError {
+                    message,
+                    line,
+                    column,
+                }
+            }
+        }
+    }
+}
+
 #[derive(Debug, Clone)]
 pub struct LuaConfigBundle {
     pub config: Config,
@@ -111,6 +201,36 @@ pub fn load_lua_config_str(
     chunk_name: &str,
     config_root: Option<&Path>,
 ) -> Result<LuaConfigBundle, String> {
+    // Phase 1: compile-only classification. Never execute incomplete source.
+    match classify_lua_source(code, chunk_name) {
+        LuaParseOutcome::Incomplete {
+            message,
+            line,
+            column,
+        } => {
+            let loc = match (line, column) {
+                (Some(l), Some(c)) => format!(":{l}:{c}"),
+                (Some(l), None) => format!(":{l}"),
+                _ => String::new(),
+            };
+            return Err(format!("INCOMPLETE{loc}: {message}"));
+        }
+        LuaParseOutcome::SyntaxError {
+            message,
+            line,
+            column,
+        } => {
+            let loc = match (line, column) {
+                (Some(l), Some(c)) => format!(":{l}:{c}"),
+                (Some(l), None) => format!(":{l}"),
+                _ => String::new(),
+            };
+            return Err(format!("SYNTAX{loc}: {message}"));
+        }
+        LuaParseOutcome::Ok => {}
+    }
+
+    // Phase 2: full evaluation with the egotop API registered.
     let lua = Lua::new();
     configure_lua_vm(&lua, config_root).map_err(|e| format!("Lua VM init error: {e}"))?;
 
@@ -118,10 +238,16 @@ pub fn load_lua_config_str(
     api::register_egotop_api(&lua, Arc::clone(&state))
         .map_err(|e| format!("Failed to register egotop Lua API: {e}"))?;
 
-    lua.load(code)
-        .set_name(chunk_name)
-        .exec()
-        .map_err(|e| format!("Lua error in {chunk_name}: {e}"))?;
+    lua.load(code).set_name(chunk_name).exec().map_err(|e| {
+        let message = e.to_string();
+        let (line, column) = extract_lua_location(&message);
+        let loc = match (line, column) {
+            (Some(l), Some(c)) => format!(":{l}:{c}"),
+            (Some(l), None) => format!(":{l}"),
+            _ => String::new(),
+        };
+        format!("RUNTIME{loc}: Lua error in {chunk_name}: {message}")
+    })?;
 
     let mut bundle = state
         .lock()
@@ -523,5 +649,62 @@ mod tests {
         assert!(anim.last_error.is_none());
         assert!(anim.is_finished());
         assert!((anim.reveal_progress() - 1.0).abs() < 0.01);
+    }
+
+    #[test]
+    fn classify_incomplete_lua_is_not_executed() {
+        let incomplete = r#"
+            egotop.ui {
+                containers = {
+                    { name = "main",
+        "#;
+        match classify_lua_source(incomplete, "test.lua") {
+            LuaParseOutcome::Incomplete { .. } => {}
+            other => panic!("expected Incomplete, got {:?}", other),
+        }
+        // Full load must also refuse to execute.
+        let err = load_lua_config_str(incomplete, "test.lua", None).unwrap_err();
+        assert!(
+            err.starts_with("INCOMPLETE"),
+            "expected INCOMPLETE prefix, got: {err}"
+        );
+    }
+
+    #[test]
+    fn classify_syntax_error_is_distinct() {
+        let bad = "egotop.ui { this is not valid lua @@@ }";
+        match classify_lua_source(bad, "test.lua") {
+            LuaParseOutcome::SyntaxError { .. } => {}
+            other => panic!("expected SyntaxError, got {:?}", other),
+        }
+        let err = load_lua_config_str(bad, "test.lua", None).unwrap_err();
+        assert!(
+            err.starts_with("SYNTAX"),
+            "expected SYNTAX prefix, got: {err}"
+        );
+    }
+
+    #[test]
+    fn valid_lua_still_loads() {
+        let ok = builtins::DEFAULT_EGOTOP_LUA;
+        assert_eq!(classify_lua_source(ok, "egotop.lua"), LuaParseOutcome::Ok);
+        let bundle = load_lua_config_str(ok, "egotop.lua", None).unwrap();
+        assert_eq!(bundle.config.general.name, "egotop");
+    }
+
+    #[test]
+    fn incomplete_function_and_string_detected() {
+        let cases = [
+            "function foo()\n  return 1",
+            "local t = {\n  a = 1,",
+            "local s = \"hello",
+            "if true then\n  print(1)",
+        ];
+        for src in cases {
+            match classify_lua_source(src, "t.lua") {
+                LuaParseOutcome::Incomplete { .. } => {}
+                other => panic!("expected Incomplete for {src:?}, got {:?}", other),
+            }
+        }
     }
 }

@@ -199,10 +199,38 @@ fn parse_lua_resource(
                 path.parent().filter(|p| !p.as_os_str().is_empty()),
             )
             .map_err(|msg| {
+                // Categorize by the prefix emitted by load_lua_config_str so the
+                // live-preview path can treat incomplete source differently from
+                // hard syntax or runtime failures.
+                let (code, suggestion, (line, column)) = if msg.starts_with("INCOMPLETE") {
+                    (
+                        "E1010",
+                        "Finish the current Lua construct (function, table, string, or block). Live preview keeps the last valid configuration until the source is complete.",
+                        parse_prefixed_location(&msg),
+                    )
+                } else if msg.starts_with("SYNTAX") {
+                    (
+                        "E1001",
+                        "Fix the Lua syntax error. The previous valid configuration remains active.",
+                        parse_prefixed_location(&msg),
+                    )
+                } else if msg.starts_with("RUNTIME") {
+                    (
+                        "E1003",
+                        "A runtime error occurred while evaluating the configuration. Check egotop.* API calls and values.",
+                        parse_prefixed_location(&msg),
+                    )
+                } else {
+                    (
+                        "E1001",
+                        "Check Lua syntax and egotop.* API calls in egotop.lua",
+                        (Some(1), Some(1)),
+                    )
+                };
                 vec![
-                    Diagnostic::error("E1001", msg)
-                        .with_location(Some(path), Some(1), Some(1))
-                        .with_suggestion("Check Lua syntax and egotop.* API calls in egotop.lua"),
+                    Diagnostic::error(code, msg)
+                        .with_location(Some(path), line, column)
+                        .with_suggestion(suggestion),
                 ]
             })?;
             let cfg = bundle.config;
@@ -245,6 +273,29 @@ fn parse_lua_resource(
             .with_location(Some(path), Some(1), Some(1)),
         ]),
     }
+}
+
+/// Extract optional (line, column) from a prefixed error string such as
+/// "INCOMPLETE:12:3: message" or "SYNTAX:7: message".
+fn parse_prefixed_location(msg: &str) -> (Option<usize>, Option<usize>) {
+    // Strip the category prefix up to the first colon after the keyword.
+    let rest = msg
+        .strip_prefix("INCOMPLETE")
+        .or_else(|| msg.strip_prefix("SYNTAX"))
+        .or_else(|| msg.strip_prefix("RUNTIME"))
+        .unwrap_or(msg)
+        .trim_start_matches(':');
+    let mut parts = rest.splitn(3, ':');
+    let line = parts.next().and_then(|s| s.trim().parse::<usize>().ok());
+    let column = parts.next().and_then(|s| {
+        let t = s.trim();
+        if t.chars().all(|c| c.is_ascii_digit()) {
+            t.parse::<usize>().ok()
+        } else {
+            None
+        }
+    });
+    (line, column)
 }
 
 fn parse_font_resource(
