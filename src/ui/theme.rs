@@ -88,9 +88,10 @@ impl Theme {
     }
 
     pub fn border_style(&self, override_color: Option<&str>) -> Style {
-        let color = override_color
-            .map(|c| parse_color(c, self.border))
-            .unwrap_or(self.border);
+        let color = match override_color.map(str::trim) {
+            None | Some("") | Some("inherit") | Some("default") | Some("theme") => self.border,
+            Some(c) => parse_color(c, self.border),
+        };
         Style::default().fg(color).bg(self.panel_background)
     }
 }

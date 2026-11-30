@@ -3,7 +3,7 @@ use crate::system::SystemSnapshot;
 use crate::ui::fonts::{load_font, normalize_block_lines};
 use std::fs;
 use std::path::PathBuf;
-use unicode_width::UnicodeWidthStr;
+use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
 
 const LOGO_ARCH: &str = include_str!("../../assets/logos/arch.txt");
 const LOGO_HYPRLAND: &str = include_str!("../../assets/logos/hyprland.txt");
@@ -144,7 +144,9 @@ pub fn slice_marquee_lines(
     if view_width == 0 || lines.is_empty() {
         return Vec::new();
     }
-    let content_w = lines.iter().map(|l| l.chars().count()).max().unwrap_or(0);
+    // Use display width so wide Unicode glyphs do not desynchronise columns
+    // across rows of multi-line ASCII / FIGlet blocks.
+    let content_w = lines.iter().map(|l| l.width()).max().unwrap_or(0);
     if content_w == 0 {
         return Vec::new();
     }
@@ -154,12 +156,27 @@ pub fn slice_marquee_lines(
     lines
         .iter()
         .map(|line| {
-            let mut padded: Vec<char> = line.chars().collect();
-            padded.resize(cycle_w, ' ');
+            // Expand the line to display columns (wide chars occupy multiple slots).
+            let mut cols: Vec<char> = Vec::with_capacity(cycle_w);
+            for ch in line.chars() {
+                let w = ch.width().unwrap_or(1).max(1);
+                cols.push(ch);
+                for _ in 1..w {
+                    cols.push('\0'); // placeholder for extra display columns
+                }
+            }
+            while cols.len() < cycle_w {
+                cols.push(' ');
+            }
             let mut out = String::with_capacity(view_width);
-            for col in 0..view_width {
+            let mut col = 0usize;
+            while col < view_width {
                 let idx = (start + col) % cycle_w;
-                out.push(padded[idx]);
+                let ch = cols[idx];
+                if ch != '\0' {
+                    out.push(ch);
+                }
+                col += 1;
             }
             out
         })

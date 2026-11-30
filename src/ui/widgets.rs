@@ -46,9 +46,12 @@ impl<'a> RenderContext<'a> {
     }
 
     pub fn border_style(&self, override_color: Option<&str>) -> Style {
-        let color = override_color
-            .map(|c| parse_color(c, self.theme.border))
-            .unwrap_or(self.theme.border);
+        let color = match override_color.map(str::trim) {
+            None | Some("") | Some("inherit") | Some("default") | Some("theme") => {
+                self.theme.border
+            }
+            Some(c) => parse_color(c, self.theme.border),
+        };
         Style::default().fg(color).bg(self.theme.panel_background)
     }
 }
@@ -314,7 +317,7 @@ pub fn render_gradient_bg_with_opacity(
     }
 }
 
-pub(crate) fn render_border_block_to_buf(
+pub fn render_border_block_to_buf(
     buf: &mut Buffer,
     area: Rect,
     border: &ContainerBorderConfig,
@@ -322,11 +325,12 @@ pub(crate) fn render_border_block_to_buf(
     clear_if_opaque: bool,
     ctx: &RenderContext,
 ) {
-    let border_color = border
-        .color
-        .as_deref()
-        .map(|c| parse_color(c, ctx.theme.border))
-        .unwrap_or(ctx.theme.border);
+    // Explicit override only when a concrete color is set. Empty/"inherit"/"none"
+    // must resolve from the active colorscheme so theme switches update all borders.
+    let border_color = match border.color.as_deref().map(str::trim) {
+        None | Some("") | Some("inherit") | Some("default") | Some("theme") => ctx.theme.border,
+        Some(c) => parse_color(c, ctx.theme.border),
+    };
     let border_chars_owned;
     let border_set = if let Some(explicit_style) = border.style {
         border_chars_owned = BorderChars::from_style(explicit_style);
@@ -543,6 +547,7 @@ fn render_text_to_canvas(
         .text
         .as_deref()
         .unwrap_or(&ctx.config.general.message);
+    // Component color is an explicit override; otherwise inherit theme text.
     let fg = cont
         .color
         .as_deref()
@@ -558,15 +563,76 @@ fn render_text_to_canvas(
     if cont.background.is_some() && bg != Color::Reset {
         span_style = span_style.bg(bg);
     }
+
+    // Multi-line content (ASCII art, logos, preformatted blocks) must preserve
+    // leading/trailing spaces and relative line offsets. Trimming + per-line
+    // centering independently would crook any structured ASCII block.
+    let is_multiline = text.lines().count() > 1;
     let lines: Vec<Line> = text
         .lines()
         .map(|l| Line::from(Span::styled(l.to_string(), span_style)))
         .collect();
     let align = to_alignment(cont.align);
-    Paragraph::new(lines)
-        .alignment(align)
-        .wrap(Wrap { trim: true })
-        .render(area, buf);
+    if is_multiline {
+        // Block-aware path: no wrap/trim so glyph columns stay aligned.
+        render_ascii_block(buf, area, &lines, align, span_style);
+    } else {
+        Paragraph::new(lines)
+            .alignment(align)
+            .wrap(Wrap { trim: true })
+            .render(area, buf);
+    }
+}
+
+/// Renders a multi-line text block while preserving the relative horizontal
+/// offsets of every line (critical for ASCII art / logos). Centering and
+/// right-alignment are applied to the *block* using the widest line's display
+/// width, never to each line independently after trimming.
+fn render_ascii_block(
+    buf: &mut Buffer,
+    area: Rect,
+    lines: &[Line],
+    align: Alignment,
+    style: Style,
+) {
+    if area.width == 0 || area.height == 0 || lines.is_empty() {
+        return;
+    }
+    let max_w = lines
+        .iter()
+        .map(|l| l.width())
+        .max()
+        .unwrap_or(0)
+        .min(area.width as usize);
+    let block_x = match align {
+        Alignment::Center => area.x + (area.width.saturating_sub(max_w as u16)) / 2,
+        Alignment::Right => area.x + area.width.saturating_sub(max_w as u16),
+        Alignment::Left => area.x,
+    };
+    for (row_idx, line) in lines.iter().enumerate() {
+        if row_idx as u16 >= area.height {
+            break;
+        }
+        let y = area.y + row_idx as u16;
+        // Reconstruct the plain string to preserve exact spaces.
+        let raw: String = line.spans.iter().map(|s| s.content.as_ref()).collect();
+        let mut col = 0usize;
+        for ch in raw.chars() {
+            let w = ch.width().unwrap_or(1).max(1);
+            if col + w > max_w {
+                break;
+            }
+            let x = block_x + col as u16;
+            if x < area.x + area.width {
+                if let Some(cell) = buf.cell_mut((x, y)) {
+                    let mut enc = [0u8; 4];
+                    cell.set_symbol(ch.encode_utf8(&mut enc));
+                    cell.set_style(style);
+                }
+            }
+            col += w;
+        }
+    }
 }
 
 fn render_separator_to_canvas(
