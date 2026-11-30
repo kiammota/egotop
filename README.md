@@ -2,7 +2,7 @@
 
 An interactive, Lua-scriptable animated terminal dashboard for Linux and macOS, written in Rust.
 
-**Supported platforms:** Linux and macOS. Windows is not currently supported.
+**Supported platforms:** Linux and macOS. 
 
 **egotop** pairs a low-level Rust terminal/layout/scheduling engine with a full **Lua 5.4 scripting architecture**: configuration, explicit component layout, importable themes, independent intro/background/canvas animation slots, ASCII fonts, and programmable multi-scene animations live in clean Lua modules under `~/.config/egotop/`.
 
@@ -10,7 +10,6 @@ An interactive, Lua-scriptable animated terminal dashboard for Linux and macOS, 
 
 ## Demonstration
 
-- Demonstration video: [`assets/demo.mp4`](assets/demo.mp4)
 - ![egotop terminal dashboard](assets/screenshot.png)
 
 ---
@@ -67,7 +66,6 @@ egotop --print-default-config
 
 - [**Complete Lua API Reference**](docs/LUA_API.md) — `egotop.*` API, module contracts, animation lifecycle, fonts, effects, containers, and examples
 - [CLI Reference](docs/cli.md)
-- [Keybindings](docs/keybindings.md)
 - [Command-line & Autocomplete](docs/command-line.md)
 
 ---
