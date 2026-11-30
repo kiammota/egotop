@@ -40,11 +40,10 @@ pub fn load_or_create(custom_path: Option<&Path>) -> Result<ConfigLoadResult, Co
                 source,
             })?;
         }
-        // Only Lua configuration is supported.
         if path.extension().and_then(|e| e.to_str()) != Some("lua") {
             return Err(ConfigError::Parse {
                 path: path.clone(),
-                message: "TOML configuration is no longer supported. Use a .lua configuration file (egotop.lua).".to_string(),
+                message: "Configuration must be a Lua file (.lua), such as egotop.lua.".to_string(),
             });
         }
         fs::write(&path, crate::lua::builtins::DEFAULT_EGOTOP_LUA).map_err(|source| {
@@ -68,8 +67,7 @@ pub fn load_from_path(path: &Path) -> Result<Config, ConfigError> {
     if path.extension().and_then(|e| e.to_str()) != Some("lua") {
         return Err(ConfigError::Parse {
             path: path.to_path_buf(),
-            message: "TOML configuration is no longer supported. Use a .lua configuration file."
-                .to_string(),
+            message: "Configuration must be a Lua file (.lua).".to_string(),
         });
     }
 
@@ -86,7 +84,7 @@ pub fn save_config_to_path(path: &Path, config: &Config) -> Result<(), ConfigErr
     if path.extension().and_then(|e| e.to_str()) != Some("lua") {
         return Err(ConfigError::Parse {
             path: path.to_path_buf(),
-            message: "TOML configuration is no longer supported. Save as a .lua file.".to_string(),
+            message: "Configuration must be saved as a Lua file (.lua).".to_string(),
         });
     }
     if let Some(parent) = path.parent()
@@ -170,13 +168,10 @@ pub fn load_layout_names() -> Vec<String> {
     if let Ok(entries) = fs::read_dir(&dir) {
         for entry in entries.flatten() {
             let path = entry.path();
-            // Layouts may still use TOML or Lua; collect both for autocomplete.
-            if let Some(ext) = path.extension().and_then(|e| e.to_str()) {
-                if (ext == "toml" || ext == "lua")
-                    && let Some(stem) = path.file_stem().and_then(|s| s.to_str())
-                {
-                    names.push(stem.to_string());
-                }
+            if path.extension().and_then(|e| e.to_str()) == Some("lua")
+                && let Some(stem) = path.file_stem().and_then(|s| s.to_str())
+            {
+                names.push(stem.to_string());
             }
         }
     }

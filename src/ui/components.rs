@@ -5,9 +5,11 @@ use crate::animation::{
 };
 use crate::config::{BackgroundConfig, Config};
 use crate::lua::LuaCanvasInstance;
+use crate::ui::canvas::{AnimationNode, AnimationNodeKind, Canvas, CanvasNode, TextAlignment};
 use crate::ui::container::{ComponentAnimationConfig, ComponentKind, ContainerConfig};
 use crate::ui::layout::ComputedLayout;
 use crate::ui::theme::{Theme, parse_color};
+use crate::ui::widgets::RenderContext;
 use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
 use ratatui::style::{Color, Modifier, Style};
@@ -124,18 +126,25 @@ impl ComponentAnimationStore {
         config: &Config,
         _catalog: &AnimationCatalog,
     ) {
-        let active: std::collections::HashSet<&str> = layout
-            .containers
-            .iter()
-            .map(|placed| placed.name.as_str())
-            .collect();
+        let mut active_containers: HashSet<String> = HashSet::new();
+        let mut active_state_keys: HashSet<String> = HashSet::new();
+        for placed in &layout.containers {
+            active_containers.insert(placed.name.clone());
+            active_state_keys.insert(placed.name.clone());
+            for (idx, node) in placed.config.canvas.nodes().iter().enumerate() {
+                if node.is_animation() {
+                    active_state_keys.insert(Canvas::node_state_key(&placed.name, idx));
+                }
+            }
+        }
         // Runtime state belongs to active instances. Unstarted/hidden containers allocate
-        // nothing, and stopping one releases its canvas and callback state.
-        self.states.retain(|name, _| active.contains(name.as_str()));
+        // nothing, and stopping one releases its canvas, node animations, and callback state.
+        self.states
+            .retain(|name, _| active_state_keys.contains(name));
         self.canvas_overlays
-            .retain(|name, _| active.contains(name.as_str()));
+            .retain(|name, _| active_containers.contains(name));
         self.paused_canvases
-            .retain(|name| active.contains(name.as_str()));
+            .retain(|name| active_containers.contains(name));
 
         for placed in &layout.containers {
             let cont = &placed.config;
@@ -172,6 +181,26 @@ impl ComponentAnimationStore {
                     dt_secs,
                     theme,
                 );
+            }
+
+            if !cont.canvas.is_empty() {
+                let local_area = Rect::new(0, 0, w, h);
+                let allocations = cont.canvas.compute_allocations(local_area);
+                let canvas_paused = self.paused_canvases.contains(&cont.name);
+                for alloc in allocations {
+                    let Some(CanvasNode::Animation(anim_node)) = cont.canvas.nodes().get(alloc.index)
+                    else {
+                        continue;
+                    };
+                    if canvas_paused {
+                        continue;
+                    }
+                    let state_key = Canvas::node_state_key(&cont.name, alloc.index);
+                    let nw = alloc.rect.width.max(1);
+                    let nh = alloc.rect.height.max(1);
+                    self.update_animation_node(&state_key, &cont.name, anim_node, nw, nh, dt_secs, config);
+                }
+                continue;
             }
 
             if cont.inline_lua.is_some() || cont.kind == ComponentKind::Canvas {
@@ -394,6 +423,237 @@ impl ComponentAnimationStore {
                     }
                 }
                 _ => {}
+            }
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn update_animation_node(
+        &mut self,
+        state_key: &str,
+        owner_name: &str,
+        node: &AnimationNode,
+        w: u16,
+        h: u16,
+        dt_secs: f32,
+        config: &Config,
+    ) {
+        let speed = node.speed.clamp(0.05, 20.0);
+        match node.kind {
+            AnimationNodeKind::Spinner => {
+                let fps = node.fps.unwrap_or(10).clamp(1, 120) as f32;
+                let frames = spinner_frames(node.style.as_deref());
+                let entry = self.states.entry(state_key.to_string()).or_insert_with(|| {
+                    ComponentAnimState::Spinner(SpinnerState {
+                        elapsed_secs: 0.0,
+                        frame_idx: 0,
+                    })
+                });
+                if !matches!(entry, ComponentAnimState::Spinner(_)) {
+                    *entry = ComponentAnimState::Spinner(SpinnerState {
+                        elapsed_secs: 0.0,
+                        frame_idx: 0,
+                    });
+                }
+                if let ComponentAnimState::Spinner(st) = entry {
+                    st.elapsed_secs += dt_secs * speed;
+                    let step = 1.0 / fps;
+                    while st.elapsed_secs >= step {
+                        st.elapsed_secs -= step;
+                        st.frame_idx = (st.frame_idx + 1) % frames.len();
+                    }
+                }
+            }
+            AnimationNodeKind::Typewriter => {
+                let entry = self.states.entry(state_key.to_string()).or_insert_with(|| {
+                    ComponentAnimState::Typewriter(TypewriterState {
+                        elapsed_secs: 0.0,
+                        progress: 0.0,
+                    })
+                });
+                if !matches!(entry, ComponentAnimState::Typewriter(_)) {
+                    *entry = ComponentAnimState::Typewriter(TypewriterState {
+                        elapsed_secs: 0.0,
+                        progress: 0.0,
+                    });
+                }
+                if let ComponentAnimState::Typewriter(st) = entry {
+                    let text_len = node
+                        .text
+                        .as_deref()
+                        .unwrap_or("EgoTop")
+                        .chars()
+                        .count()
+                        .max(1);
+                    let fps_factor = node.fps.map(|f| (f as f32) / 14.0).unwrap_or(1.0);
+                    let duration = (text_len as f32 / (14.0 * speed * fps_factor)).max(0.2);
+                    st.elapsed_secs += dt_secs;
+                    if node.loop_anim {
+                        let cycle = duration + 1.0;
+                        let t = st.elapsed_secs % cycle;
+                        st.progress = (t / duration).clamp(0.0, 1.0);
+                    } else {
+                        st.progress = (st.elapsed_secs / duration).clamp(0.0, 1.0);
+                    }
+                }
+            }
+            AnimationNodeKind::Frames => {
+                let fps = node.fps.unwrap_or(8).clamp(1, 120) as f32;
+                let frame_count = if node.frames.is_empty() {
+                    4
+                } else {
+                    node.frames.len()
+                };
+                let entry = self.states.entry(state_key.to_string()).or_insert_with(|| {
+                    ComponentAnimState::Frames(FramesState {
+                        elapsed_secs: 0.0,
+                        frame_idx: 0,
+                    })
+                });
+                if !matches!(entry, ComponentAnimState::Frames(_)) {
+                    *entry = ComponentAnimState::Frames(FramesState {
+                        elapsed_secs: 0.0,
+                        frame_idx: 0,
+                    });
+                }
+                if let ComponentAnimState::Frames(st) = entry {
+                    st.elapsed_secs += dt_secs * speed;
+                    let step = 1.0 / fps;
+                    while st.elapsed_secs >= step {
+                        st.elapsed_secs -= step;
+                        if node.loop_anim {
+                            st.frame_idx = (st.frame_idx + 1) % frame_count;
+                        } else if st.frame_idx + 1 < frame_count {
+                            st.frame_idx += 1;
+                        }
+                    }
+                }
+            }
+            AnimationNodeKind::Matrix => {
+                let anim_cfg = ComponentAnimationConfig {
+                    fps: node.fps,
+                    speed,
+                    loop_anim: node.loop_anim,
+                    style: node.style.clone(),
+                    charset: None,
+                    density: node.density,
+                };
+                let bg_cfg = component_matrix_bg_config(config, &anim_cfg);
+                let entry = self.states.entry(state_key.to_string()).or_insert_with(|| {
+                    let mut eff = MatrixEffect::new();
+                    eff.resize(w, h, &bg_cfg);
+                    ComponentAnimState::Matrix(MatrixComponentState {
+                        effect: eff,
+                        width: w,
+                        height: h,
+                    })
+                });
+                if let ComponentAnimState::Matrix(st) = entry {
+                    if st.width != w || st.height != h {
+                        st.effect.resize(w, h, &bg_cfg);
+                        st.width = w;
+                        st.height = h;
+                    }
+                    st.effect.update(dt_secs, &bg_cfg);
+                }
+            }
+            AnimationNodeKind::Particles => {
+                let anim_cfg = ComponentAnimationConfig {
+                    fps: node.fps,
+                    speed,
+                    loop_anim: node.loop_anim,
+                    style: node.style.clone(),
+                    charset: None,
+                    density: node.density,
+                };
+                let bg_cfg = component_particles_bg_config(config, &anim_cfg);
+                let entry = self.states.entry(state_key.to_string()).or_insert_with(|| {
+                    let mut eff = ParticlesEffect::new();
+                    eff.resize(w, h, &bg_cfg);
+                    ComponentAnimState::Particles(ParticlesComponentState {
+                        effect: eff,
+                        width: w,
+                        height: h,
+                    })
+                });
+                if let ComponentAnimState::Particles(st) = entry {
+                    if st.width != w || st.height != h {
+                        st.effect.resize(w, h, &bg_cfg);
+                        st.width = w;
+                        st.height = h;
+                    }
+                    st.effect.update(dt_secs, &bg_cfg);
+                }
+            }
+            AnimationNodeKind::AsciiObject => {
+                let fps = node.fps.unwrap_or(30).clamp(1, 120);
+                let entry = self.states.entry(state_key.to_string()).or_insert_with(|| {
+                    ComponentAnimState::AsciiObject(AsciiObjectState {
+                        clock: TimelineClock::new(
+                            2400,
+                            crate::animation::LoopConfig::default(),
+                            speed,
+                            fps,
+                        ),
+                        phase: 0.0,
+                    })
+                });
+                if let ComponentAnimState::AsciiObject(st) = entry {
+                    st.clock.advance(dt_secs);
+                    st.phase = (st.clock.cycle_elapsed_secs / st.clock.duration_secs.max(0.01))
+                        .clamp(0.0, 1.0);
+                }
+            }
+            AnimationNodeKind::Script => {
+                let fps = node
+                    .fps
+                    .unwrap_or(config.general.animation_fps)
+                    .clamp(1, 60);
+                let density = node.density.unwrap_or(0.65);
+                let theme = Theme::from_config(&config.theme);
+                let script_key = node
+                    .script
+                    .as_deref()
+                    .or(node.style.as_deref())
+                    .unwrap_or("delorean")
+                    .to_string();
+                let needs_recreate = match self.states.get(state_key) {
+                    Some(ComponentAnimState::LuaCanvas(st)) => st.script_key != script_key,
+                    _ => true,
+                };
+                if needs_recreate {
+                    let mut instance = LuaCanvasInstance::from_script_name_named(
+                        owner_name,
+                        state_key,
+                        &script_key,
+                        w,
+                        h,
+                        fps,
+                        speed,
+                        density,
+                        theme,
+                    );
+                    instance.update(dt_secs, speed);
+                    self.states.insert(
+                        state_key.to_string(),
+                        ComponentAnimState::LuaCanvas(LuaCanvasState {
+                            instance,
+                            script_key,
+                            width: w,
+                            height: h,
+                        }),
+                    );
+                } else if let Some(ComponentAnimState::LuaCanvas(st)) =
+                    self.states.get_mut(state_key)
+                {
+                    st.instance.set_theme(theme);
+                    if st.width != w || st.height != h {
+                        st.instance.resize(w, h);
+                        st.width = w;
+                        st.height = h;
+                    }
+                    st.instance.update(dt_secs, speed);
+                }
             }
         }
     }
@@ -740,6 +1000,211 @@ pub fn render_animated_to_canvas(
             rasterize_contour(&contour, &params, local, buf);
         }
         _ => {}
+    }
+}
+
+
+/// Renders a single `AnimationNode` strictly within its Canvas-allocated local `Rect`,
+/// reusing the existing animation engine state stored under `state_key`.
+pub fn render_animation_node_in_allocation(
+    buf: &mut Buffer,
+    local: Rect,
+    node: &AnimationNode,
+    state_key: &str,
+    store: &ComponentAnimationStore,
+    ctx: &RenderContext,
+) {
+    if local.width == 0 || local.height == 0 {
+        return;
+    }
+
+    let theme = ctx.theme;
+    let config = ctx.config;
+    let fg = node
+        .color
+        .as_deref()
+        .map(|c| parse_color(c, theme.primary))
+        .unwrap_or(theme.primary);
+    let effective_align = node.layout.align.unwrap_or(node.alignment);
+
+    match node.kind {
+        AnimationNodeKind::Spinner => {
+            let custom_style = node.style.as_deref();
+            let glyph_owned: String;
+            let glyph = if custom_style == Some("none") {
+                ""
+            } else if custom_style == Some("activity") {
+                let frames = ["▁", "▂", "▃", "▄", "▅", "▆", "▇", "█", "▇", "▆", "▅", "▄"];
+                let idx = match store.get(state_key) {
+                    Some(ComponentAnimState::Spinner(st)) => st.frame_idx % frames.len(),
+                    _ => 0,
+                };
+                glyph_owned = frames[idx].to_string();
+                &glyph_owned
+            } else {
+                let frames = spinner_frames(custom_style);
+                let idx = match store.get(state_key) {
+                    Some(ComponentAnimState::Spinner(st)) => st.frame_idx % frames.len(),
+                    _ => 0,
+                };
+                frames[idx]
+            };
+            let label = node.text.as_deref().unwrap_or("");
+            let line = if glyph.is_empty() {
+                label.to_string()
+            } else if label.is_empty() {
+                glyph.to_string()
+            } else {
+                format!("{glyph} {label}")
+            };
+            let line_w = unicode_width::UnicodeWidthStr::width(line.as_str()) as u16;
+            let x = match effective_align {
+                TextAlignment::Center => local.width.saturating_sub(line_w) / 2,
+                TextAlignment::Right => local.width.saturating_sub(line_w),
+                TextAlignment::Left | TextAlignment::Justify => 0,
+            };
+            let y = local.height / 2;
+            buf.set_stringn(
+                local.x.saturating_add(x),
+                local.y.saturating_add(y),
+                &line,
+                local.width.saturating_sub(x) as usize,
+                Style::default().fg(fg).add_modifier(Modifier::BOLD),
+            );
+        }
+        AnimationNodeKind::Typewriter => {
+            let text = node.text.as_deref().unwrap_or("EgoTop");
+            let (progress, elapsed_secs) = match store.get(state_key) {
+                Some(ComponentAnimState::Typewriter(st)) => (st.progress, st.elapsed_secs),
+                _ => (1.0, 0.0),
+            };
+            let palette = [fg, theme.accent];
+            let params = TextRenderParams {
+                text,
+                effect: TextEffectKind::Typewriter,
+                direction: TextDirection::Left,
+                center_x: (local.width as f32) * 0.5,
+                center_y: (local.height as f32) * 0.5,
+                progress,
+                elapsed_secs,
+                speed: node.speed.max(0.1),
+                intensity: 1.0,
+                opacity: 1.0,
+                base_color: fg,
+                palette: &palette,
+                bg_fallback: Color::Reset,
+                charset: "",
+            };
+            let cells = evaluate_text_cells(&params, local);
+            for cell in cells {
+                if cell.x >= local.x
+                    && cell.x < local.right()
+                    && cell.y >= local.y
+                    && cell.y < local.bottom()
+                    && let Some(target) = buf.cell_mut((cell.x, cell.y))
+                {
+                    target.set_char(cell.ch);
+                    target.set_fg(cell.fg);
+                }
+            }
+        }
+        AnimationNodeKind::Frames => {
+            let fallback_frames = ["[●  ]", "[ ● ]", "[  ●]", "[ ● ]"];
+            let raw_frame = if node.frames.is_empty() {
+                let idx = match store.get(state_key) {
+                    Some(ComponentAnimState::Frames(st)) => st.frame_idx % fallback_frames.len(),
+                    _ => 0,
+                };
+                fallback_frames[idx]
+            } else {
+                let idx = match store.get(state_key) {
+                    Some(ComponentAnimState::Frames(st)) => st.frame_idx % node.frames.len(),
+                    _ => 0,
+                };
+                node.frames[idx].as_str()
+            };
+            for (row, line) in raw_frame.lines().take(local.height as usize).enumerate() {
+                let line_w = unicode_width::UnicodeWidthStr::width(line) as u16;
+                let x = match effective_align {
+                    TextAlignment::Center => local.width.saturating_sub(line_w) / 2,
+                    TextAlignment::Right => local.width.saturating_sub(line_w),
+                    TextAlignment::Left | TextAlignment::Justify => 0,
+                };
+                buf.set_stringn(
+                    local.x.saturating_add(x),
+                    local.y.saturating_add(row as u16),
+                    line,
+                    local.width.saturating_sub(x) as usize,
+                    Style::default().fg(fg),
+                );
+            }
+        }
+        AnimationNodeKind::Matrix => {
+            let anim_cfg = ComponentAnimationConfig {
+                fps: node.fps,
+                speed: node.speed,
+                loop_anim: node.loop_anim,
+                style: node.style.clone(),
+                charset: None,
+                density: node.density,
+            };
+            let bg_cfg = component_matrix_bg_config(config, &anim_cfg);
+            if let Some(ComponentAnimState::Matrix(st)) = store.get(state_key) {
+                st.effect.render(buf, local, &bg_cfg, theme);
+            }
+        }
+        AnimationNodeKind::Particles => {
+            let anim_cfg = ComponentAnimationConfig {
+                fps: node.fps,
+                speed: node.speed,
+                loop_anim: node.loop_anim,
+                style: node.style.clone(),
+                charset: None,
+                density: node.density,
+            };
+            let bg_cfg = component_particles_bg_config(config, &anim_cfg);
+            if let Some(ComponentAnimState::Particles(st)) = store.get(state_key) {
+                st.effect.render(buf, local, &bg_cfg, theme);
+            }
+        }
+        AnimationNodeKind::AsciiObject => {
+            let phase = match store.get(state_key) {
+                Some(ComponentAnimState::AsciiObject(st)) => st.phase,
+                _ => 0.0,
+            };
+            let (primitive, sides) = match node.style.as_deref() {
+                Some("circle") => (ShapePrimitive::Circle, 16),
+                Some("square") => (ShapePrimitive::Square, 4),
+                Some("triangle") => (ShapePrimitive::Triangle, 3),
+                _ => (ShapePrimitive::Polygon, 6),
+            };
+            let spec = ShapeSpec::from_primitive(primitive, sides, Vec::new());
+            let contour = spec.normalized_contour();
+            let params = ShapeDrawParams {
+                center_x: (local.width as f32) * 0.5,
+                center_y: (local.height as f32) * 0.5,
+                half_w: (local.width as f32 * 0.35).max(1.0),
+                half_h: (local.height as f32 * 0.35).max(1.0),
+                rotation_deg: phase * 360.0,
+                scale: 0.85 + 0.15 * (phase * std::f32::consts::TAU).sin(),
+                stroke: true,
+                fill: false,
+                closed: spec.closed,
+                stroke_color: fg,
+                fill_color: fg,
+                opacity: 1.0,
+                renderer: GeometryRenderer::Braille,
+                stroke_char: '✦',
+                fill_char: '·',
+                truecolor: true,
+            };
+            rasterize_contour(&contour, &params, local, buf);
+        }
+        AnimationNodeKind::Script => {
+            if let Some(ComponentAnimState::LuaCanvas(st)) = store.get(state_key) {
+                st.instance.render(buf, local, theme);
+            }
+        }
     }
 }
 

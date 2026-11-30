@@ -7,27 +7,26 @@ Egotop resolves the configuration root from the platform configuration directory
 ```text
 ~/.config/egotop/
 ├── egotop.lua
-├── themes/       # Lua or TOML theme resources
-├── animations/   # Lua intro/canvas scripts and TOML animation packages
+├── themes/       # Lua theme modules (*.lua)
+├── animations/   # Lua intro and animation modules (*.lua)
 ├── effects/      # Lua background effect modules
 ├── fonts/        # Lua font modules and custom FIGlet .flf files
-├── layouts/      # TOML layout presets
+├── layouts/      # Lua layout modules (*.lua)
 └── panels/       # user Lua panel modules/packages
 ```
 
-The default main file is `egotop.lua`. A custom file path can be supplied with `--config PATH`, but the application configuration loader requires a `.lua` extension. TOML is used only for specific resource/package formats such as declarative animation packages and layout presets; TOML is not supported as the main application configuration.
+The default main file is `egotop.lua`. A custom file path can be supplied with `--config PATH`, and the configuration loader strictly requires a `.lua` extension. Lua is the only configuration and resource scripting format (alongside `.flf` FIGlet font files).
 
 ## Resource formats
 
 | Resource | Built-in location | User location / format |
 | --- | --- | --- |
 | Main app config | `lua/egotop.lua` embedded default | `egotop.lua`, Lua. |
-| Themes | `lua/themes/*.lua` | `themes/*.lua` or `themes/*.toml`. |
+| Themes | `lua/themes/*.lua` | `themes/*.lua`. |
 | Lua intro modules | `lua/animations/*.lua` | `animations/*.lua`; module declares `type = "intro"`. |
 | Lua background effects | `lua/effects/*.lua` | `effects/*.lua`; module declares `type = "background"`. |
 | Lua container Canvas scripts | Bundled Lua modules with `type = "canvas"` | Lua scripts under supported animation/effect resource roots; module declares `type = "canvas"`. |
-| Declarative animation packages | `assets/animations/` | Animation resource directory; TOML package manifest. |
-| Layout presets | No separate embedded Lua layout catalog is required for the default UI | `layouts/*.toml`; schema is parsed into a flat layout preset. |
+| Layout presets | `lua/egotop.lua` | `layouts/*.lua`. |
 | Fonts | `lua/fonts/*.lua` and native built-ins | `fonts/*.lua` modules and `fonts/*.flf` FIGlet files. |
 | Panels | `lua/panels/*.lua` | `panels/` is watched and included in Lua package lookup where configured. |
 

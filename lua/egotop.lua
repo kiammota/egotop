@@ -1,4 +1,4 @@
--- Default dashboard — entirely defined in Lua. Rust only supplies metrics + canvas primitives.
+-- Default dashboard — Lua-only configuration using the native node-based Canvas architecture.
 local registry = egotop.container_registry()
 local matrix = require("themes.matrix")
 
@@ -20,7 +20,7 @@ egotop.config({
     },
 })
 egotop.theme({ theme = matrix.setup })
-egotop.background({ base = { type = "theme", opacity = 1.0 } })
+egotop.background({ color = "#050A07", opacity = 1.0 })
 
 -- Header: single-line, pure Lua
 egotop.header({
@@ -36,52 +36,107 @@ egotop.footer({
     align = "left",
 })
 
-registry:register("header", {
+registry:register("header", egotop.container({
     region = "top",
     height = 1,
     transparent = true,
     border = { enabled = false },
     kind = "header",
-})
+}))
 
-registry:register("distro", {
+-- Demonstrates heterogeneous nodes (TextNode + AnimationNode) in a single Container-owned Canvas
+-- with vertical automatic tiling and 70/30 weighted distribution.
+registry:register("distro", egotop.container({
     title = "Arch Linux",
-    render = function(canvas, ctx)
-        local fg = (ctx.theme and ctx.theme.primary) or "#39FF88"
-        local dim = (ctx.theme and ctx.theme.muted) or "#6a7a82"
-        canvas:text(0, 0, "    /\\", fg)
-        canvas:text(0, 1, "   /__\\", fg)
-        canvas:text(0, 3, "Canvas      :canvas", dim)
-        canvas:text(0, 4, "Background  :background", dim)
-        canvas:text(0, 5, "Intro       :intro", dim)
-        canvas:text(0, 6, "Write/Quit  :write / :quit", dim)
-    end,
-})
+    padding = 1,
+    layout = {
+        direction = "vertical",
+        gap = 1,
+    },
+    content = {
+        egotop.text({
+            content = "    /\\\n   /__\\\n\nCanvas      :canvas\nBackground  :background\nIntro       :intro\nWrite/Quit  :write / :quit",
+            alignment = "left",
+            foreground = {
+                color = "#39FF88",
+                opacity = 1.0,
+            },
+            layout = {
+                weight = 70,
+                min_size = 5,
+            },
+        }),
+        egotop.animation({
+            type = "spinner",
+            style = "braille",
+            fps = 12,
+            text = "System Ready",
+            color = "#00D9FF",
+            alignment = "left",
+            layout = {
+                weight = 30,
+                min_size = 1,
+            },
+        }),
+    },
+}))
 
--- Use the egotop.telemetry() constructor so init/update/render callbacks are
--- captured into InlineLuaScript the same way the documented examples do.
-registry:register("system", {
+-- Live telemetry container using the telemetry panel constructor.
+registry:register("system", egotop.container({
     title = "System",
     padding = 1,
     content = egotop.telemetry({
         "os", "host", "kernel", "uptime", "cpu", "cpu_usage", "ram",
         "wm", "protocol", "display", "terminal", "shell", "storage:/",
     }),
-})
+}))
 
-registry:register("delorian.gif", {
+-- Demonstrates a native AnimationNode powered by the existing DeLorean animation script.
+registry:register("delorian.gif", egotop.container({
     title = "DeLorean DMC-12",
     transparent = false,
-    content = egotop.canvas("delorean"),
-})
+    layout = {
+        direction = "vertical",
+        gap = 0,
+    },
+    content = {
+        egotop.animation({
+            type = "script",
+            script = "delorean",
+            fps = 30,
+        }),
+    },
+}))
 
-registry:register("status_footer", {
+-- Demonstrates horizontal automatic tiling with default equal distribution (50/50) across two nodes.
+registry:register("status_footer", egotop.container({
     region = "bottom",
     height = 1,
     transparent = true,
     border = { enabled = false },
-    kind = "spinner",
-})
+    layout = {
+        direction = "horizontal",
+        gap = 1,
+    },
+    content = {
+        egotop.animation({
+            type = "spinner",
+            style = "braille",
+            fps = 12,
+            text = "Monitoring system telemetry",
+            color = "#39FF88",
+            alignment = "left",
+        }),
+        egotop.text({
+            content = "Press : for commands  │  ? for help",
+            alignment = "right",
+            foreground = {
+                color = "#5F7D6B",
+                opacity = 1.0,
+            },
+        }),
+    },
+}))
 
 registry:layout(egotop.mosaic({
     gap = 1,

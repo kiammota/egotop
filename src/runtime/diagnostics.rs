@@ -261,8 +261,8 @@ pub fn line_col_from_offset(raw: &str, offset: usize) -> (usize, usize) {
     (line, column)
 }
 
-/// Attempts to locate the 1-based `(line, column)` of a dotted key path inside TOML text.
-pub fn locate_field_in_toml(raw: &str, field_path: &str) -> (Option<usize>, Option<usize>) {
+/// Attempts to locate the 1-based `(line, column)` of a dotted key path inside Lua source text.
+pub fn locate_field_in_source(raw: &str, field_path: &str) -> (Option<usize>, Option<usize>) {
     let leaf = field_path
         .split('.')
         .next_back()
@@ -273,7 +273,7 @@ pub fn locate_field_in_toml(raw: &str, field_path: &str) -> (Option<usize>, Opti
     }
     for (idx, line_str) in raw.lines().enumerate() {
         let trimmed = line_str.trim_start();
-        if trimmed.starts_with('#') {
+        if trimmed.starts_with("--") {
             continue;
         }
         if let Some(after) = trimmed.strip_prefix(leaf) {
@@ -287,8 +287,8 @@ pub fn locate_field_in_toml(raw: &str, field_path: &str) -> (Option<usize>, Opti
     (None, None)
 }
 
-/// Finds the approximate `(line, column)` of the value on a matching key assignment line.
-pub fn locate_value_in_toml(raw: &str, field_path: &str) -> (Option<usize>, Option<usize>) {
+/// Finds the approximate `(line, column)` of the value on a matching key assignment line in Lua source.
+pub fn locate_value_in_source(raw: &str, field_path: &str) -> (Option<usize>, Option<usize>) {
     let leaf = field_path
         .split('.')
         .next_back()
@@ -299,7 +299,7 @@ pub fn locate_value_in_toml(raw: &str, field_path: &str) -> (Option<usize>, Opti
     }
     for (idx, line_str) in raw.lines().enumerate() {
         let trimmed = line_str.trim_start();
-        if trimmed.starts_with('#') {
+        if trimmed.starts_with("--") {
             continue;
         }
         if let Some(after) = trimmed.strip_prefix(leaf)

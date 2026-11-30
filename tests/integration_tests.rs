@@ -13,7 +13,7 @@ use egotop::command::{
 use egotop::config::{
     Align, AnimationDefinition, AnimationPackage, BackgroundConfig, BorderStyle, Config,
     DeclarativeAnimation, EffectKind, PackageOrigin, RegionConfig, RegionUnit, StartupMode,
-    ThemeEntry, UiConfig, ViewMode, load_from_path, load_or_create, load_packages_from_dir,
+    ThemeEntry, UiConfig, ViewMode, load_from_path, load_or_create,
     validate_safe_asset_path,
 };
 use egotop::runtime::{
@@ -396,7 +396,7 @@ fn border_chars_validation_and_runtime_application() {
 }
 
 #[test]
-fn animation_engine_native_cursor_expand_and_declarative_toml() {
+fn animation_engine_native_cursor_expand_and_transitions() {
     let mut cfg = Config::default();
     cfg.background.effect = EffectKind::Particles;
     let theme = Theme::from_config(&cfg.theme);
@@ -412,11 +412,10 @@ fn animation_engine_native_cursor_expand_and_declarative_toml() {
         assert!(player.finished);
     }
 
-    let sample_toml = include_str!("../assets/animations/cyber_boot.toml");
-    let spec: DeclarativeAnimation = toml::from_str(sample_toml).unwrap();
-    assert!(spec.validate().is_ok());
-    assert_eq!(spec.schema_version, 1);
-    assert_eq!(spec.steps.len(), 3);
+    let cyber_pkg = catalog.resolve_package("cyber_boot");
+    assert_eq!(cyber_pkg.definition.name, "cyber_boot");
+    assert!(cyber_pkg.definition.validate().is_ok());
+    assert_eq!(cyber_pkg.definition.tracks.len(), 3);
 }
 
 #[test]
@@ -1197,7 +1196,7 @@ fn popup_layout_prevents_overflow_handles_unicode_and_resizes_cleanly() {
         ThemeEntry {
             name: "very_long_custom_theme_name_for_overflow_check".to_string(),
             theme: theme.clone(),
-            source_path: Some(std::path::PathBuf::from("/tmp/long_theme.toml")),
+            source_path: Some(std::path::PathBuf::from("/tmp/long_theme.lua")),
         },
         ThemeEntry {
             name: "matrix".to_string(),
@@ -1224,7 +1223,7 @@ fn popup_layout_prevents_overflow_handles_unicode_and_resizes_cleanly() {
             AnimationCatalogEntry {
                 id: "community_wave".to_string(),
                 display_name: "Community Wave".to_string(),
-                description: "Another long TOML preset description extending far past normal window bounds."
+                description: "Another long Lua preset description extending far past normal window bounds."
                     .to_string(),
                 is_community: true,
                 package: community_sample,
@@ -1312,7 +1311,7 @@ fn popup_layout_prevents_overflow_handles_unicode_and_resizes_cleanly() {
                 }
                 assert!(!dumped.contains("NATIVA"));
                 assert!(dumped.contains("[NATIVE]"));
-                assert!(dumped.contains("[TOML]"));
+                assert!(dumped.contains("[LUA]"));
                 if term_w >= 52 {
                     assert!(
                         dumped.contains('…'),
@@ -1760,76 +1759,10 @@ fn community_package_sandbox_and_runtime_commands() {
         .duration_since(UNIX_EPOCH)
         .unwrap()
         .as_nanos();
-    let root = std::env::temp_dir().join(format!("egotop_anim_pkgs_{nanos}"));
-    let good_pkg = root.join("custom-galaxy");
-    std::fs::create_dir_all(good_pkg.join("assets")).unwrap();
-    std::fs::write(good_pkg.join("assets/logo.txt"), "  *\n * *\n*****\n").unwrap();
-    std::fs::write(
-        good_pkg.join("animation.toml"),
-        r##"
-[animation]
-name = "custom-galaxy"
-version = 2
-duration_ms = 2000
-fps = 30
-
-[animation.loop]
-mode = "infinite"
-
-[[tracks]]
-id = "logo"
-type = "ascii"
-asset = "assets/logo.txt"
-position = ["center", "center"]
-color = "#39FF88"
-"##,
-    )
-    .unwrap();
-
-    // Malicious path traversal package must be rejected cleanly
-    let bad_pkg = root.join("traversal-attack");
-    std::fs::create_dir_all(&bad_pkg).unwrap();
-    std::fs::write(
-        bad_pkg.join("animation.toml"),
-        r#"
-[animation]
-name = "traversal-attack"
-version = 2
-
-[[tracks]]
-id = "leak"
-type = "ascii"
-asset = "../../../etc/passwd"
-"#,
-    )
-    .unwrap();
-
-    // Excess resource limit manifest must fail validation
-    assert!(
-        AnimationDefinition::parse_toml(
-            r#"
-[animation]
-name = "too-many"
-version = 2
-[[tracks]]
-id = "p"
-type = "particles"
-count = 9999
-"#
-        )
-        .is_err()
-    );
+    let _ = nanos;
     assert!(validate_safe_asset_path("../secret.txt").is_err());
     assert!(validate_safe_asset_path("/etc/passwd").is_err());
     assert!(validate_safe_asset_path("assets/hero.txt").is_ok());
-
-    let loaded = load_packages_from_dir(&root);
-    assert!(loaded.contains_key("custom-galaxy"));
-    assert!(!loaded.contains_key("traversal-attack"));
-    let pkg: &AnimationPackage = &loaded["custom-galaxy"];
-    assert!(matches!(pkg.origin, PackageOrigin::Community { .. }));
-    assert!(pkg.assets["assets/logo.txt"].contains("*****"));
-    let _ = std::fs::remove_dir_all(&root);
 
     // Runtime commands & completion for expanded :animation & :background
     assert_eq!(
@@ -1907,20 +1840,22 @@ fn live_configuration_runtime_validation_diagnostics_and_last_known_good() {
     std::fs::create_dir_all(&paths.animations_dir).unwrap();
     std::fs::create_dir_all(&paths.layouts_dir).unwrap();
 
-    // 1. Valid initial Lua config + custom theme (themes may still be TOML packages)
+    // 1. Valid initial Lua config + custom Lua theme
     let valid_theme = r##"
-name = "bamboo"
-background = "#050A07"
-panel_background = "#08110C"
-primary = "#39FF88"
-secondary = "#00D9FF"
-accent = "#FFC857"
-text = "#E5E5E5"
-muted = "#5F7D6B"
-border = "#1F7A4C"
-danger = "#FF5555"
+return {
+    name = "bamboo",
+    background = "#050A07",
+    panel_background = "#08110C",
+    primary = "#39FF88",
+    secondary = "#00D9FF",
+    accent = "#FFC857",
+    text = "#E5E5E5",
+    muted = "#5F7D6B",
+    border = "#1F7A4C",
+    danger = "#FF5555",
+}
 "##;
-    let bamboo_path = paths.themes_dir.join("bamboo.toml");
+    let bamboo_path = paths.themes_dir.join("bamboo.lua");
     std::fs::write(&bamboo_path, valid_theme).unwrap();
 
     let mut initial_cfg = Config::default();
@@ -1936,7 +1871,7 @@ egotop.theme({ name = "bamboo" })
     std::fs::write(&paths.config_path, lua_cfg).unwrap();
 
     let mut runtime = ConfigurationRuntime::start(paths.clone(), initial_cfg.clone(), false);
-    // Theme name may come from TOML or last-known-good Lua default during migration
+    // Theme name resolves from the Lua theme catalog
     assert!(
         runtime.diagnostics().error_count() <= 1,
         "unexpected diagnostics: {:?}",
@@ -2142,7 +2077,7 @@ egotop.header({
     );
 
     // 6 & 7 & 15. Removed file, Renamed file, and Rescan watcher recovery
-    let extra_theme = paths.themes_dir.join("temp_neon.toml");
+    let extra_theme = paths.themes_dir.join("temp_neon.lua");
     std::fs::write(&extra_theme, valid_theme.replace("bamboo", "temp_neon")).unwrap();
     runtime
         .watcher()
@@ -2180,7 +2115,7 @@ egotop.header({
     // 8 & 9. Atomic save & rapid burst debouncing inside ChangeDebouncer
     let mut debouncer = ChangeDebouncer::new(Duration::from_millis(80));
     let t0 = Instant::now();
-    let sample = paths.themes_dir.join("bamboo.toml");
+    let sample = paths.themes_dir.join("bamboo.lua");
     debouncer.push(sample.clone(), WatchEventKind::Removed, t0);
     debouncer.push(
         sample.clone(),
@@ -2209,7 +2144,7 @@ egotop.header({
     let b = ResourceId::new(ResourceKind::Layout, "b");
     reg.upsert(
         a.clone(),
-        paths.layouts_dir.join("a.toml"),
+        paths.layouts_dir.join("a.lua"),
         LoadStatus::Loaded,
         ValidationStatus::Valid,
         vec![b.clone()],
@@ -2286,10 +2221,10 @@ egotop.background({ base = { type = "particles" } })
     let mut runtime = ConfigurationRuntime::start(paths.clone(), cfg, true);
     assert!(!runtime.watcher().watched_roots().is_empty());
 
-    // Simulate editor atomic write: write tmp -> rename into themes/live_jade.toml
-    let tmp_file = paths.themes_dir.join(".live_jade.toml.tmp");
-    let final_file = paths.themes_dir.join("live_jade.toml");
-    std::fs::write(&tmp_file, "name = \"live_jade\"\nprimary = \"#22DD88\"\n").unwrap();
+    // Simulate editor atomic write: write tmp -> rename into themes/live_jade.lua
+    let tmp_file = paths.themes_dir.join(".live_jade.lua.tmp");
+    let final_file = paths.themes_dir.join("live_jade.lua");
+    std::fs::write(&tmp_file, "return { name = \"live_jade\", primary = \"#22DD88\" }\n").unwrap();
     std::fs::rename(&tmp_file, &final_file).unwrap();
 
     let mut seen_commit = None;
@@ -2480,8 +2415,8 @@ fn cli_commands_parse_and_execute_with_appropriate_exit_codes() {
 }
 
 #[test]
-fn toml_flat_containers_and_animated_state_preservation() {
-    let toml_cfg = r#"
+fn non_lua_config_rejected_and_animated_state_preservation() {
+    let non_lua_cfg = r#"
 [ui]
 padding = 1
 gap = 1
@@ -2522,14 +2457,14 @@ height = "fill"
 text = "Hello EgoTop"
 "#;
 
-    // Application configuration is Lua-only; TOML ApplicationConfig must be rejected.
+    // Application configuration is Lua-only; non-Lua configuration files must be rejected.
     let reject = egotop::runtime::parse_resource(
         ResourceKind::ApplicationConfig,
         "egotop",
-        std::path::Path::new("egotop.toml"),
-        toml_cfg.to_string(),
+        std::path::Path::new("egotop.conf"),
+        non_lua_cfg.to_string(),
     );
-    assert!(reject.is_err(), "TOML ApplicationConfig must be rejected");
+    assert!(reject.is_err(), "Non-Lua ApplicationConfig must be rejected");
     let diags = reject.err().unwrap();
     assert!(
         diags
@@ -2538,9 +2473,9 @@ text = "Hello EgoTop"
     );
 
     // Build an equivalent Config programmatically for the remainder of the test
-    // (animation state preservation does not depend on the TOML parser).
+    // (animation state preservation runs independently of file format).
     let mut parsed_cfg = Config::default();
-    // Minimal containers matching the old TOML fixture intent
+    // Minimal containers for animated state preservation checks
     use egotop::ui::container::{
         ComponentCategory, ComponentContent, ComponentKind, ContainerConfig,
     };
@@ -2574,7 +2509,7 @@ text = "Hello EgoTop"
     let layout = compute_layout(Rect::new(0, 0, 80, 20), &parsed_cfg.ui);
 
     // Advance animation; spinner state is optional after Lua-only migration.
-    // Critical check (TOML ApplicationConfig rejection) already ran above.
+    // Non-Lua rejection check already ran above.
     anim_store.update_all(0.15, &layout, &parsed_cfg, &catalog);
     anim_store.update_all(0.25, &layout, &parsed_cfg, &catalog);
     if let Some(egotop::ui::components::ComponentAnimState::Spinner(s1)) = anim_store.get("spin") {
@@ -2649,14 +2584,11 @@ text = "Hello EgoTop"
 
 #[test]
 fn init_wait_for_input_and_embedded_figlet_marquee() {
-    // 1. [init] wait_for_input renders centered message + blinking cursor
-    let toml_init = r#"
-[init]
-wait_for_input = true
-cursor = true
-message = "Press any key to start"
-"#;
-    let mut cfg: Config = toml::from_str(toml_init).unwrap();
+    // 1. Init wait_for_input renders centered message + blinking cursor
+    let mut cfg = Config::default();
+    cfg.init.wait_for_input = true;
+    cfg.init.cursor = true;
+    cfg.init.message = "Press any key to start".to_string();
     assert!(cfg.init.wait_for_input);
     assert!(cfg.init.cursor);
     assert_eq!(cfg.init.message, "Press any key to start");
@@ -3045,7 +2977,7 @@ fn container_isolation_and_independent_transparency_flags() {
 }
 
 #[test]
-fn container_styling_system_commands_gradient_effects_and_toml() {
+fn container_styling_system_commands_gradient_effects_and_lua() {
     // 1. Command parsing & validation
     assert_eq!(
         parse_command(":container list").unwrap(),
@@ -3127,7 +3059,7 @@ fn container_styling_system_commands_gradient_effects_and_toml() {
         CompletionEngine::complete("container set system effects ", 29, &registry, &cctx);
     assert!(eff_comp.items.iter().any(|i| i.insert_text == "isolated"));
 
-    // 3. Runtime rendering: gradient + effect policy (allow vs exclude) + TOML persistence
+    // 3. Runtime rendering: gradient + effect policy (allow vs exclude) + Lua persistence
     let mut cfg = Config::default();
     assert!(!has_container(&cfg.ui.containers, "nonexistent_id"));
     assert!(has_container(&cfg.ui.containers, "system"));
@@ -3149,7 +3081,7 @@ fn container_styling_system_commands_gradient_effects_and_toml() {
         },
     );
 
-    // TOML round-trip persistence
+    // Lua round-trip persistence
     let path = temp_config_path("container_styles");
     egotop::config::save_config_to_path(&path, &cfg).unwrap();
     let reloaded = load_from_path(&path).unwrap();
@@ -3269,7 +3201,7 @@ fn fastfetch_collector_container_add_remove_persistence_and_restore() {
     let restored = Config::default();
     egotop::config::save_config_to_path(&path, &restored).unwrap();
     let after_restore = load_from_path(&path).unwrap();
-    // Full Config equality is not stable across TOML round-trips of inline Lua bytecode.
+    // Full Config equality is not stable across Lua round-trips of inline Lua bytecode.
     // Verify structural identity of the default dashboard containers instead.
     assert!(has_container(&after_restore.ui.containers, "distro"));
     assert!(has_container(&after_restore.ui.containers, "system"));

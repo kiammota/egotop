@@ -4,10 +4,8 @@ use crate::animation::geometry::{GeometryRenderer, ShapePrimitive};
 use crate::animation::scene::{CoordValue, LayerSpec};
 use crate::animation::text_fx::{TextDirection, TextEffectKind};
 use crate::animation::timeline::{LoopConfig, LoopMode};
-use crate::config::paths;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
-use std::fs;
 use std::path::{Component, Path, PathBuf};
 
 pub const CURRENT_ANIMATION_SCHEMA_VERSION: u32 = 2;
@@ -20,8 +18,6 @@ pub const MAX_PATH_POINTS: usize = 128;
 pub const MAX_ANIMATION_DURATION_MS: u64 = 300_000;
 pub const MAX_ASSET_BYTES: u64 = 65_536;
 
-pub const SAMPLE_CYBER_BOOT: &str = include_str!("../../assets/animations/cyber_boot.toml");
-pub const SAMPLE_NEON_CURTAINS: &str = include_str!("../../assets/animations/neon_curtains.toml");
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Default)]
 #[serde(rename_all = "snake_case")]
@@ -409,13 +405,6 @@ pub struct AnimationDefinition {
 }
 
 impl AnimationDefinition {
-    pub fn parse_toml(raw: &str) -> Result<Self, String> {
-        let parsed: RawAnimationManifest =
-            toml::from_str(raw).map_err(|e| format!("Invalid animation TOML: {e}"))?;
-        let def = parsed.into_definition()?;
-        def.validate()?;
-        Ok(def)
-    }
 
     pub fn validate(&self) -> Result<(), String> {
         if self.schema_version == 0 || self.schema_version > CURRENT_ANIMATION_SCHEMA_VERSION {
@@ -508,152 +497,6 @@ impl AnimationDefinition {
             || !self.backgrounds.is_empty()
     }
 }
-
-#[derive(Debug, Clone, Deserialize, Default)]
-#[serde(default)]
-struct AnimationHeader {
-    name: Option<String>,
-    display_name: Option<String>,
-    author: Option<String>,
-    description: Option<String>,
-    version: Option<u32>,
-    schema_version: Option<u32>,
-    duration_ms: Option<u64>,
-    fps: Option<u32>,
-    speed: Option<f32>,
-    target: Option<StepTarget>,
-    mode: Option<AnimationRenderMode>,
-    #[serde(rename = "loop")]
-    loop_cfg: Option<LoopConfig>,
-}
-
-#[derive(Debug, Clone, Deserialize, Default)]
-#[serde(default)]
-struct RawAnimationManifest {
-    animation: Option<AnimationHeader>,
-    schema_version: Option<u32>,
-    version: Option<u32>,
-    name: Option<String>,
-    display_name: Option<String>,
-    author: Option<String>,
-    description: Option<String>,
-    duration_ms: Option<u64>,
-    fps: Option<u32>,
-    speed: Option<f32>,
-    target: Option<StepTarget>,
-    mode: Option<AnimationRenderMode>,
-    #[serde(rename = "loop")]
-    loop_cfg: Option<LoopConfig>,
-    layers: Vec<LayerSpec>,
-    tracks: Vec<TrackSpec>,
-    backgrounds: Vec<BackgroundLayerSpec>,
-    steps: Vec<DeclarativeStep>,
-}
-
-impl RawAnimationManifest {
-    fn into_definition(self) -> Result<AnimationDefinition, String> {
-        let hdr = self.animation.unwrap_or_default();
-        let schema_version = hdr
-            .schema_version
-            .or(hdr.version)
-            .or(self.schema_version)
-            .or(self.version)
-            .unwrap_or(1);
-
-        let name = hdr
-            .name
-            .or(self.name)
-            .unwrap_or_else(|| "custom".to_string());
-        let display_name = hdr.display_name.or(self.display_name);
-        let author = hdr.author.or(self.author);
-        let description = hdr.description.or(self.description);
-
-        // If no v2 tracks/backgrounds were supplied but v1 [[steps]] are present, upgrade cleanly.
-        if self.tracks.is_empty() && self.backgrounds.is_empty() && !self.steps.is_empty() {
-            let legacy = DeclarativeAnimation {
-                schema_version,
-                name,
-                display_name,
-                author,
-                description,
-                steps: self.steps,
-            };
-            legacy.validate()?;
-            return Ok(legacy.into_definition());
-        }
-
-        let mut tracks = self.tracks;
-        // Also allow hybrid manifests with both `[[steps]]` and `[[tracks]]`.
-        if !self.steps.is_empty() {
-            let mut cursor_ms = 0u64;
-            for (idx, step) in self.steps.iter().enumerate() {
-                tracks.push(TrackSpec {
-                    id: format!("step_{idx}"),
-                    kind: TrackKind::Transition,
-                    layer: Some("transition".to_string()),
-                    z_index: 100 + idx as i32,
-                    effect: Some(step.effect),
-                    transition_easing: step.easing.into_curve(),
-                    target: step.target,
-                    transition_direction: step.direction,
-                    color: step.color.clone(),
-                    chars: step.chars.clone(),
-                    intensity: step.intensity,
-                    start_ms: cursor_ms,
-                    duration_ms: Some(step.duration_ms),
-                    ..TrackSpec::default()
-                });
-                cursor_ms = cursor_ms.saturating_add(step.duration_ms.max(1));
-            }
-        }
-
-        let inferred_duration = tracks
-            .iter()
-            .map(|t| {
-                let kf_max = t.keyframes.iter().map(|k| k.at_ms).max().unwrap_or(0);
-                let step_end = t
-                    .duration_ms
-                    .map(|d| t.start_ms.saturating_add(d))
-                    .unwrap_or(0);
-                kf_max.max(step_end)
-            })
-            .max()
-            .unwrap_or(2000)
-            .max(500);
-
-        let loop_cfg = hdr.loop_cfg.or(self.loop_cfg).unwrap_or_default();
-        let target = hdr.target.or(self.target).unwrap_or(StepTarget::Screen);
-        let mode = hdr.mode.or(self.mode).unwrap_or_else(|| {
-            if tracks.iter().all(|t| t.kind == TrackKind::Transition) && self.backgrounds.is_empty()
-            {
-                AnimationRenderMode::Transition
-            } else {
-                AnimationRenderMode::Scene
-            }
-        });
-
-        Ok(AnimationDefinition {
-            schema_version,
-            name,
-            display_name,
-            author,
-            description,
-            duration_ms: hdr
-                .duration_ms
-                .or(self.duration_ms)
-                .unwrap_or(inferred_duration),
-            fps: hdr.fps.or(self.fps).unwrap_or(30),
-            speed: hdr.speed.or(self.speed).unwrap_or(1.0).clamp(0.1, 10.0),
-            target,
-            mode,
-            loop_cfg,
-            layers: self.layers,
-            tracks,
-            backgrounds: self.backgrounds,
-        })
-    }
-}
-
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum PackageOrigin {
     Bundled,
@@ -670,12 +513,6 @@ pub struct AnimationPackage {
     pub origin: PackageOrigin,
     pub assets: BTreeMap<String, String>,
     pub has_preview: bool,
-}
-
-#[derive(Debug, Clone)]
-pub struct CommunityAnimationEntry {
-    pub spec: DeclarativeAnimation,
-    pub source_path: PathBuf,
 }
 
 /// Validates that an asset reference stays strictly relative inside its package directory.
@@ -706,187 +543,4 @@ pub fn validate_safe_asset_path(raw: &str) -> Result<(), String> {
         }
     }
     Ok(())
-}
-
-/// Loads all community animation packages from `~/.config/egotop/animations/`,
-/// supporting both `<pkg>/animation.toml` directory bundles and standalone `*.toml` files.
-pub fn load_community_packages() -> BTreeMap<String, AnimationPackage> {
-    let dir = paths::animations_path();
-    load_packages_from_dir(&dir)
-}
-
-/// Loads animation packages from a custom root directory (used by runtime loader & sandbox tests).
-pub fn load_packages_from_dir(dir: &Path) -> BTreeMap<String, AnimationPackage> {
-    let mut map = BTreeMap::new();
-    let Ok(entries) = fs::read_dir(dir) else {
-        return map;
-    };
-
-    for entry in entries.flatten() {
-        let path = entry.path();
-        if path.is_dir() {
-            let manifest = path.join("animation.toml");
-            if manifest.is_file()
-                && let Ok(pkg) = load_package_directory(&path, &manifest)
-            {
-                let key = pkg.definition.name.to_ascii_lowercase();
-                map.insert(key, pkg);
-            }
-            continue;
-        }
-        if path.extension().and_then(|e| e.to_str()) == Some("toml")
-            && let Ok(raw) = fs::read_to_string(&path)
-            && let Ok(mut def) = AnimationDefinition::parse_toml(&raw)
-        {
-            // Standalone TOML files cannot reach external files outside a package folder.
-            if def.tracks.iter().any(|t| t.asset.is_some())
-                || def.backgrounds.iter().any(|b| b.asset.is_some())
-            {
-                continue;
-            }
-            if def.name == "custom" {
-                def.name = path
-                    .file_stem()
-                    .and_then(|s| s.to_str())
-                    .unwrap_or("custom")
-                    .to_string();
-            }
-            let key = def.name.to_ascii_lowercase();
-            map.insert(
-                key,
-                AnimationPackage {
-                    definition: def,
-                    origin: PackageOrigin::Community {
-                        root_dir: None,
-                        manifest_path: path,
-                    },
-                    assets: BTreeMap::new(),
-                    has_preview: false,
-                },
-            );
-        }
-    }
-
-    map
-}
-
-fn load_package_directory(pkg_dir: &Path, manifest: &Path) -> Result<AnimationPackage, String> {
-    let meta = fs::metadata(manifest).map_err(|e| format!("Cannot read manifest: {e}"))?;
-    if meta.len() > MAX_ASSET_BYTES * 2 {
-        return Err("animation.toml exceeds maximum manifest size".to_string());
-    }
-    let raw = fs::read_to_string(manifest).map_err(|e| format!("Cannot read manifest: {e}"))?;
-    let mut def = AnimationDefinition::parse_toml(&raw)?;
-    if def.name == "custom"
-        && let Some(folder_name) = pkg_dir.file_name().and_then(|s| s.to_str())
-    {
-        def.name = folder_name.to_string();
-    }
-
-    let canonical_root =
-        fs::canonicalize(pkg_dir).map_err(|e| format!("Cannot canonicalize package dir: {e}"))?;
-    let mut assets = BTreeMap::new();
-
-    let asset_keys: Vec<String> = def
-        .tracks
-        .iter()
-        .filter_map(|t| t.asset.clone())
-        .chain(def.backgrounds.iter().filter_map(|b| b.asset.clone()))
-        .collect();
-
-    for rel in asset_keys {
-        if assets.contains_key(&rel) {
-            continue;
-        }
-        validate_safe_asset_path(&rel)?;
-        let candidate = canonical_root.join(&rel);
-        let canonical_file =
-            fs::canonicalize(&candidate).map_err(|e| format!("Missing asset '{rel}': {e}"))?;
-        if !canonical_file.starts_with(&canonical_root) {
-            return Err(format!("Symlink escape blocked for asset '{rel}'"));
-        }
-        let file_meta =
-            fs::metadata(&canonical_file).map_err(|e| format!("Cannot stat asset '{rel}': {e}"))?;
-        if !file_meta.is_file() {
-            return Err(format!("Asset '{rel}' is not a regular file"));
-        }
-        if file_meta.len() > MAX_ASSET_BYTES {
-            return Err(format!(
-                "Asset '{rel}' exceeds {MAX_ASSET_BYTES} bytes limit"
-            ));
-        }
-        let content = fs::read_to_string(&canonical_file)
-            .map_err(|e| format!("Asset '{rel}' must be valid UTF-8 text: {e}"))?;
-        assets.insert(rel, content);
-    }
-
-    let has_preview = pkg_dir.join("preview.png").is_file();
-    Ok(AnimationPackage {
-        definition: def,
-        origin: PackageOrigin::Community {
-            root_dir: Some(pkg_dir.to_path_buf()),
-            manifest_path: manifest.to_path_buf(),
-        },
-        assets,
-        has_preview,
-    })
-}
-
-/// Legacy v1 community loader kept for backwards compatibility with existing callers/tests.
-pub fn load_community_animations() -> BTreeMap<String, CommunityAnimationEntry> {
-    let mut map = BTreeMap::new();
-    let dir = paths::animations_path();
-    let Ok(entries) = fs::read_dir(&dir) else {
-        return map;
-    };
-
-    for entry in entries.flatten() {
-        let path = entry.path();
-        if path.extension().and_then(|e| e.to_str()) != Some("toml") {
-            continue;
-        }
-        let Ok(raw) = fs::read_to_string(&path) else {
-            continue;
-        };
-        let Ok(mut spec) = toml::from_str::<DeclarativeAnimation>(&raw) else {
-            continue;
-        };
-        if spec.validate().is_err() {
-            continue;
-        }
-        if spec.name.trim().is_empty() {
-            spec.name = path
-                .file_stem()
-                .and_then(|s| s.to_str())
-                .unwrap_or("custom")
-                .to_string();
-        }
-        let key = spec.name.to_ascii_lowercase();
-        map.insert(
-            key,
-            CommunityAnimationEntry {
-                spec,
-                source_path: path,
-            },
-        );
-    }
-
-    map
-}
-
-pub fn ensure_sample_animations() {
-    let dir = paths::animations_path();
-    if fs::create_dir_all(&dir).is_err() {
-        return;
-    }
-    let samples = [
-        ("cyber_boot.toml", SAMPLE_CYBER_BOOT),
-        ("neon_curtains.toml", SAMPLE_NEON_CURTAINS),
-    ];
-    for (filename, content) in samples {
-        let target = dir.join(filename);
-        if !target.exists() {
-            let _ = fs::write(target, content);
-        }
-    }
 }

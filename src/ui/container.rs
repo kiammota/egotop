@@ -1,4 +1,5 @@
 use crate::config::{Align, BorderStyle, GraphStyle, MatrixCharset};
+use crate::ui::canvas::Canvas;
 use serde::{Deserialize, Deserializer, Serialize};
 
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
@@ -464,6 +465,8 @@ pub struct ContainerConfig {
     pub animation: Option<ComponentAnimationConfig>,
     pub refresh_ms: Option<u64>,
     pub inline_lua: Option<InlineLuaScript>,
+    /// The single native Canvas owned exclusively by this Container.
+    pub canvas: Canvas,
 }
 
 impl Default for ContainerConfig {
@@ -498,7 +501,27 @@ impl Default for ContainerConfig {
             animation: None,
             refresh_ms: None,
             inline_lua: None,
+            canvas: Canvas::new_for_container("container"),
         }
+    }
+}
+
+
+impl ContainerConfig {
+    /// Ensures the Container's owned Canvas records this Container as its authoritative owner.
+    pub fn sync_canvas_owner(&mut self) {
+        self.canvas.set_owner(&self.name);
+    }
+
+    /// Returns an immutable reference to this Container's owned Canvas.
+    pub fn canvas(&self) -> &Canvas {
+        &self.canvas
+    }
+
+    /// Returns a mutable reference to this Container's owned Canvas, keeping ownership synced.
+    pub fn canvas_mut(&mut self) -> &mut Canvas {
+        self.canvas.set_owner(&self.name);
+        &mut self.canvas
     }
 }
 

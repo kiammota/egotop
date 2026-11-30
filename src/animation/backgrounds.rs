@@ -90,7 +90,7 @@ impl BackgroundLayerKind {
     }
 }
 
-/// Declarative configuration for a single composable background layer inside TOML or runtime.
+/// Configuration for a single composable background layer at runtime.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(default)]
 pub struct BackgroundLayerSpec {

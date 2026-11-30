@@ -1,95 +1,101 @@
 # Repository guide for AI agents
 
-This file is the short technical map for agents working in Egotop. Read it before making broad repository changes. For a project overview, consult [`docs/project.md`](docs/project.md); for subsystem relationships, consult [`docs/architecture.md`](docs/architecture.md); for public Lua signatures, use [`docs/api/README.md`](docs/api/README.md).
+This file is the practical technical orientation map for agents working in Egotop. Read it before making architectural or cross-subsystem changes. For product overview, consult [`docs/project.md`](docs/project.md); for detailed subsystem design, consult [`docs/architecture.md`](docs/architecture.md); for public Lua signatures, consult [`docs/api/README.md`](docs/api/README.md) and [`docs/api/canvas.md`](docs/api/canvas.md).
 
-## Project model
+## Core architectural model
 
-Egotop is a Rust terminal application configured and extended through Lua. Rust owns terminal I/O, Linux-oriented system collection, layout geometry, drawing buffers, the app event loop, file watching, validation, and resource commits. Lua declares configuration and provides theme, animation, effect, font, and per-container drawing modules; static TOML themes and FIGlet font files are also supported resource formats. It does not own terminal coordinates or the native event loop.
+Egotop is a Rust terminal application configured exclusively through **Lua**. TOML configuration and TOML resource packages have been completely removed; Lua (`egotop.lua`, `themes/*.lua`, `animations/*.lua`, `effects/*.lua`, `fonts/*.lua`, `panels/*.lua`, `layouts/*.lua`) is the single configuration and scripting language (alongside FIGlet `.flf` font files).
 
-A container is a leaf visual unit. Containers cannot contain other containers. Spatial composition can be flat (`egotop.layout`) or represented as a recursive mosaic tree (`container_registry:layout` / `egotop.mosaic`). Registering a container is not the same as activating it; `registry:start(ids)` selects render participants.
+Rust owns terminal I/O, system metrics collection, Container layout geometry, Canvas ownership and automatic tiling, node rendering, drawing buffers, the event loop, file watching, validation, and atomic resource commits. Lua declares configuration, themes, animations, and typed Canvas nodes.
 
-Global borders live in `Config.border`. A container with no local `border` inherits that default. A local border table replaces the global border configuration for that container; `enabled = false` is an explicit local disable. `container_styles` can apply later border style/color overrides. The background canvas has its own independent border setting.
+### Strict Container–Canvas–Node ownership hierarchy
+
+```text
+Container (ContainerConfig)
+└── Canvas (src/ui/canvas.rs)
+    ├── CanvasNode::Text(TextNode)
+    ├── CanvasNode::Animation(AnimationNode)
+    └── ...
+```
+
+This hierarchy is enforced natively in Rust:
+
+- Every **Container** owns exactly one **Canvas** (`ContainerConfig.canvas`).
+- Every **Canvas** belongs to exactly one Container (`owner_id`) and operates strictly on abstract local dimensions supplied by its owning Container after border and padding rules are applied.
+- A **Canvas** is not another Container; it owns **Nodes**, computes deterministic automatic tiling allocations, and coordinates node rendering.
+- Every **Node** (`CanvasNode::Text(TextNode)` or `CanvasNode::Animation(AnimationNode)`) belongs to one Canvas and cannot render independently or write directly to the terminal. Node rendering methods are module-private inside `src/ui/canvas.rs` and are invoked solely by `Canvas::render(...)` inside isolated, clipped buffers.
+- Containers cannot contain other containers (`children` and nested containers in `content` are rejected).
+
+Global borders live in `Config.border`. A container with no local `border` inherits that default; a local border table replaces the global border for that container (`enabled = false` disables it locally). `container_styles` applies final style/color overrides.
 
 ## Repository map
 
 | Path | Responsibility |
 | --- | --- |
 | `src/main.rs` | Binary entry point; delegates to `egotop::cli::run()`. |
-| `src/lib.rs` | Declares the application modules. |
+| `src/lib.rs` | Crate root declaring all application modules. |
 | `src/app.rs` | Main app state, event loop, rendering orchestration, commands, and runtime integration. |
-| `src/cli/` | Clap CLI, configuration inspection/validation, fonts, doctor, and context command. |
+| `src/cli/` | Clap CLI, configuration inspection/validation, fonts, doctor, and context commands. |
 | `src/command/` | Interactive command registry, parser, and completion. |
-| `src/config/` | Config schema, Lua config loading, path resolution, theme and animation package loading. |
-| `src/lua/` | Public Lua API, embedded modules, VM setup, canvas, effects, animation runtime, metrics, fonts, serialization. |
-| `src/runtime/` | Resource registry, parse/validation pipeline, diagnostics, last-known-good state, watcher, debouncer, reload coordinator. |
+| `src/config/` | Native `Config` schema, Lua-only config loader, path resolution, theme and animation data models. |
+| `src/lua/` | Public Lua API (`egotop.text`, `egotop.animation`, `egotop.container`, etc.), embedded modules, VM setup, canvas primitives, effects, animation runtime, metrics, fonts, serialization. |
+| `src/runtime/` | Resource registry, Lua-only parse/validation pipeline, diagnostics, last-known-good state, file watcher, debouncer, reload coordinator. |
 | `src/system/` | System snapshot collection and Linux/desktop/session helpers. |
-| `src/terminal/` | Crossterm terminal lifecycle, input abstraction, renderer, compatibility diagnostics. |
-| `src/ui/` | Container model, layout geometry, widgets, theme, borders, fonts, typography, customizer. |
-| `src/animation/` | Native animation/effect primitives, easing, geometry, timelines, scenes, transitions. |
-| `lua/egotop.lua` | Embedded default application configuration. |
-| `lua/themes/` | Built-in Lua theme modules. |
-| `lua/animations/` | Built-in Lua startup/intro animation modules. |
-| `lua/effects/` | Built-in Lua background-effect modules. |
-| `lua/fonts/` | Built-in FIGlet/font modules. |
-| `lua/panels/` | Built-in reusable Canvas panels, including telemetry. |
-| `assets/animations/` | Built-in declarative TOML animation packages and their assets. |
-| `tests/` | Integration tests for configuration, rendering, reload, input, and resource behavior. |
-| `docs/` | User documentation, architecture notes, and API reference. |
+| `src/terminal/` | Crossterm terminal lifecycle, input abstraction, centralized frame renderer, diagnostics. |
+| `src/ui/canvas.rs` | Native `Canvas`, `CanvasNode`, `TextNode`, `AnimationNode`, `CanvasLayoutConfig`, `NodeLayout`, and deterministic automatic tiling layout engine (`compute_canvas_layout`). |
+| `src/ui/container.rs` | `ContainerConfig` owning `Canvas`, border resolution, container style/size types. |
+| `src/ui/layout.rs` | Outer/inner container rect geometry, flat and mosaic layout solvers, exclusion masks. |
+| `src/ui/components.rs` | `ComponentAnimationStore` managing independent per-container and per-`AnimationNode` animation states (`<container>::node::<index>`) and rendering. |
+| `src/ui/widgets.rs` | Container outer surface painting (border, background, gradient) and isolated Canvas rendering handoff. |
+| `src/animation/` | Native animation/effect primitives, easing, geometry, timelines, scenes, built-in native transitions. |
+| `lua/egotop.lua` | Embedded default Lua configuration using `egotop.container`, `egotop.text`, and `egotop.animation`. |
+| `lua/themes/`, `lua/animations/`, `lua/effects/`, `lua/fonts/`, `lua/panels/` | Bundled Lua resources. |
+| `tests/` | Unit and integration test suites (including `tests/node_canvas_architecture.rs`). |
+| `docs/` | Architecture documentation and Lua API reference (`docs/api/canvas.md`, `docs/api/README.md`). |
 
-## Main execution flow
+## Rendering and execution pipeline
 
-1. `src/main.rs` calls `cli::run()`.
-2. The CLI handles inspection/validation subcommands or loads the Lua application config and launches the TUI.
-3. `config::load_or_create` resolves the config path, seeds the default Lua tree if appropriate, and evaluates `egotop.lua`.
-4. The Lua loader classifies source errors, creates a configured Lua VM, registers the `egotop` API, evaluates the file, and returns a `LuaConfigBundle`.
-5. `App::new` creates the application state and starts the configuration runtime and system collector.
-6. The app event loop reads terminal events, updates snapshots and animations, polls the runtime watcher, processes commands, and draws frames.
-7. The renderer composes background surfaces, animation layers, container widgets/canvases, and overlays into the terminal buffer.
-
-See [`docs/architecture.md`](docs/architecture.md) for the detailed data flow and lifecycle.
+```text
+Lua Configuration (egotop.lua)
+  -> Lua API (egotop.text / egotop.animation / egotop.container)
+  -> Typed Node Construction (LuaCanvasNode -> CanvasNode)
+  -> Container Construction (ContainerConfig owning Canvas)
+  -> Container Layout (outer_rect -> inner_rect after border/padding)
+  -> Canvas Automatic Tiling Engine (compute_canvas_layout -> NodeAllocation)
+  -> Node-Specific Rendering (TextNode / AnimationNode in isolated clipped buffers)
+  -> Centralized Terminal Composition (src/terminal/renderer.rs)
+  -> Terminal Output
+```
 
 ## Where to work
 
-- Public Lua function or parser behavior: `src/lua/api.rs`; tests in the same module and `tests/`.
-- Main configuration fields/defaults: `src/config/schema.rs`, `src/config/loader.rs`.
-- Lua VM package lookup and built-in modules: `src/lua/mod.rs`, `src/lua/builtins.rs`.
-- Container dimensions, border inheritance, and mosaic geometry: `src/ui/container.rs`, `src/ui/layout.rs`.
-- Drawing methods and surface isolation: `src/lua/canvas.rs`, `src/ui/components.rs`, `src/terminal/renderer.rs`.
-- App commands and key handling: `src/command/`, `src/app.rs`.
-- Metrics exposed to Lua: `src/system/`, `src/lua/metrics.rs`.
-- Lua effect or inline Canvas lifecycle: `src/lua/effects.rs`.
-- Lua animation timing and composition: `src/lua/animation_runtime.rs`.
-- TOML animation package schema/validation: `src/config/animation_loader.rs`, `src/animation/`.
-- Watch/reload/last-known-good behavior: `src/runtime/`.
-- Terminal lifecycle/input: `src/terminal/` and the app event loop in `src/app.rs`.
+- Native Canvas, Nodes, text rendering, and tiling layout: `src/ui/canvas.rs`.
+- Container ownership, borders, and outer/inner geometry: `src/ui/container.rs`, `src/ui/layout.rs`, `src/ui/widgets.rs`.
+- Public Lua API (`egotop.text`, `egotop.animation`, `egotop.container`, registry, mosaic): `src/lua/api.rs`.
+- Animation engine and per-node animation state lifecycle: `src/ui/components.rs`, `src/animation/`.
+- Lua VM, embedded builtins, and config loading: `src/lua/mod.rs`, `src/lua/builtins.rs`, `src/config/loader.rs`.
+- Watch/reload/validation pipeline: `src/runtime/coordinator.rs`, `src/runtime/pipeline.rs`, `src/runtime/watcher.rs`.
+- Centralized frame composition: `src/terminal/renderer.rs`.
+- Lua resources: `lua/egotop.lua`, `lua/themes/`, `lua/animations/`, `lua/effects/`, `lua/panels/`.
+- API documentation: `docs/api/canvas.md`, `docs/api/containers.md`, `docs/api/README.md`.
 
-## Architectural constraints
+## Architectural constraints (do not violate)
 
-- Inspect the relevant source before changing behavior. Documentation is an orientation layer, not a higher authority than implementation.
-- Do not conflate Lua startup animations, Lua background effects, inline/container Canvas scripts, and declarative TOML animation packages. They have separate resource slots and lifecycles.
-- The primary application configuration is Lua (`egotop.lua`); do not reintroduce a TOML main-config path without an explicit product decision.
-- Keep terminal I/O and global coordinates in Rust. Lua Canvas callbacks draw into isolated surfaces.
-- Resolve effective container borders in the shared container/layout path. Do not duplicate precedence logic in individual renderers.
-- Keep global border defaults, optional local overrides, `container_styles` adjustments, theme glyphs, and background-canvas borders conceptually separate.
-- A full reload builds fresh resource state. Failed validation must preserve the last-known-good runtime.
-- Watcher events are debounced and lead to a full reload; do not document or assume automatic incremental reload for ordinary file changes.
-- Do not claim platform support beyond what the collectors and terminal integration currently implement.
+1. **Lua-only configuration**: Do not reintroduce TOML parsers, TOML dependencies, or TOML configuration paths.
+2. **Strict Container–Canvas–Node ownership**: Every Container owns one Canvas; every Node belongs to one Canvas. Never allow Nodes to render standalone, bypass Canvas, or write directly to the terminal.
+3. **Abstract Canvas dimensions**: Canvas must only consume local dimensions supplied by its owning Container (`inner_rect`), never global terminal dimensions.
+4. **No duplicate rendering or animation engines**: `AnimationNode` must reuse the existing animation engines via `ComponentAnimationStore`; `TextNode` opacity must composite through the existing color helpers (`parse_color`, `blend_color`, `apply_color_opacity`).
+5. **Display-width correctness**: Never compute terminal text alignment, wrapping, or clipping using UTF-8 byte length; always use terminal display width (`unicode-width`) and handle double-width and combining characters.
+6. **Border and background separation**: Borders and container backgrounds belong to Container, never duplicated inside Canvas. Absent `TextNode.background` must never overwrite the Container's background.
+7. **Reload safety**: Full reloads build fresh state and preserve the last-known-good runtime on validation failure. Stopping or replacing a Container must clean up its Canvas and per-node animation state.
 
 ## Build and validation
 
 Run from the repository root:
 
 ```sh
-cargo fmt -- --check
-cargo check
-cargo test --all-targets
+cargo fmt --all -- --check
+cargo check --workspace
+cargo test --workspace
+cargo clippy --workspace --all-targets --all-features
 ```
-
-For configuration work, also validate a user file with `egotop config validate` or `egotop --check-config`. For changes to docs, verify Markdown links and search for stale API names/examples. Review the complete diff and ensure unrelated source files are untouched.
-
-## Documentation map
-
-- [`docs/AGENT.md`](docs/AGENT.md): orientation for agents that need an architectural overview without an immediate full source audit.
-- [`docs/project.md`](docs/project.md): purpose, philosophy, intended users, and limitations.
-- [`docs/architecture.md`](docs/architecture.md): implementation-level subsystem relationships.
-- [`docs/api/README.md`](docs/api/README.md): index of user-facing API documents.
