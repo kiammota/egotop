@@ -513,6 +513,7 @@ impl BackgroundConfig {
     }
 }
 
+
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Default)]
 #[serde(rename_all = "lowercase")]
 pub enum EffectKind {
@@ -723,36 +724,10 @@ impl Config {
                 message: "must be at least 100 ms".to_string(),
             });
         }
-        if !(0.0..=1.0).contains(&self.background.density) {
-            return Err(ConfigError::Validation {
-                field: "background.density".to_string(),
-                message: "must be between 0.0 and 1.0".to_string(),
-            });
-        }
         if !(0.0..=1.0).contains(&self.background.opacity) {
             return Err(ConfigError::Validation {
                 field: "background.opacity".to_string(),
                 message: "must be between 0.0 and 1.0".to_string(),
-            });
-        }
-        if self.background.speed < 0.0 || self.background.speed > 10.0 {
-            return Err(ConfigError::Validation {
-                field: "background.speed".to_string(),
-                message: "must be between 0.0 and 10.0".to_string(),
-            });
-        }
-        if self.background.matrix.min_length == 0
-            || self.background.matrix.min_length > self.background.matrix.max_length
-        {
-            return Err(ConfigError::Validation {
-                field: "background.matrix.min_length".to_string(),
-                message: "must be >= 1 and <= max_length".to_string(),
-            });
-        }
-        if self.background.scanlines.spacing == 0 {
-            return Err(ConfigError::Validation {
-                field: "background.scanlines.spacing".to_string(),
-                message: "must be >= 1".to_string(),
             });
         }
         for (field, color) in [

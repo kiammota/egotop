@@ -774,155 +774,42 @@ pub fn apply_theme_table(tbl: &Table, cfg: &mut ThemeConfig) {
 
 fn apply_background_config(tbl: &Table, bundle: &mut LuaConfigBundle) {
     let bg = &mut bundle.config.background;
-    if let Ok(spd) = tbl.get::<f32>("speed") {
-        bg.speed = spd.clamp(0.1, 10.0);
-    }
-    if let Ok(den) = tbl.get::<f32>("density") {
-        bg.density = den.clamp(0.05, 1.0);
-    }
-    if let Ok(base) = tbl.get::<Table>("base") {
-        let explicit_kind = base.get::<String>("type").ok();
-        if let Some(kind_str) = explicit_kind.as_deref() {
-            match kind_str.trim().to_ascii_lowercase().as_str() {
-                "theme" => {
-                    bg.base.kind = BackgroundBaseType::Theme;
-                    bg.base.color = None;
-                    bg.transparent = false;
-                }
-                "transparent" => {
-                    bg.base.kind = BackgroundBaseType::Transparent;
-                    bg.base.color = None;
-                    bg.transparent = true;
-                }
-                "gradient" => {
-                    bg.base.kind = BackgroundBaseType::Gradient;
-                    bg.transparent = false;
-                }
-                "solid" => {
-                    bg.base.kind = BackgroundBaseType::Solid;
-                    bg.transparent = false;
-                }
-                _ => {}
-            }
-        }
-        if let Ok(color) = base.get::<String>("color") {
-            if color.eq_ignore_ascii_case("transparent") {
-                bg.transparent = true;
-                bg.base.kind = BackgroundBaseType::Transparent;
-                bg.base.color = None;
-            } else {
-                bg.base.color = Some(color);
-                if explicit_kind.is_none() {
-                    bg.base.kind = BackgroundBaseType::Solid;
-                    bg.transparent = false;
-                }
-            }
-        }
-        if let Ok(op) = base.get::<f32>("opacity") {
-            bg.base.opacity = op.clamp(0.0, 1.0);
-        }
-        if let Ok(grad_tbl) = base.get::<Table>("gradient")
-            && let Some(gradient) = parse_gradient_table(&grad_tbl)
-        {
-            bg.base.gradient = Some(gradient);
-            if explicit_kind.is_none() && bg.base.color.is_none() {
-                bg.base.kind = BackgroundBaseType::Gradient;
-                bg.transparent = false;
-            }
-        }
-    }
+    // Simplified public API: only `color` and `opacity`.
+    // All legacy effect/preset/layer state is cleared so the background is a
+    // permanent solid fill controlled exclusively by those two fields.
+    bg.enabled = true;
+    bg.effect = crate::config::EffectKind::None;
+    bg.preset = None;
+    bg.layers.clear();
+    bg.lua_effects.clear();
+    bundle.effect_specs.clear();
+    bg.transparent = false;
+    bg.base.kind = crate::config::schema::BackgroundBaseType::Solid;
+    bg.base.gradient = None;
 
-    if let Ok(fx_tbl) = tbl.get::<Table>("effects") {
-        bundle.effect_specs.clear();
-        for pair in fx_tbl.sequence_values::<Table>() {
-            if let Ok(ft) = pair
-                && let Some(spec) = LuaEffectSpec::from_lua_table(&ft)
-            {
-                bundle.effect_specs.push(spec);
+    if tbl.contains_key("color").unwrap_or(false) {
+        match tbl.get::<Option<String>>("color") {
+            Ok(Some(c)) if !c.trim().is_empty() => {
+                bg.base.color = Some(c);
+                bg.base.kind = crate::config::schema::BackgroundBaseType::Solid;
             }
-        }
-        if let Some(first) = bundle
-            .effect_specs
-            .iter()
-            .find(|s| !s.name.eq_ignore_ascii_case("none"))
-        {
-            bg.enabled = true;
-            bg.speed = first.speed;
-            bg.density = first.density;
-            let mapped = match first.name.to_ascii_lowercase().as_str() {
-                "matrix" | "matrix_rain" => Some(crate::config::EffectKind::Matrix),
-                "water" | "waves" => Some(crate::config::EffectKind::Water),
-                "particles" => Some(crate::config::EffectKind::Particles),
-                "scanlines" => Some(crate::config::EffectKind::Scanlines),
-                _ => None,
-            };
-            if let Some(k) = mapped {
-                bg.effect = k;
-                bg.preset = None;
-            } else {
-                bg.effect = crate::config::EffectKind::None;
-                bg.preset = Some(first.name.clone());
+            Ok(Some(_)) | Ok(None) => {
+                bg.base.color = None;
+                bg.base.kind = crate::config::schema::BackgroundBaseType::Theme;
             }
-        } else {
-            bg.enabled = false;
-            bg.preset = None;
-            bg.effect = crate::config::EffectKind::None;
-        }
-        bg.lua_effects = bundle.effect_specs.clone();
-    }
-    if let Ok(btbl) = tbl.get::<Table>("border") {
-        bg.border = parse_border_table(&btbl);
-    }
-    if let Ok(layers_tbl) = tbl.get::<Table>("layers") {
-        bg.layers.clear();
-        for lt in layers_tbl.sequence_values::<Table>().flatten() {
-            if let Ok(ef) = lt.get::<String>("effect")
-                && let Some(kind) = crate::animation::BackgroundLayerKind::parse(&ef)
-            {
-                let mut spec = crate::animation::BackgroundLayerSpec {
-                    effect: kind,
-                    ..Default::default()
-                };
-                if let Some(visible) = lt.get::<Option<bool>>("visible").ok().flatten() {
-                    spec.visible = visible;
-                }
-                if let Ok(opacity) = lt.get::<f32>("opacity") {
-                    spec.opacity = opacity.clamp(0.0, 1.0);
-                }
-                if let Ok(speed) = lt.get::<f32>("speed") {
-                    spec.speed = speed.clamp(0.05, 10.0);
-                }
-                if let Ok(density) = lt.get::<f32>("density") {
-                    spec.density = density.clamp(0.05, 1.0);
-                }
-                if let Ok(intensity) = lt.get::<f32>("intensity") {
-                    spec.intensity = intensity.clamp(0.0, 2.0);
-                }
-                if let Ok(z_index) = lt.get::<i32>("z_index") {
-                    spec.z_index = z_index;
-                }
-                spec.color = lt.get::<Option<String>>("color").unwrap_or(None);
-                spec.secondary_color = lt.get::<Option<String>>("secondary_color").unwrap_or(None);
-                spec.chars = lt.get::<Option<String>>("chars").unwrap_or(None);
-                spec.direction = lt.get::<Option<String>>("direction").unwrap_or(None);
-                spec.asset = lt.get::<Option<String>>("asset").unwrap_or(None);
-                spec.sprite = lt.get::<Option<String>>("sprite").unwrap_or(None);
-                if let Ok(region) = lt.get::<Table>("region") {
-                    spec.region = Some(parse_region_table(&region));
-                }
-                bg.layers.push(spec);
-            }
+            Err(_) => {}
         }
     }
-    if let Some(en) = tbl.get::<Option<bool>>("enabled").ok().flatten() {
-        bg.enabled = en;
-    }
-    if tbl.contains_key("preset").unwrap_or(false)
-        && let Ok(preset) = tbl.get::<Option<String>>("preset")
-    {
-        bg.preset = preset;
+    if let Ok(opacity) = tbl.get::<f32>("opacity") {
+        bg.opacity = opacity.clamp(0.0, 1.0);
+        bg.base.opacity = bg.opacity;
+    } else if let Ok(opacity) = tbl.get::<i64>("opacity") {
+        bg.opacity = (opacity as f32).clamp(0.0, 1.0);
+        bg.base.opacity = bg.opacity;
     }
 }
+
+
 
 fn apply_header_config(tbl: &Table, bundle: &mut LuaConfigBundle) {
     let h = &mut bundle.config.header;
@@ -1568,8 +1455,8 @@ mod tests {
             egotop.footer({ icon = "dots", color = "#abcdef", animation = "pulse" })
             egotop.footer({ text = "updated" })
 
-            egotop.background({ preset = "matrix" })
-            egotop.background({ speed = 1.5 })
+            egotop.background({ color = "#112233", opacity = 0.5 })
+            egotop.background({ opacity = 0.75 })
             "##,
             "partial-update-test",
             None,
@@ -1587,8 +1474,8 @@ mod tests {
         assert_eq!(bundle.config.footer.color.as_deref(), Some("#abcdef"));
         assert_eq!(bundle.config.footer.animation.as_deref(), Some("pulse"));
         assert_eq!(bundle.config.footer.text, "updated");
-        assert_eq!(bundle.config.background.preset.as_deref(), Some("matrix"));
-        assert_eq!(bundle.config.background.speed, 1.5);
+        assert_eq!(bundle.config.background.base.color.as_deref(), Some("#112233"));
+        assert!((bundle.config.background.opacity - 0.75).abs() < f32::EPSILON);
     }
 
     #[test]
@@ -1627,30 +1514,13 @@ mod tests {
         );
     }
 
-    #[test]
-    fn background_base_and_layer_options_reach_the_runtime_schema() {
+        #[test]
+    fn background_color_and_opacity_reach_the_runtime_schema() {
         let bundle = crate::lua::load_lua_config_str(
             r##"
             egotop.background({
-                base = { color = "#123456", opacity = 0.75 },
-                layers = {
-                    {
-                        effect = "starfield",
-                        visible = false,
-                        opacity = 0.25,
-                        speed = 2.5,
-                        density = 0.7,
-                        intensity = 0.8,
-                        z_index = 4,
-                        color = "#abcdef",
-                        secondary_color = "#fedcba",
-                        chars = "*+.",
-                        direction = "right",
-                        asset = "scene",
-                        sprite = "ASCII",
-                        region = { x = 10, y = 20, width = 30, height = 40, unit = "cells" },
-                    },
-                },
+                color = "#123456",
+                opacity = 0.75,
             })
             "##,
             "background-options-test",
@@ -1666,36 +1536,20 @@ mod tests {
             bundle.config.background.base.color.as_deref(),
             Some("#123456")
         );
-        assert_eq!(bundle.config.background.base.opacity, 0.75);
-        assert_eq!(bundle.config.background.layers.len(), 1);
-        let layer = &bundle.config.background.layers[0];
-        assert_eq!(
-            layer.effect,
-            crate::animation::BackgroundLayerKind::Starfield
-        );
-        assert!(!layer.visible);
-        assert_eq!(layer.opacity, 0.25);
-        assert_eq!(layer.speed, 2.5);
-        assert_eq!(layer.density, 0.7);
-        assert_eq!(layer.intensity, 0.8);
-        assert_eq!(layer.z_index, 4);
-        assert_eq!(layer.color.as_deref(), Some("#abcdef"));
-        assert_eq!(layer.secondary_color.as_deref(), Some("#fedcba"));
-        assert_eq!(layer.chars.as_deref(), Some("*+."));
-        assert_eq!(layer.direction.as_deref(), Some("right"));
-        assert_eq!(layer.asset.as_deref(), Some("scene"));
-        assert_eq!(layer.sprite.as_deref(), Some("ASCII"));
-        assert_eq!(layer.region.as_ref().unwrap().unit, RegionUnit::Cells);
-        assert_eq!(layer.region.as_ref().unwrap().x, 10);
+        assert!((bundle.config.background.opacity - 0.75).abs() < f32::EPSILON);
+        assert!(bundle.config.background.layers.is_empty());
+        assert!(bundle.config.background.preset.is_none());
+        assert_eq!(bundle.config.background.effect, crate::config::EffectKind::None);
+        assert!(bundle.config.background.enabled);
     }
 
-    #[test]
+#[test]
     fn changing_background_base_back_to_theme_clears_transparent_mode() {
         let bundle = crate::lua::load_lua_config_str(
-            r#"
-            egotop.background({ base = { type = "transparent" } })
-            egotop.background({ base = { type = "theme" } })
-            "#,
+            r##"
+            egotop.background({ color = "#000000", opacity = 0.2 })
+            egotop.background({ color = "", opacity = 0.38 })
+            "##,
             "background-theme-reset-test",
             None,
         )
@@ -1704,7 +1558,8 @@ mod tests {
             bundle.config.background.base.kind,
             BackgroundBaseType::Theme
         );
-        assert!(!bundle.config.background.transparent);
+        assert!(bundle.config.background.base.color.is_none());
+        assert!((bundle.config.background.opacity - 0.38).abs() < f32::EPSILON);
     }
 
     #[test]

@@ -494,7 +494,7 @@ This section lists every public `egotop` entrypoint currently registered by the 
 | `egotop.config(tbl)` | General and typography settings described in section 14. | Returns `nil`; updates the configuration bundle. Omitted fields retain their current values. |
 | `egotop.wait(tbl)` | Startup gate settings, trigger, animation, and cursor settings. | Returns `nil`; updates startup/init state. Calling it without `enabled` enables the gate. |
 | `egotop.theme(tbl)` | Theme module/function/table plus field overrides. | Returns `nil`; updates theme configuration and resolved theme. |
-| `egotop.background(tbl)` | Base, effects, native layers, speed/density, enabled, preset, border. | Returns `nil`; replaces supplied nested effects/layers and updates background configuration. |
+| `egotop.background(tbl)` | `color`, `opacity`. | Returns `nil`; sets the permanent background fill. |
 | `egotop.header(tbl)` | Header visibility, format, color, alignment. | Returns `nil`; updates HeaderConfig used by the Header renderer. It does not register a Header container. |
 | `egotop.footer(tbl)` | Footer text, spinner style, color, alignment, FPS. | Returns `nil`; updates FooterConfig used by a bottom-region Spinner. It does not register the footer component. |
 | `egotop.layout(tbl)` | Flat UI layout properties and a sequence of container definitions. | Returns `nil`; replaces UI config and clears any previous mosaic and explicit activation list. Rejects `children`. |

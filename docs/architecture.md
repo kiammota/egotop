@@ -10,7 +10,7 @@ Egotop is a **Lua-first** terminal UI framework. Lua defines the entire interfac
 ## Core Concepts
 
 ### Background
-Exactly one Background per instance. Owns its own canvas. Not a container. Configured via `egotop.background({ ... })`.
+Exactly one Background per instance. It is a permanent rendering layer (always present) controlled only by `color` and `opacity` via `egotop.background({ color, opacity })`. Not a container.
 
 ### Container
 Independent screen rectangle with one canvas, optional borders, title, and description. **Cannot nest.** Flat only.

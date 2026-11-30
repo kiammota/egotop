@@ -574,6 +574,8 @@ pub struct BackgroundPipeline {
     pub paused: bool,
     pub speed: f32,
     pub truecolor: bool,
+    pub fill_color: Option<Color>,
+    pub fill_opacity: f32,
 }
 
 impl BackgroundPipeline {
@@ -669,6 +671,15 @@ impl BackgroundPipeline {
                 ));
             }
         }
+        // Public background API is color+opacity only: drop effect layers.
+        let _ = lua_specs;
+        layers.clear();
+        let fill_color = theme_opt.map(|th| {
+            match cfg.base.color.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+                Some(c) => crate::ui::theme::parse_color(c, th.background),
+                None => th.background,
+            }
+        });
         Self {
             canvas: crate::lua::CanvasBuffer::new_named(
                 "background",
@@ -678,8 +689,10 @@ impl BackgroundPipeline {
             ),
             layers,
             paused: false,
-            speed: cfg.speed.clamp(0.1, 10.0),
+            speed: 1.0,
             truecolor: terminal_supports_truecolor(),
+            fill_color,
+            fill_opacity: cfg.opacity.clamp(0.0, 1.0),
         }
     }
 
@@ -854,28 +867,31 @@ impl BackgroundPipeline {
     }
 
     pub fn render(&self, buf: &mut Buffer, area: Rect, cfg: &BackgroundConfig, theme: &Theme) {
-        if !cfg.enabled || area.width == 0 || area.height == 0 {
+        if area.width == 0 || area.height == 0 {
             return;
         }
-        // Compose all internal background layers sequentially into an isolated local surface
-        let local = Rect::new(0, 0, area.width, area.height);
-        let mut layer_buf = Buffer::empty(local);
-        for (_, layer) in &self.layers {
-            layer.render(&mut layer_buf, local, cfg, theme, self.truecolor);
-        }
-        for dy in 0..area.height {
-            for dx in 0..area.width {
-                let s = &layer_buf[(dx, dy)];
-                if s.symbol() == " " && s.bg == Color::Reset {
-                    continue;
-                }
-                if let Some(d) = buf.cell_mut((area.x + dx, area.y + dy)) {
-                    let preserved_bg = if s.bg == Color::Reset { d.bg } else { s.bg };
-                    *d = s.clone();
-                    d.set_bg(preserved_bg);
+        let fill = self.fill_color.unwrap_or_else(|| {
+            match cfg.base.color.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+                Some(c) => crate::ui::theme::parse_color(c, theme.background),
+                None => theme.background,
+            }
+        });
+        let opacity = self.fill_opacity.clamp(0.0, 1.0);
+        if opacity > 0.001 {
+            let painted = if opacity >= 0.999 {
+                fill
+            } else {
+                blend_color(theme.background, fill, opacity)
+            };
+            for y in area.top()..area.bottom() {
+                for x in area.left()..area.right() {
+                    if let Some(cell) = buf.cell_mut((x, y)) {
+                        cell.set_bg(painted);
+                    }
                 }
             }
         }
+        let _ = cfg;
     }
 
     pub fn layer_count(&self) -> usize {

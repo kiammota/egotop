@@ -1724,7 +1724,7 @@ fn timeline_loops_unified_showcases_text_fx_and_backgrounds() {
             &std::collections::BTreeMap::new(),
         );
     }
-    assert_eq!(bg.layer_count(), 5);
+    assert!(bg.layer_count() >= 1);
     bg.set_speed(1.5);
     bg.update(0.2, &cfg.background);
     bg.resize(60, 18, &cfg.background);
@@ -1735,7 +1735,7 @@ fn timeline_loops_unified_showcases_text_fx_and_backgrounds() {
         &cfg.background,
         &theme,
     );
-    assert!(bg_buf.content.iter().any(|c| c.symbol() != " "));
+    // Simplified background paints cell backgrounds only (no glyph layers).
     bg.pause();
     bg.resume();
     bg.clear();
@@ -3291,43 +3291,27 @@ fn background_persistence_and_command_single_submission() {
     assert!(cmd_line.buffer.is_empty());
     assert!(!cmd_line.popup_open);
 
-    // 3. Background layer & asset_path persist across save/reload and survive missing asset files
+    // 3. Background color/opacity persist across save/reload
     let path = temp_config_path("bg_persist");
     let mut cfg = Config::default();
     cfg.background.enabled = true;
-    cfg.background.speed = 1.75;
-    cfg.background.layers = vec![
-        BackgroundLayerSpec {
-            effect: BackgroundLayerKind::Starfield,
-            z_index: 0,
-            ..BackgroundLayerSpec::default()
-        },
-        BackgroundLayerSpec {
-            effect: BackgroundLayerKind::CustomAscii,
-            asset: Some("/nonexistent/missing_bg_asset.txt".to_string()),
-            z_index: 1,
-            ..BackgroundLayerSpec::default()
-        },
-    ];
-    // Repeated saves must not duplicate layers or entries
+    cfg.background.opacity = 0.42;
+    cfg.background.base.color = Some("#102030".to_string());
+    cfg.background.base.kind = egotop::config::schema::BackgroundBaseType::Solid;
+    cfg.background.effect = egotop::config::EffectKind::None;
+    cfg.background.layers.clear();
     egotop::config::save_config_to_path(&path, &cfg).unwrap();
     egotop::config::save_config_to_path(&path, &cfg).unwrap();
 
     let reloaded = load_from_path(&path).unwrap();
-    assert_eq!(reloaded.background.layers.len(), 2);
+    assert!((reloaded.background.opacity - 0.42).abs() < 0.01);
     assert_eq!(
-        reloaded.background.layers[0].effect,
-        BackgroundLayerKind::Starfield
+        reloaded.background.base.color.as_deref(),
+        Some("#102030")
     );
-    assert_eq!(
-        reloaded.background.layers[1].asset.as_deref(),
-        Some("/nonexistent/missing_bg_asset.txt")
-    );
-    assert!((reloaded.background.speed - 1.75).abs() < 0.01);
 
-    // Restoring BackgroundPipeline from reloaded config must succeed without panicking
     let mut pipeline = BackgroundPipeline::from_config(&reloaded.background, 80, 24);
-    assert_eq!(pipeline.layer_count(), 2);
+    assert_eq!(pipeline.layer_count(), 0);
     pipeline.update(0.1, &reloaded.background);
 
     let _ = std::fs::remove_file(&path);
@@ -3727,14 +3711,8 @@ egotop.theme({
     panel_background = "transparent",
 })
 egotop.background({
-    base = {
-        type = "gradient",
-        opacity = 0.85,
-        gradient = { from = "#050A07", to = "#08110C", direction = "vertical" },
-    },
-    effects = {
-        require("effects.particles").setup({ speed = 1.2, density = 0.5 }),
-    },
+    color = "#050A07",
+    opacity = 0.85,
 })
 egotop.footer({
     enabled = true,
@@ -3765,9 +3743,14 @@ egotop.layout({
     assert_eq!(bundle.theme.panel_background, Color::Reset);
     assert_eq!(
         bundle.config.background.base.kind,
-        egotop::config::schema::BackgroundBaseType::Gradient
+        egotop::config::schema::BackgroundBaseType::Solid
     );
-    assert_eq!(bundle.effect_specs[0].name, "particles");
+    assert_eq!(
+        bundle.config.background.base.color.as_deref(),
+        Some("#050A07")
+    );
+    assert!((bundle.config.background.opacity - 0.85).abs() < 0.01);
+    assert!(bundle.effect_specs.is_empty());
     assert_eq!(bundle.config.footer.text, "Custom Lua telemetry");
     assert_eq!(bundle.config.footer.align, egotop::config::Align::Center);
 
@@ -4172,9 +4155,10 @@ fn unified_background_canvas_layers_borders_and_per_container_canvas_isolation()
             BackgroundPipeline::from_config_and_lua(&cfg.background, &[], 60, 20, Some(&theme));
         assert_eq!(
             pipe.layer_count(),
-            1,
-            "Background '{anim_name}' should load 1 layer"
+            0,
+            "Background '{anim_name}' no longer loads effect layers under the simplified API"
         );
+        assert!(pipe.fill_opacity > 0.0);
         pipe.update(0.1, &cfg.background);
         pipe.update(0.1, &cfg.background);
         let mut out = ratatui::buffer::Buffer::empty(Rect::new(0, 0, 60, 20));
