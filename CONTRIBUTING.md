@@ -25,7 +25,7 @@ It is not a second README. The [README](README.md) introduces the product. This 
 ## Before you start
 
 1. Read the [README](README.md) and the [architecture overview](docs/architecture.md).
-2. Skim the [Lua API reference](docs/LUA_API.md) if your work touches configuration, containers, themes, animations, or canvases.
+2. Skim the [Lua API index](docs/api/README.md) and the relevant API page if your work touches configuration, containers, themes, animations, or canvases.
 3. Build and run the test suite once so you know the baseline is green:
 
 ```bash
@@ -36,13 +36,13 @@ cargo test --all-targets
 
 4. Identify the **module that owns** the behavior you care about before opening a large diff. Prefer fixing ownership and APIs over sprinkling special cases across module boundaries.
 
-Supported platforms for development and CI expectations match the product: **Linux and macOS**. Windows is not a supported target today.
+The CI matrix checks builds on **Linux and macOS**. The system collector is Linux-oriented, so macOS builds do not imply feature parity for every system metric. Windows is not part of the current CI matrix.
 
 ---
 
 ## Architecture overview
 
-Egotop is a **Lua-first terminal UI**. User-visible structure (containers, mosaic layout, themes, background fill, headers, footers, canvases, animations) is declared in Lua. Rust owns process lifetime, terminal I/O, layout geometry, metrics collection, the Lua VM, validation, reload, and frame composition.
+Egotop is a **Lua-first terminal UI**. The application configuration, container composition, callbacks, and programmable visual modules are declared in Lua. Static themes and declarative animation packages also have supported TOML resource formats. Rust owns process lifetime, terminal I/O, layout geometry, metrics collection, the Lua VM, validation, reload, and frame composition.
 
 | Layer | Responsibility |
 |-------|----------------|
@@ -137,13 +137,13 @@ Paths are relative to the repository root. “Depends on” means typical compil
 
 **Owns.** Non-interactive administrative commands and process bootstrap that does not enter the full TUI loop.
 
-**Does not own.** Interactive `:` commands (those live in `command/` and are handled inside `app`).
+**Does not own.** Interactive `:` commands (those live in `src/command/` and are handled inside `src/app.rs`).
 
-**Depends on.** `config`, `lua` (for validate/load), parts of `terminal` diagnostics.
+**Depends on.** `config`, `lua` (for validate/load), parts of `src/terminal/` diagnostics.
 
 **Depended on by.** `main.rs`.
 
-**Lifecycle.** Runs once per process invocation. Dashboard mode hands off to `app`.
+**Lifecycle.** Runs once per process invocation. Dashboard mode hands off to `src/app.rs`.
 
 **Good contributions.** New admin subcommands, better doctor checks, clearer config validate output.
 
@@ -162,11 +162,11 @@ Paths are relative to the repository root. “Depends on” means typical compil
 
 **Owns.** Grammar and metadata of the interactive command language.
 
-**Does not own.** Side effects of commands (reload, theme apply, layout change)—those execute in `app` after parse.
+**Does not own.** Side effects of commands (reload, theme apply, layout change)—those execute in `src/app.rs` after parse.
 
 **Depends on.** Animation catalog types for some completions; theme/layout/container name lists supplied by the app.
 
-**Depended on by.** `app` (parse + complete on each keystroke / submit).
+**Depended on by.** `src/app.rs` (parse + complete on each keystroke / submit).
 
 **Good contributions.** New commands, better completion contexts, clearer parse errors.
 
@@ -181,23 +181,23 @@ Paths are relative to the repository root. “Depends on” means typical compil
 | `paths.rs` | `~/.config/egotop` and resource directory resolution |
 | `schema.rs` | `Config` and nested types (`BackgroundConfig`, theme, containers, …) |
 | `loader.rs` | Read/write helpers, atomic write, default Lua bootstrap |
-| `theme_loader.rs` | Theme file discovery |
+| `theme_loader.rs` | Built-in and Lua theme loading helpers |
 | `animation_loader.rs` | Animation package loading |
 | `mod.rs` | Module exports |
 
 **Owns.** On-disk paths, serde schema, validation rules, serialization helpers.
 
-**Does not own.** Evaluating Lua entrypoints (that is `lua/`), watching files (that is `runtime/`), or painting pixels.
+**Does not own.** Evaluating Lua entrypoints (that is `src/lua/`), watching files (that is `src/runtime/`), or painting pixels.
 
-**Depends on.** `ui` types for some container/border structures; `animation` layer specs where still referenced by schema.
+**Depends on.** `src/ui/` types for some container/border structures; `src/animation/` layer specs where still referenced by schema.
 
-**Depended on by.** `lua`, `runtime`, `app`, `cli`.
+**Depended on by.** `src/lua/`, `src/runtime/`, `src/app.rs`, `src/cli/`.
 
 **Notes on TOML / Lua.** The interactive product path is **Lua-first** (`egotop.lua` and modules under the config root). Schema types remain Rust structs filled by the Lua API. Do not reintroduce a parallel TOML configuration product surface without an explicit project decision; residual TOML handling in loaders is not a second public config language.
 
 **Good contributions.** Validation improvements, path edge cases, safer atomic writes.
 
-**Before changing.** Any field that is settable from Lua is part of the public configuration contract—coordinate with `lua/api.rs` and docs.
+**Before changing.** Any field that is settable from Lua is part of the public configuration contract—coordinate with `src/lua/api.rs` and docs.
 
 ---
 
@@ -217,13 +217,13 @@ Paths are relative to the repository root. “Depends on” means typical compil
 
 **Owns.** The Lua 5.4 integration boundary: what user scripts may call, how bytecode/chunks are loaded, how canvas and metrics bridges work.
 
-**Does not own.** Terminal frame scheduling (app), mosaic geometry math (`ui/layout`), or OS metric sampling (`system`).
+**Does not own.** Terminal frame scheduling (`src/app.rs`), mosaic geometry math (`src/ui/layout.rs`), or OS metric sampling (`src/system/`).
 
-**Depends on.** `config` schema, `ui` container/theme types, `system` snapshots for metrics API.
+**Depends on.** `src/config/` schema, `src/ui/` container/theme types, and `src/system/` snapshots for the metrics API.
 
-**Depended on by.** `runtime` (reload/load), `app` (animation players, apply paths), `cli` (validate).
+**Depended on by.** `src/runtime/` (reload/load), `src/app.rs` (animation players, apply paths), and `src/cli/` (validate).
 
-**Lifecycle.** A configuration load creates a VM (or isolated VMs for canvases), registers `egotop.*`, executes the entrypoint and required modules, and produces a `LuaConfigBundle` (config + theme + effect specs, etc.). Reload rebuilds this environment transactionally via `runtime`.
+**Lifecycle.** A configuration load creates a VM (or isolated VMs for canvases), registers `egotop.*`, executes the entrypoint and required modules, and produces a `LuaConfigBundle` (config + theme + effect specs, etc.). Reload rebuilds this environment transactionally via `src/runtime/`.
 
 **Good contributions.** Clearer API helpers, canvas primitives, metrics shape stability, load error messages.
 
@@ -250,7 +250,7 @@ Paths are relative to the repository root. “Depends on” means typical compil
 
 **Depends on.** `config`, `lua`, filesystem APIs.
 
-**Depended on by.** `app` (poll each frame / on `:reload`).
+**Depended on by.** `src/app.rs` (poll each frame / on `:reload`).
 
 **Lifecycle.**
 
@@ -282,7 +282,7 @@ Paths are relative to the repository root. “Depends on” means typical compil
 
 **Depends on.** Platform APIs / crates such as `procfs` on Linux.
 
-**Depended on by.** `app` (periodic refresh), `lua` metrics bridge.
+**Depended on by.** `src/app.rs` (periodic refresh), `lua` metrics bridge.
 
 **Good contributions.** More accurate collectors, portability fixes for macOS, careful handling of missing permissions.
 
@@ -303,7 +303,7 @@ Paths are relative to the repository root. “Depends on” means typical compil
 
 **Depends on.** `crossterm`, `ratatui`.
 
-**Depended on by.** `app`, `cli` doctor, some UI tests.
+**Depended on by.** `src/app.rs`, `cli` doctor, some UI tests.
 
 **Good contributions.** Better teardown on signals, capability detection, composition bugs that are truly terminal-surface issues.
 
@@ -327,9 +327,9 @@ Paths are relative to the repository root. “Depends on” means typical compil
 
 **Does not own.** File watch or Lua evaluation.
 
-**Depends on.** `config` / container schema types, `terminal` buffers, theme colors.
+**Depends on.** `config` / container schema types, `src/terminal/` buffers, theme colors.
 
-**Depended on by.** `app` each frame; tests under `tests/rendering_regression.rs`.
+**Depended on by.** `src/app.rs` each frame; tests under `tests/rendering_regression.rs`.
 
 **Good contributions.** Layout edge cases, inheritance of theme colors, ASCII alignment, customizer UX.
 
@@ -348,7 +348,7 @@ Paths are relative to the repository root. “Depends on” means typical compil
 
 **Owns.** Native animation/transition helpers and the background fill pipeline used by the app.
 
-**Does not own.** User Lua animation scripts (those execute through `lua/animation_runtime` and effects modules).
+**Does not own.** User Lua animation scripts (those execute through `src/lua/animation_runtime.rs` and effects modules).
 
 **Public background API.** User configuration is **color + opacity only** (`egotop.background`). The pipeline always participates in rendering; opacity controls visibility. Do not reintroduce preset/layer public API without a Lua API initiative.
 
@@ -366,7 +366,7 @@ Paths are relative to the repository root. “Depends on” means typical compil
 
 **Depends on.** Nearly every other module.
 
-**Contributions.** High impact and easy to destabilize. Prefer small, tested changes. Cross-cutting features often belong partially in `runtime` or `lua` rather than growing `app.rs` indefinitely.
+**Contributions.** High impact and easy to destabilize. Prefer small, tested changes. Cross-cutting features often belong partially in `src/runtime/` or `src/lua/` rather than growing `src/app.rs` indefinitely.
 
 ---
 
@@ -375,9 +375,9 @@ Paths are relative to the repository root. “Depends on” means typical compil
 ### Startup (dashboard mode)
 
 1. `main` → `cli::run` selects dashboard vs admin command.
-2. `app` enters `TerminalGuard`, resolves config path via `config::paths`.
-3. `runtime` + `lua` load `egotop.lua` (and required modules), validate against schema, produce initial state.
-4. `system` starts collecting metrics; `ui` computes layout; `animation` builds the background pipeline; first frames render through `terminal` / ratatui.
+2. `src/app.rs` enters `TerminalGuard`, resolves config path via `src/config/paths.rs`.
+3. `src/runtime/` + `src/lua/` load `egotop.lua` (and required modules), validate against `src/config/schema.rs`, and produce initial state.
+4. `src/system/` starts collecting metrics; `src/ui/` computes layout; `src/animation/` builds the background pipeline; first frames render through `src/terminal/` and ratatui.
 
 ### Configuration change on disk
 
@@ -390,27 +390,27 @@ Paths are relative to the repository root. “Depends on” means typical compil
 ### Interactive command
 
 1. User types `:…`; `command` parses and completes.
-2. `app` executes the command (reload, colorscheme, border, layout, …).
+2. `src/app.rs` executes the command (reload, colorscheme, border, layout, …).
 3. Durable layout/theme intent for users is **files under `~/.config/egotop/`**; the product path is edit-on-disk with auto-reload (the old `:write` snapshot command was removed).
 
 ### Frame
 
-1. `system` snapshot may refresh on interval.
+1. `src/system/` snapshot may refresh on interval.
 2. Animation/background pipeline updates.
-3. `ui` layout + widgets draw into buffers; `terminal` presents the frame.
+3. `src/ui/` layout + widgets draw into buffers; `src/terminal/` presents the frame.
 4. Lua canvas callbacks run in isolation for containers that define them.
 
 ### Ownership summary
 
 | Concern | Primary owner |
 |---------|----------------|
-| User-facing Lua functions | `lua/api.rs` + docs |
-| Schema defaults / validation | `config/schema.rs` |
-| Reload transaction | `runtime` |
-| Session event loop | `app` |
-| Geometry | `ui/layout` |
-| Metrics sampling | `system` |
-| Terminal modes | `terminal` |
+| User-facing Lua functions | `src/lua/api.rs` + docs |
+| Schema defaults / validation | `src/config/schema.rs` |
+| Reload transaction | `src/runtime/` |
+| Session event loop | `src/app.rs` |
+| Geometry | `src/ui/layout.rs` |
+| Metrics sampling | `src/system/` |
+| Terminal modes | `src/terminal/` |
 
 ---
 
@@ -419,13 +419,13 @@ Paths are relative to the repository root. “Depends on” means typical compil
 | Kind of work | Likely modules | Notes |
 |--------------|----------------|-------|
 | Docs, examples, typography in guides | `docs/`, `README.md` | No code path required |
-| CLI admin UX | `cli/` | Keep distinct from `command/` |
-| Interactive commands / completion | `command/`, tests | |
-| Rendering / layout bugs | `ui/`, `tests/rendering_regression.rs` | |
-| Metrics accuracy | `system/` | |
-| Reload / watch bugs | `runtime/`, `tests/reload_lifecycle.rs`, `tests/auto_reload_watcher.rs` | |
-| Canvas primitives | `lua/canvas.rs` | May be public API |
-| Themes / background fill behavior | `lua/api.rs`, `animation/backgrounds.rs`, `ui/theme.rs` | Background public API is color/opacity |
+| CLI admin UX | `src/cli/` | Keep distinct from `src/command/` |
+| Interactive commands / completion | `src/command/`, tests | |
+| Rendering / layout bugs | `src/ui/`, `tests/rendering_regression.rs` | |
+| Metrics accuracy | `src/system/` | |
+| Reload / watch bugs | `src/runtime/`, `tests/reload_lifecycle.rs`, `tests/auto_reload_watcher.rs` | |
+| Canvas primitives | `src/lua/canvas.rs` | May be public API |
+| Themes / background fill behavior | `src/lua/api.rs`, `src/animation/backgrounds.rs`, `src/ui/theme.rs` | Background public API is color/opacity |
 | Lua API shape | **Issue first** | See below |
 
 ### Recommended investigation sequence
@@ -456,7 +456,7 @@ The issue should state:
 - Why it is needed and what problem it solves.
 - Proposed behavior and examples.
 - Affected existing functions or semantics.
-- Likely Rust modules involved (`lua`, `config`, `runtime`, `ui`, …).
+- Likely Rust modules involved (`src/lua/`, `src/config/`, `src/runtime/`, `src/ui/`, …).
 - Whether the change is breaking.
 - Alternatives considered.
 
@@ -494,7 +494,7 @@ That is **not** permission for casual breakage:
 
 - Breaking changes must be intentional, discussed (Issue), documented, and reflected in examples.
 - Release notes / PR description must call out migration impact.
-- Tests and `docs/LUA_API.md` must match the new semantics.
+- Tests and the relevant page under `docs/api/` must match the new semantics.
 
 | Change type | Compatibility expectation | Process |
 |-------------|---------------------------|---------|
@@ -584,11 +584,11 @@ Documentation is part of the change, not a follow-up hope.
 
 | When you change… | Update… |
 |------------------|---------|
-| `egotop.*` functions or semantics | `docs/LUA_API.md`, examples under `lua/` if needed |
-| Interactive commands | `docs/command-line.md`, `docs/keybindings.md` as applicable |
-| CLI subcommands | `docs/cli.md`, README CLI section |
-| Architecture / ownership | `docs/architecture.md`, this file if contribution paths change |
-| Background fill API | `docs/LUA_API.md`, `BACKGROUND` notes in architecture |
+| `egotop.*` functions or semantics | `docs/api/README.md` and the relevant page under `docs/api/`, examples under `lua/` if needed |
+| Interactive commands | `docs/api/input.md` |
+| CLI subcommands | `docs/api/runtime.md`, README CLI section |
+| Architecture / ownership | `docs/architecture.md`, `AGENT.md` if repository orientation changes |
+| Background fill API | `docs/api/backgrounds.md` and `docs/architecture.md` |
 
 Docs must describe **current** behavior. Remove instructions for deleted commands or APIs (for example, do not document `:write` or background `preset` / `layers` as supported public surface).
 
