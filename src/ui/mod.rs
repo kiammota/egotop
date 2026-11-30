@@ -1,4 +1,5 @@
 pub mod borders;
+pub mod canvas;
 pub mod components;
 pub mod container;
 pub mod customizer;
@@ -9,6 +10,11 @@ pub mod typography;
 pub mod widgets;
 
 pub use borders::{BorderChars, BorderCharsConfig, parse_border_style, validate_border_char};
+pub use canvas::{
+    AnimationNode, AnimationNodeKind, Canvas, CanvasLayoutConfig, CanvasNode, CanvasNodeKind,
+    ColorStyle, LayoutDirection, NodeAllocation, NodeLayout, TextAlignment, TextNode,
+    compute_canvas_layout,
+};
 pub use components::ComponentAnimationStore;
 pub use container::{
     BackgroundFill, ComponentAnimationConfig, ComponentCategory, ComponentContent, ComponentKind,

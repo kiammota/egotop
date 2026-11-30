@@ -42,7 +42,7 @@ The CI matrix checks builds on **Linux and macOS**. The system collector is Linu
 
 ## Architecture overview
 
-Egotop is a **Lua-first terminal UI**. The application configuration, container composition, callbacks, and programmable visual modules are declared in Lua. Static themes and declarative animation packages also have supported TOML resource formats. Rust owns process lifetime, terminal I/O, layout geometry, metrics collection, the Lua VM, validation, reload, and frame composition.
+Egotop is a **Lua-first terminal UI**. The application configuration, container composition, callbacks, and programmable visual modules are declared in Lua. Themes, animations, effects, layouts, and panels are authored in Lua (with FIGlet `.flf` files supported for custom fonts). Rust owns process lifetime, terminal I/O, layout geometry, metrics collection, the Lua VM, validation, reload, and frame composition.
 
 | Layer | Responsibility |
 |-------|----------------|
@@ -193,7 +193,7 @@ Paths are relative to the repository root. “Depends on” means typical compil
 
 **Depended on by.** `src/lua/`, `src/runtime/`, `src/app.rs`, `src/cli/`.
 
-**Notes on TOML / Lua.** The interactive product path is **Lua-first** (`egotop.lua` and modules under the config root). Schema types remain Rust structs filled by the Lua API. Do not reintroduce a parallel TOML configuration product surface without an explicit project decision; residual TOML handling in loaders is not a second public config language.
+**Lua-only configuration.** Egotop is strictly **Lua-only** (`egotop.lua` and Lua modules under the config root). Schema types remain native Rust structs populated by the Lua API. Do not introduce any alternative declarative configuration format.
 
 **Good contributions.** Validation improvements, path edge cases, safer atomic writes.
 

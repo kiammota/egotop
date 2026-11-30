@@ -203,4 +203,5 @@ There are boundaries. Lua cannot currently create arbitrary native collectors or
 - All container fields, inheritance, and mosaic behavior: [containers](containers.md).
 - Canvas methods and callback context: [rendering](rendering.md).
 - Available metrics: [metrics](metrics.md).
-- Lua and TOML animation paths: [animations](animations.md).
+- Canvas and typed Nodes (`egotop.text`, `egotop.animation`, `egotop.container`): [canvas](canvas.md).
+- Lua animations and native transitions: [animations](animations.md).

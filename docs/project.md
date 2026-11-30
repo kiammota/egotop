@@ -22,7 +22,7 @@ Rust owns the terminal session, event loop, layout geometry, render buffers, sch
 
 ### Make extension practical
 
-The public Lua API supports configuration, theme selection, containers, Canvas drawing, data access, and math/color helpers. Resource files can extend themes (Lua or TOML), fonts (Lua modules or FIGlet files), effects, and animations through their respective directories. These extension points have distinct schemas and execution models; they are not one universal plugin interface.
+The public Lua API supports configuration, theme selection, containers, Canvas drawing, data access, and math/color helpers. Resource files can extend themes (Lua modules), fonts (Lua modules or FIGlet `.flf` files), effects, and animations through their respective directories. These extension points have distinct schemas and execution models; they are not one universal plugin interface.
 
 ### Keep reloads predictable
 
@@ -30,13 +30,13 @@ Configuration and resource changes are validated before replacing the active run
 
 ## Main capabilities
 
-- **Programmable configuration:** `egotop.lua` is executable Lua, not a static TOML document.
+- **Lua-only programmable configuration:** `egotop.lua` and all theme/animation/effect/layout modules are executable Lua.
 - **Container composition:** flat layouts and recursive mosaic trees arrange independent rectangular containers.
 - **Global and local borders:** a global default is inherited by containers unless a local border override is supplied.
-- **Themes:** built-in Lua themes and user Lua/TOML theme resources provide the UI color palette and border style/glyph defaults.
+- **Themes:** built-in and user Lua theme modules provide the UI color palette and border style/glyph defaults.
 - **Metrics:** Lua can read snapshots containing OS, CPU, memory, disks, GPUs, network, session, and activity data.
 - **Canvas rendering:** callbacks can draw text, cells, ASCII blocks, normalized geometry, and sampled shapes into private surfaces.
-- **Animation:** Lua intro modules, Lua background effects, container Canvas scripts, and TOML animation packages cover different visual use cases.
+- **Animation:** Native `AnimationNode` components (`egotop.animation()`), Lua intro modules, Lua background effects, and built-in native transitions cover different visual use cases.
 - **Resource management:** theme, animation, layout, font, and effect resources are validated and reloaded through the runtime coordinator.
 - **Diagnostics and controls:** the app provides CLI validation, terminal diagnostics, command completion, a customizer, and error/message views.
 
@@ -49,7 +49,7 @@ Configuration and resource changes are validated before replacing the active run
 | Calculates container and mosaic geometry. | Declares container sizes, regions, ordering, and split trees. |
 | Owns drawing buffers and composites surfaces. | Draws inside a Canvas through the provided drawing API. |
 | Schedules updates, input, animation frames, and reloads. | Supplies callbacks and animation/effect module behavior. |
-| Validates resource schemas and commits runtime state. | Supplies Lua modules and TOML animation packages in their supported locations. |
+| Validates resource schemas and commits runtime state. | Supplies Lua configuration and resource modules in their supported locations. |
 
 Lua modules do not gain unrestricted native access. Callback VMs receive their documented context and drawing surface; this is an extension API within the Egotop runtime, not a replacement for Rust's terminal and application loop.
 
@@ -85,7 +85,7 @@ Border appearance is a shared presentation default, so it belongs to application
 
 ## Extension points
 
-Users can add or replace Lua or TOML themes, Lua animation modules, Lua background-effect/Canvas modules, Lua fonts, FIGlet `.flf` files, panel modules, and declarative TOML animation packages. Some extension paths are more mature than others and are documented individually. The current `egotop.background()` Lua function is intentionally narrow: it accepts only `color` and `opacity`; it is not the interface for declaring effect layers.
+Users can add or replace Lua themes, Lua animation modules, Lua background-effect/Canvas modules, Lua fonts, FIGlet `.flf` files, and Lua panel/layout modules. Some extension paths are more mature than others and are documented individually. The current `egotop.background()` Lua function is intentionally narrow: it accepts only `color` and `opacity`; it is not the interface for declaring effect layers.
 
 ## Current limitations verified in source
 

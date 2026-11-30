@@ -1,179 +1,114 @@
-# Egotop architecture
+# Egotop Architecture
 
-This document describes the architecture implemented by the current source tree. It is intended for developers and agents changing subsystem behavior. The root [`AGENT.md`](../AGENT.md) provides a shorter repository map.
+Egotop is a Rust terminal application configured exclusively through **Lua**. Rust owns process lifetime, terminal I/O, system metrics collection, Container layout geometry, the native node-based Canvas composition and tiling engine, animation runtimes, file watching, validation, and centralized terminal rendering. Lua declares configuration, themes, animations, and typed Canvas nodes.
 
-## System boundary
+## High-level pipeline
 
-Egotop is a Rust terminal application with an embedded Lua 5.4 runtime. Rust owns process startup, terminal lifecycle, system collection, geometry, frame composition, input dispatch, resource loading, validation, watching, and reload commits. Lua configures the application and supplies user-extensible presentation modules and callbacks.
-
-```mermaid
-flowchart TD
-    CLI[src/main.rs / CLI] --> LOAD[Config loader]
-    LOAD --> VM[Lua VM + egotop API]
-    VM --> BUNDLE[LuaConfigBundle + validated config]
-    BUNDLE --> APP[App event loop]
-    APP --> SYS[System collector]
-    APP --> RUNTIME[ConfigurationRuntime]
-    APP --> LAYOUT[Container and layout engine]
-    SYS --> METRICS[Published metric snapshot]
-    METRICS --> VM
-    LAYOUT --> DRAW[Frame composition]
-    RUNTIME -->|validated commit| APP
-    DRAW --> TERM[TerminalRenderer]
-    TERM --> TUI[Terminal]
+```text
+Lua Configuration (egotop.lua)
+       |
+       v
+Lua API (egotop.text / egotop.animation / egotop.container)
+       |
+       v
+Typed Node Construction (LuaCanvasNode -> CanvasNode)
+       |
+       v
+Container (ContainerConfig)
+       |
+       v
+Container-Owned Canvas (src/ui/canvas.rs)
+       |
+       +------ TextNode
+       |
+       +------ AnimationNode
+       |
+       v
+Automatic Tiling Layout (compute_canvas_layout)
+       |
+       v
+Node-Specific Rendering (isolated clipped buffers)
+       |
+       v
+Centralized Terminal Composition (src/terminal/renderer.rs)
+       |
+       v
+Terminal Output
 ```
 
-## Entry points and top-level flow
+## Ownership hierarchy
 
-### Binary entry
+```text
+Container
+└── Canvas
+    ├── TextNode
+    ├── AnimationNode
+    └── ...
+```
 
-- `src/main.rs` calls `egotop::cli::run()`.
-- `src/lib.rs` declares the library modules.
-- `src/cli/mod.rs` parses command-line arguments and either runs a CLI subcommand or launches the TUI.
-- The TUI launch path calls `config::load_or_create`, applies CLI overrides, collects initial terminal dimensions, constructs `App`, and runs the event loop.
+The ownership invariants are enforced directly by Rust types and module privacy in `src/ui/canvas.rs` and `src/ui/container.rs`:
 
-### Application loop
+1. **Container**: Every `ContainerConfig` owns exactly one `Canvas` (`canvas: Canvas`). Containers are leaf visual units and cannot contain other Containers (`children` and nested containers inside `content` are rejected).
+2. **Canvas**: Every `Canvas` records its owning Container ID (`owner_id`) and cannot render without a valid parent Container. A Canvas is **not** another Container—it does not draw borders, does not own global terminal coordinates, and does not manage outer region placement.
+3. **Nodes**: Every `CanvasNode` (`CanvasNode::Text(TextNode)` or `CanvasNode::Animation(AnimationNode)`) is owned exclusively by its parent `Canvas`. Node rendering methods (`render_in_allocation`) are module-private inside `src/ui/canvas.rs`, so ownerless nodes cannot render independently, cannot bypass their Canvas, and cannot write directly to the terminal.
 
-`src/app.rs` is the central orchestrator. It owns application state, the terminal guard, system collector and current snapshot, theme/layout state, active animation instances, command registry and command-line state, customizer and diagnostics views, and the `ConfigurationRuntime`.
+## Subsystem responsibilities
 
-Each loop iteration handles terminal input, updates or refreshes metrics according to the configured interval, advances animation runtimes, polls configuration changes, processes pending commits/diagnostics, and draws the current frame. The app coordinates subsystems; detailed layout and painting remain in their own modules.
+### Container (`src/ui/container.rs`, `src/ui/layout.rs`, `src/ui/widgets.rs`)
+
+- Represents a positioned panel in a flat layout (`egotop.layout`) or mosaic tree (`container_registry:layout` / `egotop.mosaic`).
+- Owns outer geometry (`outer_rect`), border inheritance (`Config.border` -> local `border` -> `container_styles`), background/gradient/opacity painting, and padding.
+- Computes `inner_rect` after subtracting borders and padding, and hands only those abstract local dimensions (`0..inner.width, 0..inner.height`) to its owned `Canvas`.
+- Owns `Canvas` lifecycle: destroying, replacing, or reloading a Container automatically drops its Canvas, Nodes, and associated per-node animation state.
+
+### Canvas (`src/ui/canvas.rs`)
+
+- Owned by a single Container; never inspects global terminal dimensions.
+- Owns an ordered list of typed `CanvasNode` values and a `CanvasLayoutConfig` (`direction`: `horizontal` | `vertical`, `gap`: `u16`).
+- Computes deterministic node allocations via `compute_canvas_layout`:
+  - **Automatic tiling**: Equal distribution by default (each node defaults to `weight = 1.0`). Two equal nodes split 50/50; three split evenly up to terminal-cell rounding.
+  - **Weighted distribution & constraints**: Supports per-node `weight`, `min_size`, and `max_size`. An iterative constraint solver locks nodes that hit `min_size` or `max_size` bounds and distributes remaining cells proportionally using Hamilton's largest-remainder method with lowest-index tie breaking.
+  - **Edge cases**: Zero-sized areas produce zero-sized allocations safely; insufficient space for gaps falls back cleanly to zero gap; unsatisfied minimums fall back proportionally so allocations never overlap or exceed Canvas boundaries.
+  - **Resizing**: `Canvas::resolve_layout(area)` caches allocations by `(area, nodes.len())` and automatically recalculates whenever the Container resizes or nodes change.
+- Coordinates rendering by invoking each node inside an isolated `blit_isolated_canvas` scratch buffer sized strictly to that node's `NodeAllocation.rect`, preventing any node from drawing outside its bounds.
+
+### Nodes (`CanvasNode`)
+
+`CanvasNode` is a native Rust enum (`Text(TextNode)` | `Animation(AnimationNode)`). The engine dispatches node-specific layout preferences, animation updates, and rendering behavior by variant while keeping ownership and spatial distribution inside `Canvas`. Adding a new node type requires adding a variant and its self-contained renderer without rewriting the Canvas tiling engine.
+
+#### `TextNode`
+
+- Constructed in Lua via `egotop.text(options)` returning opaque `LuaCanvasNode` userdata.
+- Supports static strings, multiline strings, explicit `\n` breaks, empty strings, consecutive/trailing newlines, Unicode, double-width characters, combining marks, display-width-aware word wrapping (`wrap`), and horizontal alignment (`left`, `center`, `right`, `justify`) within its allocated region.
+- Never computes positions using UTF-8 byte length; segments text into terminal display clusters using `unicode-width`, attaching zero-width combining characters to their base cell and preventing double-width glyphs from overflowing allocation boundaries.
+- Composites `foreground` (`color`, `opacity`) and optional `background` (`color`, `opacity`) through the existing theme color helpers (`parse_color`, `blend_color`, `apply_color_opacity`). When `background` is omitted, the owning Container's background is preserved untouched.
+
+#### `AnimationNode`
+
+- Constructed in Lua via `egotop.animation(options)` returning opaque `LuaCanvasNode` userdata.
+- Reuses Egotop's existing animation engines (`SpinnerState`, `TypewriterState`, `FramesState`, `MatrixEffect`, `ParticlesEffect`, `AsciiObjectState`, and `LuaCanvasInstance` scripts) via `ComponentAnimationStore` (`src/ui/components.rs`).
+- Stores per-node state under deterministic keys (`<container>::node::<index>`) so multiple animation nodes update independently at their configured FPS/speed without recreating unrelated sibling nodes.
+- Renders strictly within its Canvas-allocated `Rect` with automatic clipping.
 
 ## Module map
 
-The module boundaries below describe the current source layout, not a proposed future design. The `App` coordinates the subsystems, while the specialized modules own the data structures and operations they expose.
+| Module | Responsibility |
+| --- | --- |
+| `src/config/` | Native `Config` schema, Lua-only config loader (`egotop.lua`), path resolution, theme/animation data structures. |
+| `src/lua/` | Lua 5.4 VM, `egotop.*` public API (`api.rs`), embedded builtins (`builtins.rs`), low-level `CanvasBuffer`, effects, intro animation runtime, metrics, fonts, serializer. |
+| `src/ui/canvas.rs` | Native `Canvas`, `CanvasNode`, `TextNode`, `AnimationNode`, and automatic tiling layout engine. |
+| `src/ui/container.rs` | `ContainerConfig` (owning `Canvas`), border resolution, container styles and sizes. |
+| `src/ui/layout.rs` | Outer/inner container layout geometry, flat/mosaic solvers, and `ExclusionMask`. |
+| `src/ui/components.rs` | `ComponentAnimationStore` managing per-container and per-node animation state lifecycles and rendering. |
+| `src/ui/widgets.rs` | Container outer surface painting (borders, backgrounds, gradients) and Canvas rendering dispatch. |
+| `src/runtime/` | Resource registry, Lua-only parse/validation pipeline (`pipeline.rs`), diagnostics, last-known-good state, file watcher, debouncer, and full-reload coordinator (`coordinator.rs`). |
+| `src/terminal/` | Crossterm terminal management, input handling, and centralized frame composition (`renderer.rs`). |
+| `src/animation/` | Native animation primitives, easing, geometry, timelines, scenes, and built-in native transitions. |
+| `src/system/` | Linux-oriented system snapshot collector (CPU, memory, disks, GPUs, network, session, uptime). |
 
-| Module / path | Responsibility and reason for the boundary | Consumes | Exposes to other modules |
-| --- | --- | --- | --- |
-| `src/main.rs`, `src/lib.rs` | Separate the executable entry point from the reusable crate/module root. | Process arguments and crate declarations. | `main()` delegates to `egotop::cli::run()`; `lib.rs` makes the application modules available. |
-| `src/app.rs` | Owns application orchestration rather than low-level drawing or resource parsing. | Config bundle, terminal input, system snapshots, commands, runtime commits, animation instances. | `App` construction, event loop, state transitions, command handling, frame draw coordination. |
-| `src/cli/` (`mod.rs`, `config.rs`, `fonts.rs`, `doctor.rs`, `context.rs`) | Keeps process-level argument parsing and one-shot inspection/diagnostic commands outside the interactive event loop. | CLI arguments, config loaders, runtime resource checks, terminal/system diagnostics. | `cli::run()` and config/fonts/doctor/context command handlers. |
-| `src/command/` (`registry.rs`, `parser.rs`, `completion.rs`) | Defines the interactive command language independently of the command effects performed by the app. | Command names/aliases, input tokens, completion context. | Command descriptors, parsed command variants, contextual completion results. `App` dispatches the parsed variants. |
-| `src/config/` (`schema.rs`, `loader.rs`, `paths.rs`, `theme_loader.rs`, `animation_loader.rs`) | Owns native configuration types, default values, file locations, and resource-specific deserialization/validation. | Lua config path, native defaults, Lua/TOML resource files. | `Config` and related schema types, path resolution, main-config loading, theme entries, validated declarative animation packages. |
-| `src/lua/` (`mod.rs`, `api.rs`, `builtins.rs`, `canvas.rs`, `effects.rs`, `animation_runtime.rs`, `metrics.rs`, `fonts.rs`, `serializer.rs`) | Isolates embedded Lua execution and translation between Lua values and Rust-owned runtime types. This avoids giving scripts ownership of terminal state. | Lua source, embedded/user modules, native config, current metrics, Canvas buffers. | VM setup and module lookup; public `egotop` API registration; `LuaConfigBundle`; Canvas userdata; effect/intro callback instances; Lua metric snapshots; font loading; configuration serialization. |
-| `src/runtime/` (`coordinator.rs`, `pipeline.rs`, `registry.rs`, `state.rs`, `diagnostics.rs`, `watcher.rs`, `debouncer.rs`, `managers.rs`) | Owns the resource lifecycle that sits between filesystem changes and application state. The coordinator centralizes reload instead of letting each resource type update itself independently. | Resolved resource paths, filesystem events, Lua/config/theme/animation parsers. | `ConfigurationRuntime`, resource registry and generation state, diagnostics, last-known-good state, watcher/debouncer events, validated reload commits. |
-| `src/system/` (`mod.rs`, `hardware.rs`, `os.rs`, `session.rs`, `uptime.rs`) | Collects host information separately from presentation so the same snapshot can feed built-in widgets and Lua panels. | Linux system interfaces and process/session environment. | `SystemSnapshot`, hardware/network/OS/session data, uptime and formatting helpers. `src/lua/metrics.rs` converts snapshots to Lua tables. |
-| `src/terminal/` (`mod.rs`, `input.rs`, `renderer.rs`, `diagnostics.rs`) | Owns terminal-specific setup, restoration, event conversion, capability checks, and final output. It is the boundary between application buffers and the real terminal. | Crossterm events, ratatui buffers, terminal dimensions/capabilities. | `TerminalGuard`, normalized input events, terminal diagnostics, `TerminalRenderer` frame output. |
-| `src/ui/` (`container.rs`, `layout.rs`, `widgets.rs`, `components.rs`, `theme.rs`, `borders.rs`, `fonts.rs`, `typography.rs`, `customizer.rs`) | Owns presentation models and geometry independently from the application lifecycle. | Native config, available terminal size, Canvas/component state, theme data. | Container definitions and effective styles, flat/mosaic layout geometry, widgets, border/theme resolution, component Canvas lifecycle, font/typography rendering, customizer/diagnostic view models. |
-| `src/animation/` (`mod.rs`, `scene.rs`, `timeline.rs`, `transition.rs`, `backgrounds.rs`, `geometry.rs`, `easing.rs`, `particles.rs`, `matrix.rs`, `scanlines.rs`, `text_fx.rs`, `water.rs`, `none.rs`) | Implements native animation and background primitives independently of how a package or command selects them. | Validated animation definitions, elapsed/delta time, layer configuration, render targets. | Effect implementations, scene/timeline state, transitions, easing/geometry helpers, background layer rendering. |
+## Configuration and reload lifecycle
 
-The corresponding resource source tree is separate from Rust modules: `lua/egotop.lua` is the embedded default application file; `lua/themes/`, `lua/animations/`, `lua/effects/`, `lua/fonts/`, and `lua/panels/` contain bundled Lua resources; `assets/animations/` contains bundled TOML animation packages. User copies are resolved under the configured resource root.
-
-## Lua runtime initialization and configuration evaluation
-
-The main configuration path is `~/.config/egotop/egotop.lua` by default. `src/config/paths.rs` resolves the root and resource directories. `src/config/loader.rs` ensures the default Lua configuration tree exists when needed and rejects non-Lua main configuration files.
-
-The Lua setup and config evaluation flow is:
-
-1. The loader reads the source file.
-2. `src/lua/mod.rs` classifies Lua source so incomplete input can be reported separately from syntax errors. The compile/classification stage does not execute the incomplete source.
-3. A fresh Lua VM is created and configured. Its package path resolves user modules before embedded built-ins, allowing user resource modules to override built-in names.
-4. `register_egotop_api` installs the public `egotop` table from `src/lua/api.rs`.
-5. The source is evaluated. API calls mutate a `LuaConfigBundle`, which holds the parsed app configuration plus resolved theme, effects, startup animation, and diagnostics.
-6. Native validation checks configuration constraints and the runtime uses the resulting bundle to initialize app state.
-
-Lua is embedded through `mlua` with Lua 5.4. Users do not need to install a separate Lua interpreter to run the application.
-
-## Configuration model and containers
-
-The main native configuration model is defined in `src/config/schema.rs`. Lua tables are parsed in `src/lua/api.rs` into this schema and into container definitions from `src/ui/container.rs`.
-
-There are two layout paths:
-
-- `egotop.layout({ containers = {...} })` parses a flat list and resets the flat UI definition. It does not accept a recursive `children` tree.
-- `egotop.container_registry()` enables explicit registration/activation. `register()` stores leaf definitions, `layout()` stores a mosaic tree, and `start(ids)` selects the containers that participate in the layout.
-
-Mosaic split nodes are recursive, but containers remain leaves. A container's content/canvas is not itself a nested container.
-
-### Global border handling
-
-The global default is `Config.border`, populated by `egotop.config({ border = {...} })`. Each `ContainerConfig.border` is optional:
-
-- Missing local border (`None`) inherits the global border.
-- A local border table replaces the global border config for that container.
-- `{ enabled = false }` explicitly disables that container's border.
-- `style = "none"` also resolves to a disabled border.
-- `container_styles[id].border_style` and `.border_color` are applied as later per-container style adjustments.
-- If the effective border has no explicit style, the active theme's `border_type` supplies the style fallback.
-
-`resolve_container_border` in `src/ui/container.rs` is the central resolution point. Layout resolves the effective border before calculating the container's inner geometry. Renderers consume that resolved result; they must not independently reimplement precedence. The border around the screen-sized background canvas is a separate setting and is not inherited by containers.
-
-## Rendering pipeline
-
-Rendering is based on ratatui buffers and independent visual surfaces. The app requests layout geometry, widgets paint containers into the frame buffer, and `TerminalRenderer` composes global layers while respecting container exclusion regions.
-
-```mermaid
-flowchart TD
-    APP[App::draw] --> GEO[Layout calculation]
-    GEO --> BORD[Resolve effective container border]
-    BORD --> WIDGETS[Container widgets and content]
-    BG[Background pipeline] --> COMPOSE[Frame composition]
-    INTRO[Lua intro runtime] --> COMPOSE
-    FX[Background Lua effects / native layers] --> COMPOSE
-    WIDGETS --> COMPOSE
-    CANVAS[Container Canvas surfaces] --> WIDGETS
-    COMPOSE --> BUFFER[Ratatui frame buffer]
-    BUFFER --> OUTPUT[Crossterm terminal output]
-```
-
-The background is a screen-sized surface behind containers. It is not a container and does not consume layout space. A container Canvas callback receives its own width/height and draws in local coordinates. The renderer composites these surfaces and uses the registered exclusion/region logic so global effects do not overwrite protected container content or titles.
-
-`src/lua/canvas.rs` contains the reusable drawing primitives. `src/ui/container.rs` and `src/ui/layout.rs` own geometry and style resolution. `src/ui/widgets.rs` paints container frames and content. `src/terminal/renderer.rs` handles terminal frame composition.
-
-## Lua drawing and callback isolation
-
-A Canvas callback receives a userdata object representing its isolated drawing surface plus a context table. Container callbacks are dumped to bytecode and loaded into a separate Lua VM. The implementation does not preserve outer-scope upvalues. Use callback arguments/context, the documented `ctx.state.fields`, and modules available to the callback VM; do not depend on a local closure capturing values from the top-level config file.
-
-The Canvas reports its name, description, width, height, aspect, cell aspect, and detail level. Drawing methods include cell/text/ascii/fill/clear, z-buffered writes, normalized geometry, polygon/triangle primitives, sampling, and color/math helpers. See [rendering API](api/rendering.md).
-
-## Animation and visual effects: distinct systems
-
-Egotop contains several related but separate systems:
-
-1. **Lua intro runtime** (`src/lua/animation_runtime.rs`): independent Lua VM and Canvas for startup/programmed animations. It supports lifecycle/update callbacks, scheduling helpers, reveal progress, and output layers.
-2. **Lua background effects** (`src/lua/effects.rs`): isolated Lua Canvas instances for ongoing background effect modules, typically loaded from `lua/effects/` or the user `effects/` directory.
-3. **Container Canvas scripts** (`src/lua/effects.rs` and `src/ui/components.rs`): isolated drawing instances attached to a container; a container may use a named script or inline callbacks.
-4. **Declarative TOML animation packages** (`src/config/animation_loader.rs`, `src/animation/`): manifests and tracks that describe scenes, keyframes, layers, transitions, and native effects.
-
-These resources have separate names, type/slot validation, loading paths, and lifecycles. A Lua intro is not automatically a background effect, and a Canvas script is not a TOML scene package.
-
-## System metrics and Lua contexts
-
-`src/system/` collects `SystemSnapshot` values. The app publishes the latest snapshot through `src/lua/metrics.rs`, which exposes `egotop.sys()` and `egotop.metrics()`. Both functions return the same new Lua table snapshot. Fields that are unavailable may be absent/nil; arrays use Lua's one-based indexing. Canvas and animation contexts also receive snapshot data through `ctx.sys` and `ctx.metrics`.
-
-The collector reads Linux system interfaces and desktop/session environment values. A missing metric is not guaranteed to be an error; Lua panels should handle missing values.
-
-## Resource management and reload
-
-`src/runtime/coordinator.rs` owns `ConfigurationRuntime`. It ties together:
-
-- `RuntimePaths`, which names the main config and resource roots;
-- `ResourceRegistry`, which tracks loaded/known resource entries;
-- the parse/schema/semantic validation pipeline;
-- `DiagnosticEngine`, which records structured problems;
-- `LastKnownGoodState`, which holds committed runtime resources;
-- `FileWatcher` and `ChangeDebouncer`.
-
-A watcher event is queued, filtered, and debounced. When a batch settles, the coordinator runs a full reload: it rebuilds resource collections from disk, reparses `egotop.lua`, validates the complete result, and commits it as a new generation. The app applies the commit at its orchestration boundary. If parsing or validation fails, the last-known-good state is retained. Manual `:reload` uses the same full reload behavior.
-
-The watcher uses `notify::RecommendedWatcher` where available, watches configured roots recursively, ignores editor/build/VCS noise, and can recover/rescan after watcher errors. File events do not imply fine-grained incremental reload: the normal automatic path is a debounced full rebuild.
-
-## Error handling and diagnostics
-
-Lua source classification distinguishes incomplete input and syntax errors. The runtime pipeline produces structured diagnostics with resource kind/path and validation information. Invalid reloads do not replace the active configuration. Diagnostics are surfaced through the `:errors` and `:messages` views and through CLI validation commands.
-
-Lua callbacks run in isolated VMs. A callback failure is associated with its runtime instance; it does not grant the callback direct write access to other containers' buffers. The app/runtime owns recovery and presentation of diagnostics.
-
-## Terminal lifecycle and input
-
-`src/terminal/mod.rs` provides `TerminalGuard`, which enables raw mode, enters the alternate screen, enables mouse capture, hides the cursor, and restores terminal state on drop. A panic hook and Unix termination handlers also attempt restoration. `src/terminal/input.rs` provides the crossterm input abstraction used by the app.
-
-The app dispatches normal keys, command-line editing, customizer navigation, diagnostic navigation, and mouse events. The command definitions live in `src/command/registry.rs`; actual behavior is handled in `src/app.rs`. The current UI does not provide generic drag-to-move or drag-to-resize container interactions.
-
-## Build and test orientation
-
-- `cargo check` checks the Rust crate.
-- `cargo fmt -- --check` validates formatting.
-- `cargo test --all-targets` runs unit and integration tests.
-- `egotop config validate` and `egotop --check-config` validate a user configuration.
-
-When changing a subsystem, update its tests and the corresponding API/architecture documentation. The root `AGENT.md` includes the module map and common source locations.
+1. **Lua-only loading**: `src/config/loader.rs` and `src/runtime/pipeline.rs` accept only `.lua` configuration/theme/layout files (plus `.flf` FIGlet fonts). Non-Lua configuration files are rejected with diagnostic `E1001`.
+2. **Watch and debounce**: `src/runtime/watcher.rs` and `src/runtime/debouncer.rs` watch `~/.config/egotop/` and trigger full reloads through `ConfigurationRuntime`.
+3. **Last-known-good protection**: On syntax, schema, or semantic validation errors, the runtime records structured diagnostics and keeps the previous valid configuration active.
+4. **State cleanup**: When a Container is removed, hidden, replaced, or reloaded, `ComponentAnimationStore::update_all` prunes all inactive container and `<container>::node::<index>` animation states so no stale rendering state remains.

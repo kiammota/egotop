@@ -242,11 +242,10 @@ impl ConfigurationRuntime {
         let mut next_fonts: BTreeSet<String> = BTreeSet::new();
         let mut next_config = self.lkg.config.clone();
 
-        // Scan and validate every on-disk theme (lua + toml), layout, font, animation package.
+        // Scan and validate every on-disk Lua theme, layout, and custom font.
         let mut batch = Vec::new();
         collect_theme_entries(&self.paths.themes_dir, &mut batch);
-        collect_animation_entries(&self.paths.animations_dir, &mut batch);
-        collect_toml_entries(&self.paths.layouts_dir, &mut batch);
+        collect_lua_entries(&self.paths.layouts_dir, &mut batch);
         collect_font_entries(&self.paths.root_dir.join("fonts"), &mut batch);
         // Also collect fonts from the standard fonts path helper when distinct.
         let fonts_dir = paths::fonts_path();
@@ -475,7 +474,7 @@ impl ConfigurationRuntime {
         let mut next_layouts = self.lkg.layouts.clone();
         let mut next_fonts = self.lkg.custom_fonts.clone();
 
-        // Normalize target paths (so e.g. pkg/assets/core.txt resolves to pkg/animation.toml)
+        // Normalize target paths before validation
         let mut unique_targets: Vec<(ResourceKind, String, PathBuf, WatchEventKind)> = Vec::new();
         for ch in changes {
             let Some((kind, key, effective_path)) = self.classify_path(&ch.path) else {
@@ -819,7 +818,7 @@ impl ConfigurationRuntime {
         if (p.starts_with(&themes_norm) || raw_path.starts_with(&self.paths.themes_dir))
             && matches!(
                 p.extension().and_then(|e| e.to_str()),
-                Some("toml" | "lua")
+                Some("lua")
             )
         {
             let key = p
@@ -830,33 +829,13 @@ impl ConfigurationRuntime {
             return Some((ResourceKind::Theme, key, raw_path.to_path_buf()));
         }
 
-        let anim_norm = fs::canonicalize(&self.paths.animations_dir)
-            .unwrap_or_else(|_| self.paths.animations_dir.clone());
-        if p.starts_with(&anim_norm) || raw_path.starts_with(&self.paths.animations_dir) {
-            // Asset or manifest inside <animations>/<pkg>/... maps to <pkg>/animation.toml
-            let rel = p
-                .strip_prefix(&anim_norm)
-                .or_else(|_| raw_path.strip_prefix(&self.paths.animations_dir))
-                .ok()?;
-            let mut comps = rel.components();
-            let first = comps.next()?.as_os_str().to_str()?.to_string();
-            let pkg_dir = self.paths.animations_dir.join(&first);
-            let pkg_manifest = pkg_dir.join("animation.toml");
-            if pkg_dir.is_dir() && pkg_manifest.is_file() {
-                return Some((ResourceKind::Animation, first, pkg_manifest));
-            }
-            if p.extension().and_then(|e| e.to_str()) == Some("toml") {
-                let key = first.trim_end_matches(".toml").to_string();
-                return Some((ResourceKind::Animation, key, raw_path.to_path_buf()));
-            }
-        }
 
         let layouts_norm = fs::canonicalize(&self.paths.layouts_dir)
             .unwrap_or_else(|_| self.paths.layouts_dir.clone());
         if (p.starts_with(&layouts_norm) || raw_path.starts_with(&self.paths.layouts_dir))
             && matches!(
                 p.extension().and_then(|e| e.to_str()),
-                Some("toml" | "lua")
+                Some("lua")
             )
         {
             let key = p
@@ -959,13 +938,13 @@ fn apply_parsed_to_candidate(
     }
 }
 
-fn collect_toml_entries(dir: &Path, out: &mut Vec<PendingChange>) {
+fn collect_lua_entries(dir: &Path, out: &mut Vec<PendingChange>) {
     let Ok(entries) = fs::read_dir(dir) else {
         return;
     };
     for entry in entries.flatten() {
         let path = entry.path();
-        if path.extension().and_then(|e| e.to_str()) == Some("toml") {
+        if path.extension().and_then(|e| e.to_str()) == Some("lua") {
             out.push(PendingChange {
                 path,
                 kind: WatchEventKind::Modified,
@@ -984,7 +963,7 @@ fn collect_theme_entries(dir: &Path, out: &mut Vec<PendingChange>) {
         let path = entry.path();
         if matches!(
             path.extension().and_then(|e| e.to_str()),
-            Some("lua" | "toml")
+            Some("lua")
         ) {
             // Skip private helpers such as themes/_util.lua
             if path
@@ -1021,29 +1000,3 @@ fn collect_font_entries(dir: &Path, out: &mut Vec<PendingChange>) {
     }
 }
 
-fn collect_animation_entries(dir: &Path, out: &mut Vec<PendingChange>) {
-    let Ok(entries) = fs::read_dir(dir) else {
-        return;
-    };
-    for entry in entries.flatten() {
-        let path = entry.path();
-        if path.is_dir() {
-            let manifest = path.join("animation.toml");
-            if manifest.is_file() {
-                out.push(PendingChange {
-                    path: manifest,
-                    kind: WatchEventKind::Modified,
-                    last_event_at: Instant::now(),
-                    event_count: 1,
-                });
-            }
-        } else if path.extension().and_then(|e| e.to_str()) == Some("toml") {
-            out.push(PendingChange {
-                path,
-                kind: WatchEventKind::Modified,
-                last_event_at: Instant::now(),
-                event_count: 1,
-            });
-        }
-    }
-}

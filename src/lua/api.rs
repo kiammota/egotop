@@ -3,14 +3,46 @@ use crate::config::{
 };
 use crate::lua::LuaConfigBundle;
 use crate::ui::borders::parse_border_style;
+use crate::ui::canvas::{
+    AnimationNode, AnimationNodeKind, CanvasLayoutConfig, CanvasNode, ColorStyle, LayoutDirection,
+    NodeLayout, TextAlignment, TextNode,
+};
 use crate::ui::container::{
     ComponentAnimationConfig, ComponentCategory, ComponentKind, ContainerBorderConfig,
     ContainerConfig, ContainerGradient, ContainerSize, EffectPolicy, GradientDirection,
     InlineLuaScript, LayoutRegion, MosaicDirection, MosaicNode,
 };
-use mlua::{Function, Lua, LuaSerdeExt, Table, Value};
+use mlua::{Function, Lua, LuaSerdeExt, Table, UserData, UserDataFields, UserDataMethods, Value};
 use std::collections::HashSet;
 use std::sync::{Arc, Mutex};
+
+/// Native Rust typed Canvas node exposed to Lua as opaque UserData.
+/// Constructed exclusively via `egotop.text(options)` and `egotop.animation(options)`.
+/// Nodes cannot render independently and must be inserted into a Container's Canvas.
+#[derive(Debug, Clone)]
+pub struct LuaCanvasNode {
+    pub node: CanvasNode,
+}
+
+impl LuaCanvasNode {
+    pub fn new(node: CanvasNode) -> Self {
+        Self { node }
+    }
+}
+
+impl UserData for LuaCanvasNode {
+    fn add_fields<F: UserDataFields<Self>>(fields: &mut F) {
+        fields.add_field_method_get("node_type", |_, this| {
+            Ok(this.node.kind_name().to_string())
+        });
+    }
+
+    fn add_methods<M: UserDataMethods<Self>>(methods: &mut M) {
+        methods.add_method("type", |_, this, ()| {
+            Ok(this.node.kind_name().to_string())
+        });
+    }
+}
 
 fn set_restored_config(
     bundle: &mut LuaConfigBundle,
@@ -428,16 +460,78 @@ pub fn register_egotop_api(lua: &Lua, state: Arc<Mutex<LuaConfigBundle>>) -> mlu
         egotop.set("math", math_tbl)?;
     }
 
-    // egotop.container(tbl): validates flat container declaration (cannot nest containers)
+    // egotop.text(options): constructs a native Rust TextNode owned by a Container's Canvas.
+    egotop.set(
+        "text",
+        lua.create_function(|_, value: Value| {
+            let tbl = match value {
+                Value::Table(t) => t,
+                other => {
+                    return Err(mlua::Error::RuntimeError(format!(
+                        "egotop.text(options) expects an options table, got {}",
+                        other.type_name()
+                    )));
+                }
+            };
+            let node = parse_text_node_table(&tbl)?;
+            Ok(LuaCanvasNode::new(CanvasNode::Text(node)))
+        })?,
+    )?;
+
+    // egotop.animation(options): constructs a native Rust AnimationNode owned by a Container's Canvas.
+    egotop.set(
+        "animation",
+        lua.create_function(|_, value: Value| {
+            let tbl = match value {
+                Value::Table(t) => t,
+                other => {
+                    return Err(mlua::Error::RuntimeError(format!(
+                        "egotop.animation(options) expects an options table, got {}",
+                        other.type_name()
+                    )));
+                }
+            };
+            let node = parse_animation_node_table(&tbl)?;
+            Ok(LuaCanvasNode::new(CanvasNode::Animation(node)))
+        })?,
+    )?;
+
+    // egotop.container(options): validates flat container declaration, Canvas layout, and typed nodes.
     egotop.set(
         "container",
-        lua.create_function(|_, tbl: Table| {
+        lua.create_function(|_, value: Value| {
+            let tbl = match value {
+                Value::Table(t) => t,
+                other => {
+                    return Err(mlua::Error::RuntimeError(format!(
+                        "egotop.container(options) expects an options table, got {}",
+                        other.type_name()
+                    )));
+                }
+            };
             if tbl.contains_key("children")? {
                 return Err(mlua::Error::RuntimeError(
                     "A container cannot contain another container ('children' is forbidden)"
                         .to_string(),
                 ));
             }
+            if let Ok(layout_val) = tbl.get::<Value>("layout")
+                && !layout_val.is_nil()
+            {
+                let Value::Table(ltbl) = layout_val else {
+                    return Err(mlua::Error::RuntimeError(
+                        "Container 'layout' must be a table ({ direction = ..., gap = ... })"
+                            .to_string(),
+                    ));
+                };
+                let _ = parse_canvas_layout_table(&ltbl)?;
+            }
+            if let Ok(content_val) = tbl.get::<Value>("content")
+                && !content_val.is_nil()
+            {
+                validate_container_content_value(&content_val)?;
+            }
+            tbl.set("__egotop_container", true)?;
             Ok(tbl)
         })?,
     )?;
@@ -1166,8 +1260,22 @@ fn parse_container_table(tbl: &Table, index: usize) -> mlua::Result<ContainerCon
             c.content.fields = Some(vec);
         }
     }
-    if let Ok(content) = tbl.get::<Table>("content") {
-        parse_content_declaration(&content, &mut c)?;
+    c.canvas.set_owner(&c.name);
+    if let Ok(layout_val) = tbl.get::<Value>("layout")
+        && !layout_val.is_nil()
+    {
+        let Value::Table(ltbl) = layout_val else {
+            return Err(mlua::Error::RuntimeError(format!(
+                "Container '{}' layout must be a table",
+                c.name
+            )));
+        };
+        c.canvas.set_layout(parse_canvas_layout_table(&ltbl)?);
+    }
+    if let Ok(content_val) = tbl.get::<Value>("content")
+        && !content_val.is_nil()
+    {
+        parse_content_value(&content_val, &mut c)?;
     }
     if let Ok(anim_str) = tbl.get::<String>("animation") {
         c.content.script = Some(anim_str.clone());
@@ -1245,52 +1353,447 @@ fn parse_container_table(tbl: &Table, index: usize) -> mlua::Result<ContainerCon
     Ok(c)
 }
 
-fn parse_content_declaration(content: &Table, container: &mut ContainerConfig) -> mlua::Result<()> {
-    if content.raw_len() > 0 {
-        let mut blocks = Vec::new();
-        for block in content.sequence_values::<Table>() {
-            let block = block?;
-            let kind = block
-                .get::<String>("kind")
-                .or_else(|_| block.get::<String>("type"))
-                .unwrap_or_else(|_| "text".into());
-            if kind.eq_ignore_ascii_case("telemetry") || kind.eq_ignore_ascii_case("canvas") {
-                return Err(mlua::Error::RuntimeError(
-                    "Container content lists currently compose static text blocks; use telemetry or canvas as the single content value".into(),
-                ));
-            }
-            if let Ok(text) = block.get::<String>("text") {
-                blocks.push(text);
-            }
+fn parse_color_style_value(val: Value, field_name: &str) -> mlua::Result<ColorStyle> {
+    match val {
+        Value::String(s) => {
+            let raw = s.to_str()?.to_string();
+            ColorStyle::new(raw, 1.0).map_err(mlua::Error::RuntimeError)
         }
-        container.kind = ComponentKind::Text;
-        container.category = ComponentCategory::Static;
-        if !blocks.is_empty() {
-            container.content.text = Some(blocks.join("\n"));
+        Value::Table(tbl) => {
+            let color = match tbl.get::<Value>("color")? {
+                Value::Nil => None,
+                Value::String(s) => Some(s.to_str()?.to_string()),
+                other => {
+                    return Err(mlua::Error::RuntimeError(format!(
+                        "{field_name}.color must be a string, got {}",
+                        other.type_name()
+                    )));
+                }
+            };
+            let opacity = match tbl.get::<Value>("opacity")? {
+                Value::Nil => 1.0,
+                Value::Number(n) => n as f32,
+                Value::Integer(n) => n as f32,
+                other => {
+                    return Err(mlua::Error::RuntimeError(format!(
+                        "{field_name}.opacity must be a number in 0.0..=1.0, got {}",
+                        other.type_name()
+                    )));
+                }
+            };
+            let style = ColorStyle { color, opacity };
+            style.validate().map_err(mlua::Error::RuntimeError)?;
+            Ok(style)
         }
-        return Ok(());
+        other => Err(mlua::Error::RuntimeError(format!(
+            "{field_name} must be a table ({{ color = ..., opacity = ... }}) or color string, got {}",
+            other.type_name()
+        ))),
+    }
+}
+
+fn parse_node_layout_table(tbl: &Table) -> mlua::Result<NodeLayout> {
+    let mut layout = NodeLayout::default();
+    match tbl.get::<Value>("weight")? {
+        Value::Nil => {}
+        Value::Number(n) => layout.weight = n as f32,
+        Value::Integer(n) => layout.weight = n as f32,
+        other => {
+            return Err(mlua::Error::RuntimeError(format!(
+                "layout.weight must be a positive number, got {}",
+                other.type_name()
+            )));
+        }
+    }
+    match tbl.get::<Value>("min_size")? {
+        Value::Nil => {}
+        Value::Integer(n) if n >= 0 => layout.min_size = Some(n as u16),
+        Value::Number(n) if n.is_finite() && n >= 0.0 => layout.min_size = Some(n as u16),
+        other => {
+            return Err(mlua::Error::RuntimeError(format!(
+                "layout.min_size must be a non-negative integer, got {}",
+                other.type_name()
+            )));
+        }
+    }
+    match tbl.get::<Value>("max_size")? {
+        Value::Nil => {}
+        Value::Integer(n) if n >= 0 => layout.max_size = Some(n as u16),
+        Value::Number(n) if n.is_finite() && n >= 0.0 => layout.max_size = Some(n as u16),
+        other => {
+            return Err(mlua::Error::RuntimeError(format!(
+                "layout.max_size must be a non-negative integer, got {}",
+                other.type_name()
+            )));
+        }
+    }
+    let align_val = match tbl.get::<Value>("align")? {
+        Value::Nil => tbl.get::<Value>("alignment")?,
+        v => v,
+    };
+    match align_val {
+        Value::Nil => {}
+        Value::String(s) => {
+            layout.align =
+                Some(TextAlignment::parse(&s.to_str()?).map_err(mlua::Error::RuntimeError)?);
+        }
+        other => {
+            return Err(mlua::Error::RuntimeError(format!(
+                "layout.align must be a string, got {}",
+                other.type_name()
+            )));
+        }
+    }
+    layout.validate().map_err(mlua::Error::RuntimeError)?;
+    Ok(layout)
+}
+
+fn parse_canvas_layout_table(tbl: &Table) -> mlua::Result<CanvasLayoutConfig> {
+    let mut cfg = CanvasLayoutConfig::default();
+    match tbl.get::<Value>("direction")? {
+        Value::Nil => {}
+        Value::String(s) => {
+            cfg.direction =
+                LayoutDirection::parse(&s.to_str()?).map_err(mlua::Error::RuntimeError)?;
+        }
+        other => {
+            return Err(mlua::Error::RuntimeError(format!(
+                "layout.direction must be 'horizontal' or 'vertical', got {}",
+                other.type_name()
+            )));
+        }
+    }
+    match tbl.get::<Value>("gap")? {
+        Value::Nil => {}
+        Value::Integer(n) if n >= 0 => cfg.gap = n as u16,
+        Value::Number(n) if n.is_finite() && n >= 0.0 => cfg.gap = n as u16,
+        other => {
+            return Err(mlua::Error::RuntimeError(format!(
+                "layout.gap must be a non-negative integer, got {}",
+                other.type_name()
+            )));
+        }
+    }
+    Ok(cfg)
+}
+
+fn parse_text_node_table(tbl: &Table) -> mlua::Result<TextNode> {
+    for forbidden in ["children", "containers", "border", "region"] {
+        if tbl.contains_key(forbidden)? {
+            return Err(mlua::Error::RuntimeError(format!(
+                "egotop.text() cannot declare Container property '{forbidden}'; TextNode belongs inside a Container's Canvas"
+            )));
+        }
+    }
+    let mut node = TextNode::default();
+    match tbl.get::<Value>("content")? {
+        Value::Nil => {}
+        Value::String(s) => node.content = s.to_str()?.to_string(),
+        other => {
+            return Err(mlua::Error::RuntimeError(format!(
+                "egotop.text().content must be a string, got {}",
+                other.type_name()
+            )));
+        }
+    }
+    let align_val = match tbl.get::<Value>("alignment")? {
+        Value::Nil => tbl.get::<Value>("align")?,
+        v => v,
+    };
+    match align_val {
+        Value::Nil => {}
+        Value::String(s) => {
+            node.alignment =
+                TextAlignment::parse(&s.to_str()?).map_err(mlua::Error::RuntimeError)?;
+        }
+        other => {
+            return Err(mlua::Error::RuntimeError(format!(
+                "egotop.text().alignment must be a string, got {}",
+                other.type_name()
+            )));
+        }
+    }
+    match tbl.get::<Value>("wrap")? {
+        Value::Nil => {}
+        Value::Boolean(b) => node.wrap = b,
+        other => {
+            return Err(mlua::Error::RuntimeError(format!(
+                "egotop.text().wrap must be a boolean, got {}",
+                other.type_name()
+            )));
+        }
+    }
+    let fg_val = tbl.get::<Value>("foreground")?;
+    if !fg_val.is_nil() {
+        node.foreground = parse_color_style_value(fg_val, "egotop.text().foreground")?;
+    }
+    let bg_val = tbl.get::<Value>("background")?;
+    if !bg_val.is_nil() {
+        node.background = Some(parse_color_style_value(bg_val, "egotop.text().background")?);
+    }
+    match tbl.get::<Value>("layout")? {
+        Value::Nil => {}
+        Value::Table(ltbl) => node.layout = parse_node_layout_table(&ltbl)?,
+        other => {
+            return Err(mlua::Error::RuntimeError(format!(
+                "egotop.text().layout must be a table, got {}",
+                other.type_name()
+            )));
+        }
+    }
+    node.validate().map_err(mlua::Error::RuntimeError)?;
+    Ok(node)
+}
+
+fn parse_animation_node_table(tbl: &Table) -> mlua::Result<AnimationNode> {
+    for forbidden in ["children", "containers", "border", "region"] {
+        if tbl.contains_key(forbidden)? {
+            return Err(mlua::Error::RuntimeError(format!(
+                "egotop.animation() cannot declare Container property '{forbidden}'; AnimationNode belongs inside a Container's Canvas"
+            )));
+        }
+    }
+    let mut node = AnimationNode::default();
+    let script_opt = match tbl.get::<Value>("script")? {
+        Value::Nil => None,
+        Value::String(s) => Some(s.to_str()?.to_string()),
+        other => {
+            return Err(mlua::Error::RuntimeError(format!(
+                "egotop.animation().script must be a string, got {}",
+                other.type_name()
+            )));
+        }
+    };
+    node.script = script_opt.clone();
+
+    let kind_val = tbl.get::<Value>("type")?;
+    let kind_val = if kind_val.is_nil() {
+        tbl.get::<Value>("kind")?
+    } else {
+        kind_val
+    };
+    match kind_val {
+        Value::String(s) => {
+            node.kind =
+                AnimationNodeKind::parse(&s.to_str()?).map_err(mlua::Error::RuntimeError)?;
+        }
+        Value::Nil if script_opt.is_some() => {
+            node.kind = AnimationNodeKind::Script;
+        }
+        Value::Nil => {
+            return Err(mlua::Error::RuntimeError(
+                "egotop.animation() requires 'type' (e.g. 'spinner', 'typewriter', 'matrix', 'particles', 'frames', 'ascii_object', or 'script')"
+                    .to_string(),
+            ));
+        }
+        other => {
+            return Err(mlua::Error::RuntimeError(format!(
+                "egotop.animation().type must be a string, got {}",
+                other.type_name()
+            )));
+        }
     }
 
-    let kind = content
-        .get::<String>("kind")
-        .or_else(|_| content.get::<String>("type"));
-    if let Ok(kind) = kind {
-        container.kind = parse_component_kind(&kind);
-        container.category = container.kind.expected_category();
+    if let Value::String(s) = tbl.get::<Value>("style")? {
+        node.style = Some(s.to_str()?.to_string());
     }
-    if let Ok(text) = content.get::<String>("text") {
-        container.content.text = Some(text);
+    if let Value::String(s) = tbl.get::<Value>("text")? {
+        node.text = Some(s.to_str()?.to_string());
     }
-    if let Ok(script) = content.get::<String>("script") {
-        container.content.script = Some(script);
+    match tbl.get::<Value>("frames")? {
+        Value::Nil => {}
+        Value::Table(ftbl) => {
+            node.frames = ftbl
+                .sequence_values::<String>()
+                .collect::<mlua::Result<Vec<_>>>()?;
+        }
+        other => {
+            return Err(mlua::Error::RuntimeError(format!(
+                "egotop.animation().frames must be an array of strings, got {}",
+                other.type_name()
+            )));
+        }
     }
-    if let Ok(fields) = content.get::<Table>("fields") {
-        let fields = fields
-            .sequence_values::<String>()
-            .collect::<mlua::Result<Vec<_>>>()?;
-        container.content.fields = Some(fields);
+    match tbl.get::<Value>("fps")? {
+        Value::Nil => {}
+        Value::Integer(n) if n > 0 => node.fps = Some(n as u32),
+        Value::Number(n) if n.is_finite() && n >= 1.0 => node.fps = Some(n as u32),
+        other => {
+            return Err(mlua::Error::RuntimeError(format!(
+                "egotop.animation().fps must be a positive integer (1..=120), got {}",
+                other.type_name()
+            )));
+        }
     }
-    Ok(())
+    match tbl.get::<Value>("speed")? {
+        Value::Nil => {}
+        Value::Number(n) => node.speed = n as f32,
+        Value::Integer(n) => node.speed = n as f32,
+        other => {
+            return Err(mlua::Error::RuntimeError(format!(
+                "egotop.animation().speed must be a positive number, got {}",
+                other.type_name()
+            )));
+        }
+    }
+    match tbl.get::<Value>("density")? {
+        Value::Nil => {}
+        Value::Number(n) => node.density = Some(n as f32),
+        Value::Integer(n) => node.density = Some(n as f32),
+        other => {
+            return Err(mlua::Error::RuntimeError(format!(
+                "egotop.animation().density must be a number in 0.0..=1.0, got {}",
+                other.type_name()
+            )));
+        }
+    }
+    if let Ok(b) = tbl.get::<bool>("loop_anim") {
+        node.loop_anim = b;
+    } else if let Ok(b) = tbl.get::<bool>("loop") {
+        node.loop_anim = b;
+    }
+    if let Value::String(s) = tbl.get::<Value>("color")? {
+        node.color = Some(s.to_str()?.to_string());
+    }
+    let align_val = match tbl.get::<Value>("alignment")? {
+        Value::Nil => tbl.get::<Value>("align")?,
+        v => v,
+    };
+    if let Value::String(s) = align_val {
+        node.alignment = TextAlignment::parse(&s.to_str()?).map_err(mlua::Error::RuntimeError)?;
+    }
+    match tbl.get::<Value>("layout")? {
+        Value::Nil => {}
+        Value::Table(ltbl) => node.layout = parse_node_layout_table(&ltbl)?,
+        other => {
+            return Err(mlua::Error::RuntimeError(format!(
+                "egotop.animation().layout must be a table, got {}",
+                other.type_name()
+            )));
+        }
+    }
+    node.validate().map_err(mlua::Error::RuntimeError)?;
+    Ok(node)
+}
+
+fn validate_container_content_value(content_val: &Value) -> mlua::Result<()> {
+    match content_val {
+        Value::UserData(ud) => {
+            let _ = ud.borrow::<LuaCanvasNode>().map_err(|_| {
+                mlua::Error::RuntimeError(
+                    "Invalid Canvas node in container content; use egotop.text() or egotop.animation()"
+                        .to_string(),
+                )
+            })?;
+            Ok(())
+        }
+        Value::Table(tbl) => {
+            if tbl.get::<bool>("__egotop_container").unwrap_or(false) {
+                return Err(mlua::Error::RuntimeError(
+                    "A Container cannot be placed inside another Container's Canvas".to_string(),
+                ));
+            }
+            if tbl.raw_len() > 0 {
+                for idx in 1..=tbl.raw_len() {
+                    let item: Value = tbl.raw_get(idx)?;
+                    match item {
+                        Value::UserData(ud) => {
+                            let _ = ud.borrow::<LuaCanvasNode>().map_err(|_| {
+                                mlua::Error::RuntimeError(format!(
+                                    "Container content[{idx}] is not a valid Canvas node; use egotop.text() or egotop.animation()"
+                                ))
+                            })?;
+                        }
+                        Value::Table(inner)
+                            if inner.get::<bool>("__egotop_container").unwrap_or(false) =>
+                        {
+                            return Err(mlua::Error::RuntimeError(format!(
+                                "Container content[{idx}] cannot be a nested Container"
+                            )));
+                        }
+                        other => {
+                            return Err(mlua::Error::RuntimeError(format!(
+                                "Container content[{idx}] must be a Canvas node constructed via egotop.text() or egotop.animation(), got {}",
+                                other.type_name()
+                            )));
+                        }
+                    }
+                }
+            }
+            Ok(())
+        }
+        other => Err(mlua::Error::RuntimeError(format!(
+            "Container 'content' must be a Canvas node, a list of Canvas nodes, or a component declaration table, got {}",
+            other.type_name()
+        ))),
+    }
+}
+
+fn parse_content_value(content_val: &Value, container: &mut ContainerConfig) -> mlua::Result<()> {
+    validate_container_content_value(content_val)?;
+
+    match content_val {
+        Value::UserData(ud) => {
+            let node = ud.borrow::<LuaCanvasNode>()?.node.clone();
+            let has_anim = node.is_animation();
+            container
+                .canvas
+                .set_nodes(vec![node])
+                .map_err(mlua::Error::RuntimeError)?;
+            container.kind = ComponentKind::Canvas;
+            container.category = if has_anim {
+                ComponentCategory::Animated
+            } else {
+                ComponentCategory::Static
+            };
+            Ok(())
+        }
+        Value::Table(content) => {
+            if content.raw_len() > 0 {
+                let mut nodes = Vec::with_capacity(content.raw_len());
+                for idx in 1..=content.raw_len() {
+                    let item: Value = content.raw_get(idx)?;
+                    if let Value::UserData(ud) = item {
+                        nodes.push(ud.borrow::<LuaCanvasNode>()?.node.clone());
+                    }
+                }
+                let has_anim = nodes.iter().any(|n| n.is_animation());
+                container
+                    .canvas
+                    .set_nodes(nodes)
+                    .map_err(mlua::Error::RuntimeError)?;
+                container.kind = ComponentKind::Canvas;
+                container.category = if has_anim {
+                    ComponentCategory::Animated
+                } else {
+                    ComponentCategory::Static
+                };
+                return Ok(());
+            }
+
+            let kind = content
+                .get::<String>("kind")
+                .or_else(|_| content.get::<String>("type"));
+            if let Ok(kind) = kind {
+                container.kind = parse_component_kind(&kind);
+                container.category = container.kind.expected_category();
+            }
+            if let Ok(text) = content.get::<String>("text") {
+                container.content.text = Some(text);
+            }
+            if let Ok(script) = content.get::<String>("script") {
+                container.content.script = Some(script);
+            }
+            if let Ok(fields) = content.get::<Table>("fields") {
+                let fields = fields
+                    .sequence_values::<String>()
+                    .collect::<mlua::Result<Vec<_>>>()?;
+                container.content.fields = Some(fields);
+            }
+            Ok(())
+        }
+        _ => unreachable!(),
+    }
 }
 
 fn parse_component_kind(raw: &str) -> ComponentKind {

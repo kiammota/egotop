@@ -600,7 +600,9 @@ mod tests {
             .iter()
             .find(|container| container.name == "status_footer")
             .unwrap();
-        assert_eq!(footer.kind, crate::ui::container::ComponentKind::Spinner);
+        assert_eq!(footer.canvas.len(), 2);
+        assert!(footer.canvas.nodes()[0].is_animation());
+        assert!(footer.canvas.nodes()[1].is_text());
         assert!(!bundle.config.init.wait_for_input);
         assert!(
             bundle.effect_specs.is_empty(),

@@ -3,7 +3,8 @@ use crate::animation::scene::composite_scene_items;
 use crate::animation::timeline::{LoopMode, TimelineClock, evaluate_scene_tracks};
 use crate::config::{
     AnimationDefinition, AnimationPackage, AnimationRenderMode, DeclarativeStepEffect,
-    PackageOrigin, StepDirection, StepTarget, TrackKind, TrackSpec, load_community_packages,
+    DeclarativeAnimation, DeclarativeStep, EasingKind, PackageOrigin, StepDirection, StepTarget,
+    TrackKind, TrackSpec,
 };
 use crate::ui::theme::{Theme, adapt_color, blend_color, parse_color, terminal_supports_truecolor};
 use ratatui::buffer::Buffer;
@@ -86,11 +87,6 @@ impl AnimationCatalog {
             by_id.insert(entry.id.to_ascii_lowercase(), entry);
         }
 
-        for (_key, pkg) in load_community_packages() {
-            let entry = catalog_entry_from_package(pkg, true);
-            by_id.insert(entry.id.to_ascii_lowercase(), entry);
-        }
-
         Self {
             entries: by_id.into_values().collect(),
         }
@@ -150,104 +146,206 @@ fn catalog_entry_from_package(pkg: AnimationPackage, is_community: bool) -> Anim
     }
 }
 
-fn bundled_animation_packages() -> Vec<AnimationPackage> {
-    struct BundledSpec {
-        manifest: &'static str,
-        assets: &'static [(&'static str, &'static str)],
+fn make_transition_package(
+    name: &str,
+    display_name: &str,
+    description: &str,
+    effect: DeclarativeStepEffect,
+    duration_ms: u64,
+    easing: EasingKind,
+    direction: StepDirection,
+    chars: Option<&str>,
+) -> AnimationPackage {
+    let def = DeclarativeAnimation {
+        schema_version: 2,
+        name: name.to_string(),
+        display_name: Some(display_name.to_string()),
+        author: Some("egotop".to_string()),
+        description: Some(description.to_string()),
+        steps: vec![DeclarativeStep {
+            effect,
+            duration_ms,
+            easing,
+            target: StepTarget::Window,
+            direction,
+            color: None,
+            chars: chars.map(str::to_string),
+            intensity: 1.0,
+        }],
     }
+    .into_definition();
 
-    const SPECS: &[BundledSpec] = &[
-        BundledSpec {
-            manifest: include_str!("../../assets/animations/crt_power_on.toml"),
-            assets: &[],
-        },
-        BundledSpec {
-            manifest: include_str!("../../assets/animations/curtains.toml"),
-            assets: &[],
-        },
-        BundledSpec {
-            manifest: include_str!("../../assets/animations/fade.toml"),
-            assets: &[],
-        },
-        BundledSpec {
-            manifest: include_str!("../../assets/animations/slide.toml"),
-            assets: &[],
-        },
-        BundledSpec {
-            manifest: include_str!("../../assets/animations/matrix_boot.toml"),
-            assets: &[],
-        },
-        BundledSpec {
-            manifest: include_str!("../../assets/animations/cursor_expand.toml"),
-            assets: &[],
-        },
-        BundledSpec {
-            manifest: include_str!("../../assets/animations/none.toml"),
-            assets: &[],
-        },
-        BundledSpec {
-            manifest: include_str!("../../assets/animations/cyber_boot.toml"),
-            assets: &[],
-        },
-        BundledSpec {
-            manifest: include_str!("../../assets/animations/neon_curtains.toml"),
-            assets: &[],
-        },
-        BundledSpec {
-            manifest: include_str!("../../assets/animations/shape-morph/animation.toml"),
-            assets: &[(
-                "assets/frame_ring.txt",
-                include_str!("../../assets/animations/shape-morph/assets/frame_ring.txt"),
-            )],
-        },
-        BundledSpec {
-            manifest: include_str!("../../assets/animations/orbital-prism/animation.toml"),
-            assets: &[],
-        },
-        BundledSpec {
-            manifest: include_str!("../../assets/animations/neon-banner/animation.toml"),
-            assets: &[(
-                "assets/emblem.txt",
-                include_str!("../../assets/animations/neon-banner/assets/emblem.txt"),
-            )],
-        },
-        BundledSpec {
-            manifest: include_str!("../../assets/animations/aurora-horizon/animation.toml"),
-            assets: &[],
-        },
-        BundledSpec {
-            manifest: include_str!("../../assets/animations/matrix-overload/animation.toml"),
-            assets: &[(
-                "assets/core.txt",
-                include_str!("../../assets/animations/matrix-overload/assets/core.txt"),
-            )],
-        },
-        BundledSpec {
-            manifest: include_str!("../../assets/animations/starlight-warp/animation.toml"),
-            assets: &[],
-        },
-        BundledSpec {
-            manifest: include_str!("../../assets/animations/pulse-scanner/animation.toml"),
-            assets: &[],
-        },
+    AnimationPackage {
+        definition: def,
+        origin: PackageOrigin::Bundled,
+        assets: BTreeMap::new(),
+        has_preview: false,
+    }
+}
+
+fn bundled_animation_packages() -> Vec<AnimationPackage> {
+    let mut packages = vec![
+        make_transition_package(
+            "crt_power_on",
+            "CRT Power On",
+            "Classic CRT beam expanding vertically into the full screen.",
+            DeclarativeStepEffect::CrtLine,
+            600,
+            EasingKind::EaseInOut,
+            StepDirection::Center,
+            None,
+        ),
+        make_transition_package(
+            "curtains",
+            "Curtains",
+            "Symmetric curtains opening to reveal the interface.",
+            DeclarativeStepEffect::Curtains,
+            600,
+            EasingKind::EaseInOut,
+            StepDirection::Center,
+            None,
+        ),
+        make_transition_package(
+            "fade",
+            "Fade",
+            "Smooth gradual fade-in to final theme colors.",
+            DeclarativeStepEffect::Fade,
+            600,
+            EasingKind::EaseOut,
+            StepDirection::Center,
+            None,
+        ),
+        make_transition_package(
+            "slide",
+            "Slide",
+            "Smooth lateral slide-in for the main window.",
+            DeclarativeStepEffect::Slide,
+            600,
+            EasingKind::EaseOut,
+            StepDirection::Left,
+            None,
+        ),
+        make_transition_package(
+            "matrix_boot",
+            "Matrix Boot",
+            "Retro terminal boot sequence resolving scrambled glyphs.",
+            DeclarativeStepEffect::MatrixScramble,
+            650,
+            EasingKind::EaseInOut,
+            StepDirection::Center,
+            Some("01ｱｶｻﾀﾅﾊ#$"),
+        ),
+        make_transition_package(
+            "cursor-expand",
+            "Cursor Expand",
+            "Radial expansion starting from the startup cursor position.",
+            DeclarativeStepEffect::CursorExpand,
+            600,
+            EasingKind::EaseOut,
+            StepDirection::Center,
+            None,
+        ),
+        make_transition_package(
+            "none",
+            "None",
+            "Instant display without startup transition.",
+            DeclarativeStepEffect::Pause,
+            0,
+            EasingKind::Linear,
+            StepDirection::Center,
+            None,
+        ),
     ];
 
-    SPECS
-        .iter()
-        .filter_map(|spec| {
-            let def = AnimationDefinition::parse_toml(spec.manifest).ok()?;
-            let mut assets = BTreeMap::new();
-            for &(k, v) in spec.assets {
-                assets.insert(k.to_string(), v.to_string());
-            }
-            Some(AnimationPackage {
-                definition: def,
-                origin: PackageOrigin::Bundled,
-                assets,
-                has_preview: false,
-            })
-        })
-        .collect()
+    let cyber_boot = DeclarativeAnimation {
+        schema_version: 1,
+        name: "cyber_boot".to_string(),
+        display_name: Some("Cyber Boot".to_string()),
+        author: Some("egotop".to_string()),
+        description: Some(
+            "Initial CRT flash followed by Matrix scramble and smooth reveal.".to_string(),
+        ),
+        steps: vec![
+            DeclarativeStep {
+                effect: DeclarativeStepEffect::CrtLine,
+                duration_ms: 320,
+                easing: EasingKind::EaseOut,
+                target: StepTarget::Window,
+                direction: StepDirection::Center,
+                color: Some("#39FF88".to_string()),
+                chars: None,
+                intensity: 1.0,
+            },
+            DeclarativeStep {
+                effect: DeclarativeStepEffect::MatrixScramble,
+                duration_ms: 550,
+                easing: EasingKind::EaseInOut,
+                target: StepTarget::Content,
+                direction: StepDirection::Center,
+                color: None,
+                chars: Some("01ｱｶｻﾀﾅﾊ#$".to_string()),
+                intensity: 1.0,
+            },
+            DeclarativeStep {
+                effect: DeclarativeStepEffect::Fade,
+                duration_ms: 350,
+                easing: EasingKind::EaseOut,
+                target: StepTarget::Content,
+                direction: StepDirection::Center,
+                color: None,
+                chars: None,
+                intensity: 1.0,
+            },
+        ],
+    }
+    .into_definition();
+    packages.push(AnimationPackage {
+        definition: cyber_boot,
+        origin: PackageOrigin::Bundled,
+        assets: BTreeMap::new(),
+        has_preview: false,
+    });
+
+    let neon_curtains = DeclarativeAnimation {
+        schema_version: 1,
+        name: "neon_curtains".to_string(),
+        display_name: Some("Neon Curtains".to_string()),
+        author: Some("egotop".to_string()),
+        description: Some(
+            "Symmetric curtains opening to reveal the main window with a side glow.".to_string(),
+        ),
+        steps: vec![
+            DeclarativeStep {
+                effect: DeclarativeStepEffect::Curtains,
+                duration_ms: 650,
+                easing: EasingKind::EaseInOut,
+                target: StepTarget::Window,
+                direction: StepDirection::Center,
+                color: Some("#00D9FF".to_string()),
+                chars: None,
+                intensity: 1.0,
+            },
+            DeclarativeStep {
+                effect: DeclarativeStepEffect::Fade,
+                duration_ms: 250,
+                easing: EasingKind::Linear,
+                target: StepTarget::Content,
+                direction: StepDirection::Center,
+                color: None,
+                chars: None,
+                intensity: 1.0,
+            },
+        ],
+    }
+    .into_definition();
+    packages.push(AnimationPackage {
+        definition: neon_curtains,
+        origin: PackageOrigin::Bundled,
+        assets: BTreeMap::new(),
+        has_preview: false,
+    });
+
+    packages
 }
 
 /// Unified Animation & Scene Player used identically for startup transitions and full scenes.

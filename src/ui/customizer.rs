@@ -289,7 +289,7 @@ pub fn render_customizer(
                     let is_startup = entry.id.eq_ignore_ascii_case(active_startup);
                     let mark = if is_startup { "★ " } else { "  " };
                     let tag = if entry.is_community {
-                        "[TOML]"
+                        "[LUA]"
                     } else {
                         "[NATIVE]"
                     };

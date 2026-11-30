@@ -5,11 +5,9 @@ pub mod schema;
 pub mod theme_loader;
 
 pub use animation_loader::{
-    AnimationDefinition, AnimationPackage, AnimationRenderMode, CommunityAnimationEntry,
-    DeclarativeAnimation, DeclarativeStep, DeclarativeStepEffect, EasingKind, KeyframeSpec,
-    MorphTransitionMode, PackageOrigin, StepDirection, StepTarget, TrackKind, TrackSpec,
-    load_community_animations, load_community_packages, load_packages_from_dir,
-    validate_safe_asset_path,
+    AnimationDefinition, AnimationPackage, AnimationRenderMode, DeclarativeAnimation,
+    DeclarativeStep, DeclarativeStepEffect, EasingKind, KeyframeSpec, MorphTransitionMode,
+    PackageOrigin, StepDirection, StepTarget, TrackKind, TrackSpec, validate_safe_asset_path,
 };
 pub use loader::{
     ConfigLoadResult, default_config_path, load_from_path, load_layout_names, load_or_create,
