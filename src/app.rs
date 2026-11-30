@@ -872,7 +872,7 @@ impl App {
                 last if last == layout_items_summary(&self.config).len() - 1 => {
                     self.config.general.view_mode = self.view_mode;
                     match save_config_to_path(&self.config_path, &self.config) {
-                        Ok(()) => self.set_toast("Saved configuration to egotop.toml"),
+                        Ok(()) => self.set_toast("Saved configuration to egotop.lua"),
                         Err(e) => self.set_toast(format!("Save error: {e}")),
                     }
                 }
@@ -904,7 +904,7 @@ impl App {
         self.config.general.view_mode = self.view_mode;
         sync_theme_config(&mut self.config.theme, &self.theme);
         match save_config_to_path(&self.config_path, &self.config) {
-            Ok(()) => self.set_toast("Saved configuration to ~/.config/egotop/egotop.toml"),
+            Ok(()) => self.set_toast("Saved configuration to ~/.config/egotop/egotop.lua"),
             Err(e) => self.set_toast(format!("Save error: {e}")),
         }
     }
@@ -2118,7 +2118,7 @@ mod tests {
 
     fn test_app() -> App {
         let tmp =
-            std::env::temp_dir().join(format!("egotop_preview_test_{}.toml", std::process::id()));
+            std::env::temp_dir().join(format!("egotop_preview_test_{}.lua", std::process::id()));
         App::new(Config::default(), tmp, None, 100, 36)
     }
 

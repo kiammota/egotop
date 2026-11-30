@@ -291,11 +291,11 @@ impl CompletionEngine {
                         complete_from_pairs(
                             &current_token,
                             &[
-                                ("all", "Write egotop.toml"),
-                                ("config", "Write ~/.config/egotop/egotop.toml"),
+                                ("all", "Write egotop.lua"),
+                                ("config", "Write ~/.config/egotop/egotop.lua"),
                                 (
                                     "theme",
-                                    "Write active theme colors and borders into egotop.toml",
+                                    "Write active theme colors and borders into egotop.lua",
                                 ),
                             ],
                             None,

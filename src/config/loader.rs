@@ -40,16 +40,19 @@ pub fn load_or_create(custom_path: Option<&Path>) -> Result<ConfigLoadResult, Co
                 source,
             })?;
         }
-        if path.extension().and_then(|e| e.to_str()) == Some("lua") {
-            fs::write(&path, crate::lua::builtins::DEFAULT_EGOTOP_LUA).map_err(|source| {
-                ConfigError::Io {
-                    path: path.clone(),
-                    source,
-                }
-            })?;
-        } else {
-            save_config_to_path(&path, &Config::default())?;
+        // Only Lua configuration is supported.
+        if path.extension().and_then(|e| e.to_str()) != Some("lua") {
+            return Err(ConfigError::Parse {
+                path: path.clone(),
+                message: "TOML configuration is no longer supported. Use a .lua configuration file (egotop.lua).".to_string(),
+            });
         }
+        fs::write(&path, crate::lua::builtins::DEFAULT_EGOTOP_LUA).map_err(|source| {
+            ConfigError::Io {
+                path: path.clone(),
+                source,
+            }
+        })?;
         created_default = true;
     }
 
@@ -62,31 +65,30 @@ pub fn load_or_create(custom_path: Option<&Path>) -> Result<ConfigLoadResult, Co
 }
 
 pub fn load_from_path(path: &Path) -> Result<Config, ConfigError> {
-    if path.extension().and_then(|e| e.to_str()) == Some("lua") {
-        let bundle =
-            crate::lua::load_lua_config_from_path(path).map_err(|message| ConfigError::Parse {
-                path: path.to_path_buf(),
-                message,
-            })?;
-        bundle.config.validate()?;
-        return Ok(bundle.config);
+    if path.extension().and_then(|e| e.to_str()) != Some("lua") {
+        return Err(ConfigError::Parse {
+            path: path.to_path_buf(),
+            message: "TOML configuration is no longer supported. Use a .lua configuration file."
+                .to_string(),
+        });
     }
 
-    let raw = fs::read_to_string(path).map_err(|source| ConfigError::Io {
-        path: path.to_path_buf(),
-        source,
-    })?;
-
-    let config: Config = toml::from_str(&raw).map_err(|err| ConfigError::Parse {
-        path: path.to_path_buf(),
-        message: err.to_string(),
-    })?;
-
-    config.validate()?;
-    Ok(config)
+    let bundle =
+        crate::lua::load_lua_config_from_path(path).map_err(|message| ConfigError::Parse {
+            path: path.to_path_buf(),
+            message,
+        })?;
+    bundle.config.validate()?;
+    Ok(bundle.config)
 }
 
 pub fn save_config_to_path(path: &Path, config: &Config) -> Result<(), ConfigError> {
+    if path.extension().and_then(|e| e.to_str()) != Some("lua") {
+        return Err(ConfigError::Parse {
+            path: path.to_path_buf(),
+            message: "TOML configuration is no longer supported. Save as a .lua file.".to_string(),
+        });
+    }
     if let Some(parent) = path.parent()
         && !parent.as_os_str().is_empty()
     {
@@ -95,17 +97,11 @@ pub fn save_config_to_path(path: &Path, config: &Config) -> Result<(), ConfigErr
             source,
         })?;
     }
-    let serialized = if path.extension().and_then(|e| e.to_str()) == Some("lua") {
+    let serialized =
         crate::lua::serialize_config_to_lua(config).map_err(|message| ConfigError::Parse {
             path: path.to_path_buf(),
             message,
-        })?
-    } else {
-        toml::to_string_pretty(config).map_err(|err| ConfigError::Parse {
-            path: path.to_path_buf(),
-            message: err.to_string(),
-        })?
-    };
+        })?;
     write_atomic(path, serialized.as_bytes())
 }
 
@@ -174,10 +170,13 @@ pub fn load_layout_names() -> Vec<String> {
     if let Ok(entries) = fs::read_dir(&dir) {
         for entry in entries.flatten() {
             let path = entry.path();
-            if path.extension().and_then(|e| e.to_str()) == Some("toml")
-                && let Some(stem) = path.file_stem().and_then(|s| s.to_str())
-            {
-                names.push(stem.to_string());
+            // Layouts may still use TOML or Lua; collect both for autocomplete.
+            if let Some(ext) = path.extension().and_then(|e| e.to_str()) {
+                if (ext == "toml" || ext == "lua")
+                    && let Some(stem) = path.file_stem().and_then(|s| s.to_str())
+                {
+                    names.push(stem.to_string());
+                }
             }
         }
     }

@@ -7,8 +7,9 @@ pub fn root_path() -> PathBuf {
         .unwrap_or_else(|| PathBuf::from(".egotop"))
 }
 
+/// Legacy name retained for call sites; points to the Lua primary config.
 pub fn main_config_path() -> PathBuf {
-    root_path().join("egotop.toml")
+    main_lua_path()
 }
 
 pub fn main_lua_path() -> PathBuf {

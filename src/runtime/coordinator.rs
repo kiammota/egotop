@@ -37,15 +37,8 @@ impl RuntimePaths {
     }
 
     pub fn from_root_dir(root: PathBuf) -> Self {
-        let lua_cfg = root.join("egotop.lua");
-        let toml_cfg = root.join("egotop.toml");
-        let config_path = if lua_cfg.exists() || !toml_cfg.exists() {
-            lua_cfg
-        } else {
-            toml_cfg
-        };
         Self {
-            config_path,
+            config_path: root.join("egotop.lua"),
             themes_dir: root.join("themes"),
             animations_dir: root.join("animations"),
             layouts_dir: root.join("layouts"),
@@ -414,7 +407,7 @@ impl ConfigurationRuntime {
             }
         }
 
-        // Revalidate dependents (e.g. egotop.toml if its referenced theme/animation/font was removed or changed)
+        // Revalidate dependents (e.g. egotop.lua if its referenced theme/animation/font was removed or changed)
         let mut dependent_paths = Vec::new();
         for tid in &touched_ids {
             for dep_id in self.registry.dependents_of(tid) {

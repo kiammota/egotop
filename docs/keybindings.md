@@ -2,7 +2,7 @@
 
 Egotop routes keyboard and mouse events by active application context so inputs never conflict between normal viewing, command-line editing, overlays, and cursor startup mode.
 
-> **Known limitation:** Keybindings are currently built into Egotop (`src/app.rs`). Custom keybinding remapping via a TOML configuration file is not implemented in this version.
+> **Known limitation:** Keybindings are currently built into Egotop (`src/app.rs`). Custom keybinding remapping via configuration is not implemented in this version.
 
 ## Contexts
 

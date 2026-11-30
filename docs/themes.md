@@ -14,7 +14,7 @@ Egotop includes five built-in presets:
 
 ## Creating a Custom Theme
 
-Create any `*.toml` file inside `~/.config/egotop/themes/`. For example, `~/.config/egotop/themes/bamboo.toml`:
+Create any `*.lua` file inside `~/.config/egotop/themes/`. For example, `~/.config/egotop/themes/bamboo.toml`:
 
 ```toml
 [theme]
@@ -54,7 +54,7 @@ Every color field accepts:
 
 ## Loading and Switching Themes at Runtime
 
-- At startup and on `:reload`, Egotop scans `~/.config/egotop/themes/*.toml` once and caches all discovered themes in memory.
+- At startup and on `:reload`, Egotop scans `~/.config/egotop/themes/*.lua` once and caches all discovered themes in memory.
 - Switching via command line:
   ```text
   :colorscheme bamboo
@@ -65,8 +65,8 @@ Every color field accepts:
 
 ## Validation and Troubleshooting
 
-- **Color validation**: When validating `egotop.toml` (`egotop --check-config` or `:reload`), invalid color strings produce `Configuration validation error in '<field>': invalid color '...'`.
+- **Color validation**: When validating `egotop.lua` (`egotop --check-config` or `:reload`), invalid color strings produce `Configuration validation error in '<field>': invalid color '...'`.
 - **User theme files**: Invalid TOML files inside `~/.config/egotop/themes/` are skipped during directory scanning so they never crash startup. If a theme does not appear in `:colorscheme` autocomplete:
   1. Confirm the file ends with `.toml` and lives inside `~/.config/egotop/themes/`.
-  2. Check that TOML syntax is valid (`[theme]` header or flat keys).
+  2. Check that configuration syntax is valid (`[theme]` header or flat keys).
   3. Run `:reload` inside Egotop or restart to re-scan the directory.

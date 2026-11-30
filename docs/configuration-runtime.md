@@ -42,7 +42,7 @@ Key methods:
 
 ### 2. `FileWatcher` (`src/runtime/watcher.rs`)
 Uses `notify::RecommendedWatcher` on a background thread forwarding normalized `FileWatchEvent { path, kind }` events over a `std::sync::mpsc` channel.
-- Deduplicates watched root paths under `~/.config/egotop/` (`egotop.toml`, `window.toml`, `themes/`, `animations/`, `layouts/`, `fonts/`), registering new subdirectories dynamically.
+- Deduplicates watched root paths under `~/.config/egotop/` (`egotop.lua`, `window configuration (Lua)`, `themes/`, `animations/`, `layouts/`, `fonts/`), registering new subdirectories dynamically.
 - Normalizes `Created`, `Modified`, `Removed`, `Renamed`, and `Rescan`, ignoring pure read/access events and editor swap/probe artifacts (`*.swp`, `*~`, `.#*`, `4913`).
 - Automatically invokes `recover(&roots)` on watcher errors and triggers a safe rescan.
 
@@ -53,12 +53,12 @@ Coalesces bursts from editors such as Neovim (e.g. write-temp -> unlink -> renam
 Tracks every registered resource with a strongly typed `ResourceId { kind: ResourceKind, key }`, `source_path`, monotonic `version`, `LoadStatus::{Unloaded, Loaded, Failed}`, `ValidationStatus::{Pending, Valid, Invalid}`, and `dependencies: Vec<ResourceId>`.
 
 Implemented `ResourceKind` variants:
-- `ApplicationConfig` (`egotop.toml`)
-- `WindowConfig` (`window.toml`)
-- `Theme` (`themes/*.toml`)
-- `Animation` (`animations/*.toml` & `animations/<pkg>/animation.toml`)
+- `ApplicationConfig` (`egotop.lua`)
+- `WindowConfig` (`window configuration (Lua)`)
+- `Theme` (`themes/*.lua`)
+- `Animation` (`animations/*.lua` & `animations/<pkg>/animation.toml`)
 - `Background` (runtime background pipeline managed via `BackgroundManager`)
-- `Layout` (`layouts/*.toml`)
+- `Layout` (`layouts/*.lua`)
 - `Font` (`fonts/*.flf`)
 
 Supports reverse dependency traversal (`dependents_of`) and cycle detection (`detect_cycle`).

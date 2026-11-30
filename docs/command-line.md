@@ -33,7 +33,7 @@ All commands are registered in `CommandRegistry` (`src/command/registry.rs`), pa
 - **Aliases:** `:theme`
 - **Description:** Apply a colorscheme in runtime or open the interactive theme picker.
 - **Syntax:** `:colorscheme [name]`
-- **Arguments:** `name` (optional) — built-in or user theme name from `~/.config/egotop/themes/*.toml`.
+- **Arguments:** `name` (optional) — built-in or user theme name from `~/.config/egotop/themes/*.lua`.
 - **Examples:**
   ```text
   :colorscheme
@@ -117,7 +117,7 @@ All commands are registered in `CommandRegistry` (`src/command/registry.rs`), pa
 - **Description:** Switch layout positioning mode or view density, or open the Layout customizer tab.
 - **Syntax:** `:layout [load|mode] [name]`
 - **Arguments:** `name` (optional) — `responsive`, `free`, `compact`, `minimal`, or `dashboard`.
-  *(Known limitation: `~/.config/egotop/layouts/*.toml` filenames are discovered for completion suggestions, while only the five built-in layout/view modes above are applied at execution time.)*
+  *(Known limitation: `~/.config/egotop/layouts/*.lua` filenames are discovered for completion suggestions, while only the five built-in layout/view modes above are applied at execution time.)*
 - **Examples:**
   ```text
   :layout
@@ -189,12 +189,12 @@ All commands are registered in `CommandRegistry` (`src/command/registry.rs`), pa
   :write window
   :write config
   ```
-- **Expected behavior:** Writes `egotop.toml` and/or `window.toml` cleanly using pretty TOML serialization.
+- **Expected behavior:** Writes `egotop.lua` and/or `window configuration (Lua)` cleanly using pretty TOML serialization.
 
 ### `:reload`
 
 - **Aliases:** `:r`
-- **Description:** Manually trigger `ConfigurationRuntime::reload_all()` to scan, parse, validate, and apply changes across `egotop.toml`, `window.toml`, themes, animations, layouts, and fonts.
+- **Description:** Manually trigger `ConfigurationRuntime::reload_all()` to scan, parse, validate, and apply changes across `egotop.lua`, `window configuration (Lua)`, themes, animations, layouts, and fonts.
 - **Syntax:** `:reload`
 - **Expected behavior:** Shares the exact same pipeline as automatic file watching. Invalid edits are rejected atomically, preserving `LastKnownGood` state and recording structured diagnostics.
 

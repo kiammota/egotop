@@ -16,7 +16,7 @@ pub enum ConfigError {
         #[source]
         source: std::io::Error,
     },
-    #[error("Invalid TOML syntax in '{path}': {message}")]
+    #[error("Invalid configuration syntax in '{path}': {message}")]
     Parse { path: PathBuf, message: String },
     #[error("Configuration validation error in '{field}': {message}")]
     Validation { field: String, message: String },
@@ -213,7 +213,7 @@ pub struct GeneralConfig {
     pub view_mode: ViewMode,
     pub default_page: u8,
     /// Startup transition animation name: "crt_power_on", "curtains", "fade",
-    /// "slide", "matrix_boot", "none", or a community TOML animation name.
+    /// "slide", "matrix_boot", "none", or a community animation name.
     pub startup_animation: String,
     pub startup_duration_ms: u64,
 }

@@ -19,7 +19,7 @@ egotop [OPTIONS] [COMMAND]
 | `-p, --page <1..=3>` | Initial dashboard page (`1`, `2`, or `3`) |
 | `--startup <MODE>` | Startup mode (`normal` or `cursor`) |
 | `--check-config` | Legacy alias equivalent to `egotop config validate` |
-| `--print-default-config` | Prints the built-in default `egotop.toml` template to stdout |
+| `--print-default-config` | Prints the built-in default `egotop.lua` template to stdout |
 | `-h, --help` | Shows help for top-level CLI or any subcommand |
 | `-V, --version` | Shows version information |
 
@@ -35,7 +35,7 @@ Inspect, locate, print, or validate Egotop's configuration without opening the T
 |---|---|---|
 | `egotop config` | Prints a structured summary (resolved path, theme, border style, layout/view modes, animations, fonts, active widgets). Falls back to defaults if the file has not been created yet. | `0` (or `1` if invalid) |
 | `egotop config show` | Prints the loaded configuration serialized as pretty TOML. | `0` (or `1` if invalid) |
-| `egotop config path` | Prints the resolved configuration file path (`~/.config/egotop/egotop.toml` or `--config <PATH>`). | `0` |
+| `egotop config path` | Prints the resolved configuration file path (`~/.config/egotop/egotop.lua` or `--config <PATH>`). | `0` |
 | `egotop config validate` | Validates syntax, schema, and semantic rules using the shared 3-stage `ConfigurationRuntime` pipeline (`src/runtime/pipeline.rs`) without duplicating validation logic. | `0` if valid; `1` if missing or invalid |
 
 Examples:
@@ -75,8 +75,8 @@ egotop context list
 
 Runs installation, configuration, resource, and environment diagnostics using Egotop's core subsystems:
 - Config root directory presence (`~/.config/egotop`)
-- Main config validation (`egotop.toml` via shared pipeline)
-- Window config presence (`window.toml`)
+- Main config validation (`egotop.lua` via shared pipeline)
+- Window config presence (`window configuration (Lua)`)
 - Available built-in & custom themes (`load_all_themes`)
 - Available bundled & community animations (`AnimationCatalog::load`)
 - Built-in & custom `.flf` fonts (`available_fonts` + header checks)

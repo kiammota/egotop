@@ -140,7 +140,7 @@ pub fn layout_items_summary(cfg: &Config) -> Vec<(String, String)> {
         ));
     }
     items.push((
-        "Save egotop.toml".to_string(),
+        "Save egotop.lua".to_string(),
         "Persist to ~/.config/egotop/".to_string(),
     ));
     items
@@ -374,7 +374,7 @@ pub fn render_customizer(
             "↑/↓ navigate • p preview • Enter play • Tab switch tab • Esc close"
         }
         CustomizerTab::Layout => {
-            "↑/↓ navigate • Enter/Space toggle • s save egotop.toml • Esc close"
+            "↑/↓ navigate • Enter/Space toggle • s save egotop.lua • Esc close"
         }
     };
     frame.render_widget(

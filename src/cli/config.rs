@@ -18,7 +18,7 @@ pub struct ConfigArgs {
 
 #[derive(Debug, Subcommand)]
 pub enum ConfigCommand {
-    /// Print loaded configuration as formatted TOML
+    /// Print loaded configuration as Lua
     Show,
     /// Print the resolved configuration file path
     Path,
@@ -107,18 +107,12 @@ fn show_command(config_override: Option<&Path>) -> Result<i32> {
         Config::default()
     };
 
-    if path.extension().and_then(|e| e.to_str()) == Some("toml") {
-        let serialized =
-            toml::to_string_pretty(&cfg).context("failed to serialize configuration")?;
-        print!("{serialized}");
-    } else {
-        print!(
-            "{}",
-            crate::lua::serialize_config_to_lua(&cfg)
-                .map_err(anyhow::Error::msg)
-                .context("failed to serialize Lua configuration")?
-        );
-    }
+    print!(
+        "{}",
+        crate::lua::serialize_config_to_lua(&cfg)
+            .map_err(anyhow::Error::msg)
+            .context("failed to serialize Lua configuration")?
+    );
     Ok(0)
 }
 

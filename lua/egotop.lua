@@ -1,7 +1,6 @@
 -- Default dashboard — entirely defined in Lua. Rust only supplies metrics + canvas primitives.
 local registry = egotop.container_registry()
 local matrix = require("themes.matrix")
-local telemetry_panel = require("panels.telemetry")
 
 egotop.config({
     name = "egotop",
@@ -40,11 +39,6 @@ registry:register("header", {
     kind = "header",
 })
 
-local sys_panel = telemetry_panel.setup({
-    "os", "host", "kernel", "uptime", "cpu", "cpu_usage", "ram",
-    "wm", "protocol", "display", "terminal", "shell", "storage:/",
-})
-
 registry:register("distro", {
     title = "Arch Linux",
     border = { enabled = true },
@@ -60,14 +54,16 @@ registry:register("distro", {
     end,
 })
 
+-- Use the egotop.telemetry() constructor so init/update/render callbacks are
+-- captured into InlineLuaScript the same way the documented examples do.
 registry:register("system", {
     title = "System",
     border = { enabled = true },
     padding = 1,
-    fields = sys_panel.fields,
-    init = telemetry_panel.init,
-    update = telemetry_panel.update,
-    render = telemetry_panel.render,
+    content = egotop.telemetry({
+        "os", "host", "kernel", "uptime", "cpu", "cpu_usage", "ram",
+        "wm", "protocol", "display", "terminal", "shell", "storage:/",
+    }),
 })
 
 registry:register("delorian.gif", {

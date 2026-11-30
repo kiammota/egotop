@@ -358,8 +358,16 @@ pub fn register_egotop_api(lua: &Lua, state: Arc<Mutex<LuaConfigBundle>>) -> mlu
     egotop.set(
         "telemetry",
         lua.create_function(|lua, fields: Table| {
-            let require: Function = lua.globals().get("require")?;
-            let module: Table = require.call("panels.telemetry")?;
+            // Prefer the embedded builtin so tests and minimal VMs do not depend on
+            // package.path / searcher ordering for panels.telemetry.
+            let module: Table =
+                if let Some(src) = crate::lua::builtins::find_builtin_source("panels.telemetry") {
+                    let chunk = lua.load(src).set_name("@panels.telemetry");
+                    chunk.eval()?
+                } else {
+                    let require: Function = lua.globals().get("require")?;
+                    require.call("panels.telemetry")?
+                };
             let setup: Function = module.get("setup")?;
             let configured: Table = setup.call(fields)?;
             let declaration = lua.create_table()?;

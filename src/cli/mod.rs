@@ -57,7 +57,7 @@ pub struct Cli {
     #[arg(short, long, value_parser = clap::value_parser!(u8).range(1..=3))]
     pub page: Option<u8>,
 
-    /// Startup presentation mode (overrides TOML [startup].mode)
+    /// Startup presentation mode (overrides configuration [startup].mode)
     #[arg(long, value_enum)]
     pub startup: Option<CliStartup>,
 

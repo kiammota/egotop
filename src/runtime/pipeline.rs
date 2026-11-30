@@ -100,33 +100,15 @@ pub fn parse_resource(
 
     match kind {
         ResourceKind::ApplicationConfig => {
-            let cfg: Config = toml::from_str(&raw_text)
-                .map_err(|e| vec![toml_deserialize_diagnostic(path, &raw_text, &e)])?;
-            let mut deps = Vec::new();
-            let theme_key = cfg.theme.name.trim().to_ascii_lowercase();
-            if !theme_key.is_empty() && theme_key != "custom" {
-                deps.push(ResourceId::new(ResourceKind::Theme, theme_key));
-            }
-            if !cfg.general.startup_animation.trim().is_empty() {
-                deps.push(ResourceId::new(
-                    ResourceKind::Animation,
-                    cfg.general.startup_animation.clone(),
-                ));
-            }
-            if !cfg.typography.font.trim().is_empty() {
-                deps.push(ResourceId::new(
-                    ResourceKind::Font,
-                    cfg.typography.font.clone(),
-                ));
-            }
-            Ok(ParsedResource {
-                id: ResourceId::app_config(),
-                path: path.to_path_buf(),
-                raw_text,
-                toml_value: Some(toml_value),
-                payload: ParsedPayload::ApplicationConfig(Box::new(cfg)),
-                dependencies: deps,
-            })
+            // Main application configuration is Lua-only. TOML is no longer supported.
+            return Err(vec![
+                Diagnostic::error(
+                    "E1001",
+                    "Application configuration must be a Lua file (egotop.lua). TOML is no longer supported.".to_string(),
+                )
+                .with_location(Some(path), None, None)
+                .with_suggestion("Rename or migrate your configuration to egotop.lua and use the Lua API"),
+            ]);
         }
         ResourceKind::Theme => {
             let cfg = if let Some(wrapped) = toml_value.get("theme") {
