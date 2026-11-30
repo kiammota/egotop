@@ -609,7 +609,12 @@ pub fn render_animated_to_canvas(
                 format!("{glyph} {label}")
             };
             let align = cont.align;
-            let left_pad = u16::from(cont.border.enabled && align == crate::config::Align::Left);
+            let left_pad = u16::from(
+                cont.border
+                    .as_ref()
+                    .is_some_and(|border| border.enabled)
+                    && align == crate::config::Align::Left,
+            );
             fill_bg(buf, local, bg);
             let line_w = unicode_width::UnicodeWidthStr::width(line.as_str()) as u16;
             let x = match align {

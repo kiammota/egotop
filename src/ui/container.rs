@@ -238,6 +238,34 @@ impl ContainerBorderConfig {
     }
 }
 
+/// Resolves the effective border for one container. A local table replaces the global table;
+/// container-style border fields are applied last. A missing style remains unset so the renderer
+/// can use the active theme's customized glyph set; the theme preset still controls visibility.
+pub fn resolve_container_border(
+    global: &ContainerBorderConfig,
+    local: Option<&ContainerBorderConfig>,
+    style_override: Option<&ContainerStyle>,
+    theme_style: BorderStyle,
+) -> ContainerBorderConfig {
+    let mut resolved = local.cloned().unwrap_or_else(|| global.clone());
+
+    if let Some(color) = style_override.and_then(|style| style.border_color.as_ref()) {
+        resolved.color = Some(color.clone());
+    }
+    if let Some(style) = style_override.and_then(|style| style.border_style) {
+        resolved.style = Some(style);
+        resolved.enabled = style != BorderStyle::None;
+    }
+
+    if resolved.style == Some(BorderStyle::None)
+        || (resolved.style.is_none() && theme_style == BorderStyle::None)
+    {
+        resolved.enabled = false;
+    }
+
+    resolved
+}
+
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Default)]
 #[serde(rename_all = "lowercase")]
 pub enum ComponentCategory {
@@ -420,7 +448,8 @@ pub struct ContainerConfig {
     pub padding: u16,
     pub transparent: bool,
     pub align: Align,
-    pub border: ContainerBorderConfig,
+    /// Optional complete override; `None` inherits `Config::border`.
+    pub border: Option<ContainerBorderConfig>,
     pub color: Option<String>,
     pub background: Option<String>,
     pub gradient: Option<ContainerGradient>,
@@ -455,7 +484,7 @@ impl Default for ContainerConfig {
             padding: 0,
             transparent: false,
             align: Align::Left,
-            border: ContainerBorderConfig::default(),
+            border: None,
             color: None,
             background: None,
             gradient: None,

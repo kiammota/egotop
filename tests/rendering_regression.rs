@@ -289,10 +289,7 @@ fn parse_color_hex_and_names() {
 #[test]
 fn default_container_border_has_no_baked_color() {
     let c = ContainerConfig::default();
-    assert!(
-        c.border.color.is_none(),
-        "default border.color must be None (inherit)"
-    );
+    assert!(c.border.is_none(), "default container border must inherit globally");
     assert!(
         c.color.is_none(),
         "default container color must be None (inherit)"

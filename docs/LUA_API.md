@@ -12,6 +12,38 @@ Rust collects system data and exposes snapshots. Lua decides which fields matter
 
 The API is declarative during configuration. Calls such as `egotop.config`, `egotop.theme`, and `egotop.background` update the configuration bundle while `egotop.lua` is being evaluated. The runtime then builds the terminal UI from that bundle. They are not an interactive Lua console and do not provide a general-purpose live scripting session.
 
+### Global container borders
+
+`egotop.config({ border = { ... } })` defines the default border for every container. This setting belongs to the application configuration because border visibility and style are shared presentation policy, not mandatory data each container must repeat. A container without a `border` key inherits this global table.
+
+```lua
+egotop.config({
+    border = {
+        enabled = true,
+        style = "rounded",
+        color = "#39FF88",
+    },
+})
+```
+
+The global table accepts `enabled`, `style`, `color`, and `title`. When a border table is supplied, `enabled` defaults to `true`. Supported styles are `rounded`, `plain` (also `solid`), `double`, `thick`, `ascii`, and `none`. If `style` is omitted, the active theme's border style is used. The global configuration defaults to disabled when no `border` table is supplied, preserving the no-border behavior of configurations that do not opt in.
+
+A container may provide a complete local replacement. It does not mutate the global table or affect other containers:
+
+```lua
+registry:register("featured", {
+    title = "Featured",
+    border = { style = "double", color = "#FFC857" },
+})
+
+registry:register("quiet", {
+    title = "Quiet",
+    border = { enabled = false },
+})
+```
+
+Precedence is: an explicit per-container `border` table replaces the global border table; otherwise the container inherits the global table. `enabled = false` is an explicit disable and is distinct from omitting `border`. A local table with no `enabled` field defaults to enabled. The optional `container_styles` border fields are applied after this choice: `border_style` and `border_color` are runtime style overrides for that container.
+
 ## 2. Lua API architecture
 
 The standard configuration entrypoint is `~/.config/egotop/egotop.lua`. Lua modules are resolved from Egotop's bundled `lua/` directory and the user's configuration directory. The conventional user directories are:
@@ -45,6 +77,7 @@ egotop.config({
     name = "egotop",
     refresh_rate_ms = 1000,
     animation_fps = 30,
+    border = { enabled = true, style = "rounded" },
 })
 
 egotop.header({
@@ -62,13 +95,13 @@ egotop.layout({
     padding = 1,
     gap = 1,
     containers = {
-        { id = "header", kind = "header", region = "top", height = 1, transparent = true },
+        { id = "header", kind = "header", region = "top", height = 1, transparent = true, border = { enabled = false } },
         {
             id = "system",
             title = "System",
             content = egotop.telemetry({ "os", "host", "uptime", "cpu", "ram" }),
         },
-        { id = "footer", kind = "spinner", region = "bottom", height = 1, transparent = true },
+        { id = "footer", kind = "spinner", region = "bottom", height = 1, transparent = true, border = { enabled = false } },
     },
 })
 ```
@@ -94,7 +127,7 @@ The background is not a container. It owns a screen-sized Canvas surface rendere
 
 When `type` is omitted, a supplied `color` chooses the solid mode, and a valid `gradient` chooses the gradient mode when no color is supplied. An explicit `type` takes precedence. Selecting `type = "theme"` clears a previous transparent/solid mode and returns the base to the active theme background.
 
-Top-level `speed` is clamped to `0.1..10`; `density` is clamped to `0.05..1`; `enabled` toggles the background pipeline; `preset` selects or clears the current preset; and `border` accepts the same border table used by containers. Omitting a property leaves its existing value unchanged. Supplying a new `effects` table replaces the configured Lua-effect list, including clearing the prior list when the supplied list is empty.
+Top-level `speed` is clamped to `0.1..10`; `density` is clamped to `0.05..1`; `enabled` toggles the background pipeline; `preset` selects or clears the current preset; and `border` configures only the background surface (container defaults are configured by `egotop.config`). Omitting a property leaves its existing value unchanged. Supplying a new `effects` table replaces the configured Lua-effect list, including clearing the prior list when the supplied list is empty.
 
 ### Lua effect modules
 
@@ -185,7 +218,7 @@ Calling `egotop.container_registry()` opts the configuration into explicit activ
 | `padding` | Inner padding in cells. |
 | `transparent` | Whether the panel background reveals what is behind it. |
 | `align` | `left`, `center`, or `right` for supported text content. |
-| `border` | `{ enabled, style, color, title }`. When the table exists, `enabled` defaults to true. Styles are `rounded`, `plain`, `double`, `thick`, `ascii`, or `none`. `title` defaults to the content title if omitted. |
+| `border` | Optional complete override of `egotop.config({ border = ... })`. When omitted, the container inherits the global border. When the table exists, `enabled` defaults to `true`; set `enabled = false` to disable this container even when the global border is enabled. Styles are `rounded`, `plain`, `double`, `thick`, `ascii`, or `none`. `title` defaults to the content title if omitted. |
 | `color` | Foreground color for rendered content. |
 | `background` | Solid background color, or `"transparent"` to reveal the layer behind it. |
 | `gradient` | `{ direction, colors }` or `{ direction, from, to }`; direction is horizontal by default or vertical. At least two colors are required. |
@@ -210,7 +243,7 @@ Calling `egotop.container_registry()` opts the configuration into explicit activ
 
 ### Per-container style overrides
 
-`egotop.container_styles({ [id] = style, ... })` stores style overrides by container ID. A style accepts `background` (`inherit`, `transparent`/`reset`, or a solid color), `foreground`, `border_color`, `border_style`, `gradient`, `opacity`, `effects`, and `animation`. These values override the matching parts of the container's presentation; unspecified fields retain the container's own configuration. Calling the function for an existing ID replaces that ID's override table rather than merging individual properties.
+`egotop.container_styles({ [id] = style, ... })` stores style overrides by container ID. A style accepts `background` (`inherit`, `transparent`/`reset`, or a solid color), `foreground`, `border_color`, `border_style`, `gradient`, `opacity`, `effects`, and `animation`. These values are applied after global inheritance or a local border table; unspecified fields retain the resolved container presentation. Calling the function for an existing ID replaces that ID's override table rather than merging individual properties.
 
 ## 5. Canvas ownership and rendering
 

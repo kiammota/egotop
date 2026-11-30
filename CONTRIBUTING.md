@@ -313,7 +313,7 @@ Paths are relative to the repository root. “Depends on” means typical compil
 
 | File | Role |
 |------|------|
-| `container.rs` | Container model, mosaic node types, border config |
+| `container.rs` | Container model, mosaic node types, optional local border override and shared border resolver |
 | `layout.rs` | Mosaic / region geometry, exclusion masks |
 | `theme.rs` | Runtime `Theme` colors, parse helpers |
 | `widgets.rs` | Painting containers, ASCII blocks, headers |

@@ -14,6 +14,10 @@ egotop.config({
     startup_animation = "none",
     font = "ANSI Shadow",
     use_nerd_fonts = true,
+    -- Let the active theme choose the preset unless a user overrides it.
+    border = {
+        enabled = true,
+    },
 })
 egotop.theme({ theme = matrix.setup })
 egotop.background({ base = { type = "theme", opacity = 1.0 } })
@@ -36,12 +40,12 @@ registry:register("header", {
     region = "top",
     height = 1,
     transparent = true,
+    border = { enabled = false },
     kind = "header",
 })
 
 registry:register("distro", {
     title = "Arch Linux",
-    border = { enabled = true },
     render = function(canvas, ctx)
         local fg = (ctx.theme and ctx.theme.primary) or "#39FF88"
         local dim = (ctx.theme and ctx.theme.muted) or "#6a7a82"
@@ -58,7 +62,6 @@ registry:register("distro", {
 -- captured into InlineLuaScript the same way the documented examples do.
 registry:register("system", {
     title = "System",
-    border = { enabled = true },
     padding = 1,
     content = egotop.telemetry({
         "os", "host", "kernel", "uptime", "cpu", "cpu_usage", "ram",
@@ -68,7 +71,6 @@ registry:register("system", {
 
 registry:register("delorian.gif", {
     title = "DeLorean DMC-12",
-    border = { enabled = true },
     transparent = false,
     content = egotop.canvas("delorean"),
 })
@@ -77,6 +79,7 @@ registry:register("status_footer", {
     region = "bottom",
     height = 1,
     transparent = true,
+    border = { enabled = false },
     kind = "spinner",
 })
 

@@ -30,8 +30,9 @@ use crate::ui::customizer::{
 use crate::ui::theme::Theme;
 use crate::ui::widgets::RenderContext;
 use crate::ui::{
-    ComponentAnimationStore, ComponentCategory, ComponentKind, ContainerBorderConfig,
-    ContainerConfig, ContainerGradient, ContainerSize, ContainerStyle, LayoutRegion, RevealState,
+    ComponentAnimationStore, ComponentCategory, ComponentContent, ComponentKind,
+    ContainerConfig, ContainerGradient, ContainerSize, ContainerStyle,
+    LayoutRegion, RevealState,
     collect_container_names, compute_dashboard_layout, has_container, remove_container,
 };
 use anyhow::Result;
@@ -1352,7 +1353,10 @@ impl App {
                     height: ContainerSize::Fill(1),
                     min_height: Some(6),
                     padding: 1,
-                    border: ContainerBorderConfig::titled(clean_name.clone()),
+                    content: ComponentContent {
+                        title: Some(clean_name.clone()),
+                        ..ComponentContent::default()
+                    },
                     ..ContainerConfig::default()
                 };
                 let insert_pos = self
@@ -1404,11 +1408,6 @@ impl App {
                     }
                     ContainerProperty::BorderStyle(st) => {
                         entry.border_style = Some(st);
-                        if let Some(c) = self.config.ui.containers.iter_mut().find(|c| c.name == id)
-                        {
-                            c.border.enabled = st != BorderStyle::None;
-                            c.border.style = Some(st);
-                        }
                         self.set_toast(format!("Updated {id}.border.style = {}", st.label()));
                     }
                     ContainerProperty::Effects(policy) => {
@@ -1576,24 +1575,12 @@ impl App {
     }
 
     fn apply_global_border_style(&mut self, style: BorderStyle) {
+        self.config.border.enabled = style != BorderStyle::None;
+        self.config.border.style = Some(style);
         self.config.theme.border_type = style;
         self.theme.set_border_style(style);
         self.config.theme.borders = self.theme.borders.to_config();
-        for st in self.config.container_styles.values_mut() {
-            st.border_style = None;
-        }
-        for c in &mut self.config.ui.containers {
-            if c.border.enabled || c.border.style.is_some() {
-                c.border.style = if style == BorderStyle::None {
-                    None
-                } else {
-                    Some(style)
-                };
-            }
-        }
-        if self.config.background.border.enabled {
-            self.config.background.border.style = Some(style);
-        }
+        // The background surface has its own independent border configuration.
     }
 
     fn execute_border_command(&mut self, cmd: BorderCommand) {
@@ -1613,10 +1600,6 @@ impl App {
                 } else if has_container(&self.config.ui.containers, &id) {
                     let entry = self.config.container_styles.entry(id.clone()).or_default();
                     entry.border_style = Some(style);
-                    if let Some(c) = self.config.ui.containers.iter_mut().find(|c| c.name == id) {
-                        c.border.enabled = style != BorderStyle::None;
-                        c.border.style = Some(style);
-                    }
                     self.set_toast(format!("Updated {id}.border.style = {}", style.label()));
                 } else {
                     self.set_toast(format!("Unknown canvas '{id}'"));
@@ -1629,9 +1612,6 @@ impl App {
                 } else if has_container(&self.config.ui.containers, &id) {
                     let entry = self.config.container_styles.entry(id.clone()).or_default();
                     entry.border_color = color.clone();
-                    if let Some(c) = self.config.ui.containers.iter_mut().find(|c| c.name == id) {
-                        c.border.color = color;
-                    }
                     self.set_toast(format!("Updated {id}.border.color"));
                 } else {
                     self.set_toast(format!("Unknown canvas '{id}'"));
@@ -2258,25 +2238,68 @@ mod tests {
     }
 
     #[test]
+    fn newly_added_container_inherits_global_border_configuration() {
+        let mut app = test_app();
+        app.config_path = std::env::temp_dir().join(format!(
+            "egotop_border_add_test_{}.lua",
+            std::process::id()
+        ));
+        app.config.border.enabled = false;
+
+        app.execute_container_command(ContainerCommand::Add {
+            id: "border_inheritance_test".to_string(),
+            kind: Some(ComponentKind::Text),
+        });
+
+        let added = app
+            .config
+            .ui
+            .containers
+            .iter()
+            .find(|container| container.name == "border_inheritance_test")
+            .expect("container command should add the requested container");
+        assert!(added.border.is_none(), "new containers must not pin a local border");
+        assert_eq!(
+            added.content.title.as_deref(),
+            Some("border_inheritance_test")
+        );
+        let effective = crate::ui::container::resolve_container_border(
+            &app.config.border,
+            added.border.as_ref(),
+            None,
+            app.config.theme.border_type,
+        );
+        assert!(
+            !effective.enabled,
+            "the new container must inherit the disabled global default"
+        );
+
+        let _ = std::fs::remove_file(&app.config_path);
+    }
+
+    #[test]
     fn runtime_borders_background_all_animations_and_container_assignment_work() {
         let mut app = test_app();
 
-        // 1. Global border change updates theme AND container border configs + live preview/Esc
+        // 1. Global border change updates the shared default without rewriting local overrides.
         let orig_border = app.config.theme.border_type;
         app.execute_border_command(BorderCommand::GlobalStyle(BorderStyle::Double));
         assert_eq!(app.config.theme.border_type, BorderStyle::Double);
         assert_eq!(app.theme.borders.top_left, "╔");
-        assert_eq!(
-            app.config
-                .ui
-                .containers
-                .iter()
-                .find(|c| c.name == "system")
-                .unwrap()
-                .border
-                .style,
-            Some(BorderStyle::Double)
-        );
+        assert!(app.config.border.enabled);
+        assert_eq!(app.config.border.style, Some(BorderStyle::Double));
+        let original_background_border = app.config.background.border.clone();
+        app.execute_border_command(BorderCommand::GlobalStyle(BorderStyle::Plain));
+        assert_eq!(app.config.background.border, original_background_border);
+        app.execute_border_command(BorderCommand::GlobalStyle(BorderStyle::Double));
+        assert!(app.config
+            .ui
+            .containers
+            .iter()
+            .find(|c| c.name == "system")
+            .unwrap()
+            .border
+            .is_none());
 
         // Per-canvas border style & background border style update only target canvas
         app.execute_border_command(BorderCommand::TargetStyle {
@@ -2301,6 +2324,15 @@ mod tests {
         // Reset back to original
         app.execute_border_command(BorderCommand::GlobalStyle(orig_border));
         assert_eq!(app.config.theme.border_type, orig_border);
+        assert_eq!(
+            app.config
+                .container_styles
+                .get("system")
+                .unwrap()
+                .border_style,
+            Some(BorderStyle::Thick),
+            "global changes must preserve the explicit container override"
+        );
 
         // `:border` preview with Tab + Esc rollback
         app.command_line.buffer = "border double".to_string();

@@ -1,7 +1,8 @@
 use crate::animation::BackgroundLayerSpec;
 use crate::ui::borders::BorderCharsConfig;
 use crate::ui::container::{
-    BackgroundFill, ContainerConfig, ContainerGradient, ContainerStyle, MosaicNode,
+    BackgroundFill, ContainerBorderConfig, ContainerConfig, ContainerGradient, ContainerStyle,
+    MosaicNode,
 };
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -101,6 +102,8 @@ pub struct Config {
     pub init: InitConfig,
     pub startup: StartupConfig,
     pub theme: ThemeConfig,
+    /// Default border configuration inherited by containers without a local override.
+    pub border: ContainerBorderConfig,
     pub typography: TypographyConfig,
     pub header: HeaderConfig,
     pub footer: FooterConfig,
@@ -130,6 +133,7 @@ impl Config {
             init: InitConfig::default(),
             startup: StartupConfig::default(),
             theme: ThemeConfig::default(),
+            border: ContainerBorderConfig::default(),
             typography: TypographyConfig::default(),
             header: HeaderConfig::default(),
             footer: FooterConfig::default(),
@@ -745,6 +749,26 @@ impl Config {
             if !is_valid_color_spec(color) {
                 return Err(ConfigError::Validation {
                     field: field.to_string(),
+                    message: format!(
+                        "invalid color '{color}' (use #RRGGBB, named color, or 'reset')"
+                    ),
+                });
+            }
+        }
+        if let Some(color) = &self.border.color
+            && !is_valid_color_spec(color)
+        {
+            return Err(ConfigError::Validation {
+                field: "border.color".to_string(),
+                message: format!("invalid color '{color}' (use #RRGGBB, named color, or 'reset')"),
+            });
+        }
+        for container in &self.ui.containers {
+            if let Some(color) = container.border.as_ref().and_then(|border| border.color.as_ref())
+                && !is_valid_color_spec(color)
+            {
+                return Err(ConfigError::Validation {
+                    field: format!("ui.containers.{}.border.color", container.name),
                     message: format!(
                         "invalid color '{color}' (use #RRGGBB, named color, or 'reset')"
                     ),

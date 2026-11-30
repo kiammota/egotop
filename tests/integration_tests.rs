@@ -129,7 +129,7 @@ fn flat_container_layout_fixed_relative_fill_padding_gap_visibility() {
                 row: Some(0),
                 width: ContainerSize::Percent(100),
                 height: ContainerSize::Fixed(3),
-                border: ContainerBorderConfig::titled("Top"),
+                border: Some(ContainerBorderConfig::titled("Top")),
                 ..ContainerConfig::default()
             },
             ContainerConfig {
@@ -354,7 +354,7 @@ fn command_parser_and_contextual_completion_engine() {
 fn border_chars_validation_and_runtime_application() {
     assert_eq!(parse_border_style("none").unwrap(), BorderStyle::None);
     let mut no_border_cfg = Config::default();
-    no_border_cfg.theme.border_type = BorderStyle::None;
+    no_border_cfg.border.enabled = false;
     let layout_no_border = compute_dashboard_layout(
         Rect::new(0, 0, 100, 30),
         &no_border_cfg,
@@ -762,8 +762,9 @@ fn default_three_panel_layout_uses_all_regions_and_renders_for_builtin_themes() 
         .unwrap();
     distro.kind = ComponentKind::Canvas;
     distro.padding = 5;
-    distro.border.enabled = false;
-    distro.border.title = None;
+    let distro_border = distro.border.get_or_insert_with(Default::default);
+    distro_border.enabled = false;
+    distro_border.title = None;
     distro.content.title = None;
     let canvas_layout =
         compute_dashboard_layout(Rect::new(0, 0, 120, 40), &canvas_cfg, ViewMode::Dashboard);
@@ -806,10 +807,10 @@ fn activity_rows_and_both_graphs_fit_with_and_without_container_border() {
             padding: 0,
             kind: ComponentKind::Canvas,
             category: ComponentCategory::Animated,
-            border: ContainerBorderConfig::titled("Activity"),
+            border: Some(ContainerBorderConfig::titled("Activity")),
             ..ContainerConfig::default()
         };
-        activity.border.enabled = with_border;
+        activity.border.as_mut().unwrap().enabled = with_border;
         cfg.ui = UiConfig {
             padding: 0,
             gap: 0,
@@ -1405,6 +1406,8 @@ fn global_border_style_applies_to_all_containers_and_none_removes_all() {
         BorderStyle::Thick,
         BorderStyle::Ascii,
     ] {
+        cfg.border.enabled = true;
+        cfg.border.style = Some(style);
         cfg.theme.border_type = style;
         let mut theme = Theme::from_config(&cfg.theme);
         theme.set_border_style(style);
@@ -1444,7 +1447,12 @@ fn global_border_style_applies_to_all_containers_and_none_removes_all() {
             .containers
             .iter()
             .find(|c| {
-                c.config.border.enabled && c.outer_rect.width >= 4 && c.outer_rect.height >= 4
+                c.config
+                    .border
+                    .as_ref()
+                    .is_some_and(|border| border.enabled)
+                    && c.outer_rect.width >= 4
+                    && c.outer_rect.height >= 4
             })
             .expect("expected at least one bordered container");
         let tl = buf[(first_bordered.outer_rect.x, first_bordered.outer_rect.y)].symbol();
@@ -1458,6 +1466,8 @@ fn global_border_style_applies_to_all_containers_and_none_removes_all() {
     }
 
     // BorderStyle::None removes borders globally across all containers
+    cfg.border.enabled = false;
+    cfg.border.style = Some(BorderStyle::None);
     cfg.theme.border_type = BorderStyle::None;
     let mut theme_none = Theme::from_config(&cfg.theme);
     theme_none.set_border_style(BorderStyle::None);
@@ -1466,7 +1476,7 @@ fn global_border_style_applies_to_all_containers_and_none_removes_all() {
         layout_none
             .containers
             .iter()
-            .all(|c| !c.config.border.enabled),
+            .all(|c| c.config.border.as_ref().is_none_or(|border| !border.enabled)),
         "all containers must disable borders when global border_type is None"
     );
 }
@@ -2808,6 +2818,9 @@ fn transparency_preserves_background_animation_and_colors() {
 
     // Opaque containers block the global background behind an empty text canvas.
     let mut masked_cfg = Config::default();
+    // This regression checks background-effect exclusion, not border rendering. Disable the
+    // global border so inherited border glyphs are not mistaken for leaked Matrix content.
+    masked_cfg.border.enabled = false;
     masked_cfg.background.enabled = true;
     masked_cfg.background.effect = EffectKind::Matrix;
     masked_cfg.ui = UiConfig {
@@ -3379,6 +3392,7 @@ fn terminal_compatibility_diagnostics_and_check_command() {
 #[test]
 fn container_titles_render_without_borders_and_avoid_content_overlap() {
     let mut cfg = Config::default();
+    cfg.border.enabled = false;
     cfg.theme.border_type = BorderStyle::None;
     cfg.theme.background = "transparent".to_string();
     cfg.theme.panel_background = "transparent".to_string();
@@ -3498,7 +3512,7 @@ fn animations_respect_container_bounds_exclusion_mask_and_resize() {
         kind: ComponentKind::Matrix,
         width: ContainerSize::Fill(1),
         height: ContainerSize::Fixed(5),
-        border: ContainerBorderConfig::titled("AnimBox"),
+        border: Some(ContainerBorderConfig::titled("AnimBox")),
         ..ContainerConfig::default()
     });
     cfg.ui.active_containers = None;
@@ -3846,7 +3860,7 @@ fn lua_canvas_api_zbuffer_clipping_christmas_tree_and_layout_alignment() {
                 script: Some("effects.christmas_tree".to_string()),
                 ..ComponentContent::default()
             },
-            border: ContainerBorderConfig::titled("Christmas Tree"),
+            border: Some(ContainerBorderConfig::titled("Christmas Tree")),
             ..ContainerConfig::default()
         },
     );
@@ -4193,11 +4207,11 @@ fn unified_background_canvas_layers_borders_and_per_container_canvas_isolation()
     let area = Rect::new(0, 0, 100, 36);
     let layout = compute_dashboard_layout(area, &cfg, ViewMode::Dashboard);
     let sys_placed = layout.find_container("system").unwrap();
-    assert!(sys_placed.config.border.enabled);
-    assert_eq!(sys_placed.config.border.style, Some(BorderStyle::Double));
+    assert!(sys_placed.config.border.as_ref().unwrap().enabled);
+    assert_eq!(sys_placed.config.border.as_ref().unwrap().style, Some(BorderStyle::Double));
     assert!(sys_placed.inner_rect.x > sys_placed.outer_rect.x);
     let greet_placed = layout.find_container("distro").unwrap();
-    assert!(!greet_placed.config.border.enabled);
+    assert!(!greet_placed.config.border.as_ref().unwrap().enabled);
 
     let mut anim_store = ComponentAnimationStore::new();
     let catalog = AnimationCatalog::load();

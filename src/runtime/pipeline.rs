@@ -619,6 +619,18 @@ pub fn validate_semantics(parsed: &ParsedResource, ctx: &ValidationContext<'_>) 
                 }
             }
 
+            if let Some(color) = &cfg.border.color
+                && !is_valid_color_spec(color)
+            {
+                let (l, c) = locate_value_in_toml(raw, "border.color");
+                diags.push(
+                    Diagnostic::error("E1004", format!("Invalid global border color: \"{color}\""))
+                        .with_location(Some(path), l, c)
+                        .with_field("border.color")
+                        .with_expected_actual("#RRGGBB, named color, or 'reset'", color.clone()),
+                );
+            }
+
             if let Err((field, message)) = cfg.theme.borders.validate() {
                 let (l, c) = locate_value_in_toml(raw, &field);
                 diags.push(
@@ -1124,7 +1136,7 @@ fn validate_containers_semantics(
                     .with_field("containers.name"),
             );
         }
-        if let Some(col) = &c.border.color
+        if let Some(col) = c.border.as_ref().and_then(|border| border.color.as_ref())
             && !is_valid_color_spec(col)
         {
             diags.push(

@@ -112,13 +112,6 @@ fn render_placed_container(
         if let Some(fg) = &ov.foreground {
             cont.color = Some(fg.clone());
         }
-        if let Some(c) = &ov.border_color {
-            cont.border.color = Some(c.clone());
-        }
-        if let Some(st) = ov.border_style {
-            cont.border.style = Some(st);
-            cont.border.enabled = st != BorderStyle::None;
-        }
     }
 
     let eff_grad = style_override
@@ -155,7 +148,9 @@ fn render_placed_container(
         }
     };
 
-    let mut border = cont.border.clone();
+    // `compute_dashboard_layout` resolves inheritance and style-table overrides once, before
+    // both geometry and painting. The renderer consumes that resolved value without re-merging.
+    let mut border = cont.border.clone().unwrap_or_default();
     if border.title.is_none() {
         border.title = cont.content.title.clone();
     }

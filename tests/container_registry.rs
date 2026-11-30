@@ -291,9 +291,10 @@ fn complete_runtime_configuration_round_trips_through_write_serializer() {
     container.content.frames = vec!["frame A".into(), "frame B".into()];
     container.content.metric = Some("load".into());
     container.content.separator_char = Some("┃".into());
-    container.border.enabled = true;
-    container.border.title = Some("container title".into());
-    container.border.color = Some("#ABCDEF".into());
+    let border = container.border.get_or_insert_with(Default::default);
+    border.enabled = true;
+    border.title = Some("container title".into());
+    border.color = Some("#ABCDEF".into());
     container.color = Some("#EECC44".into());
     container.animation = Some(ComponentAnimationConfig {
         fps: Some(24),
@@ -464,13 +465,15 @@ fn disabling_borders_does_not_change_mosaic_outer_geometry() {
     });
     for container in &mut bordered.ui.containers {
         container.kind = ComponentKind::Activity;
-        container.border.enabled = true;
-        container.border.title = Some(container.name.clone());
+        let border = container.border.get_or_insert_with(Default::default);
+        border.enabled = true;
+        border.title = Some(container.name.clone());
     }
     let mut borderless = bordered.clone();
     for container in &mut borderless.ui.containers {
-        container.border.enabled = false;
-        container.border.style = Some(egotop::config::BorderStyle::None);
+        let border = container.border.get_or_insert_with(Default::default);
+        border.enabled = false;
+        border.style = Some(egotop::config::BorderStyle::None);
     }
 
     let a = compute_dashboard_layout(Rect::new(0, 0, 100, 32), &bordered, ViewMode::Dashboard);

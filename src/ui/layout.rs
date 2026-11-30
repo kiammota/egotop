@@ -1,7 +1,7 @@
-use crate::config::{BorderStyle, Config, UiConfig, ViewMode};
+use crate::config::{Config, UiConfig, ViewMode};
 use crate::ui::container::{
     ContainerConfig, ContainerSize, ContainerStyle, EffectPolicy, LayoutRegion, MosaicDirection,
-    MosaicNode,
+    MosaicNode, resolve_container_border,
 };
 use ratatui::layout::Rect;
 use std::collections::BTreeMap;
@@ -124,21 +124,15 @@ pub fn compute_dashboard_layout(screen: Rect, cfg: &Config, view_mode: ViewMode)
     }
 
     for c in &mut ui.containers {
-        let ov_style = cfg
-            .container_styles
-            .get(&c.name)
-            .and_then(|s| s.border_style);
-        if let Some(st) = ov_style {
-            if st == BorderStyle::None {
-                c.border.enabled = false;
-                c.border.style = Some(BorderStyle::None);
-            } else {
-                c.border.enabled = true;
-                c.border.style = Some(st);
-            }
-        } else if cfg.theme.border_type == BorderStyle::None {
-            c.border.enabled = false;
-        }
+        let style = cfg.container_styles.get(&c.name);
+        let resolved_border = resolve_container_border(
+            &cfg.border,
+            c.border.as_ref(),
+            style,
+            cfg.theme.border_type,
+        );
+        c.border = Some(resolved_border);
+
         // Activity's information block, chart heading, and two history graphs form one
         // indivisible widget. Keep its full content readable by reserving the minimum in
         // the generic layout pass, including the frame and title when present.
@@ -1004,11 +998,16 @@ fn push_placed_container(c: &ContainerConfig, outer: Rect, out: &mut ComputedLay
     if outer.width == 0 || outer.height == 0 {
         return;
     }
-    let has_border = c.border.enabled && c.border.style != Some(BorderStyle::None);
+    let has_border = c
+        .border
+        .as_ref()
+        .is_some_and(|border| {
+            border.enabled && border.style != Some(crate::config::BorderStyle::None)
+        });
     let has_title = c
         .border
-        .title
-        .as_deref()
+        .as_ref()
+        .and_then(|border| border.title.as_deref())
         .or(c.content.title.as_deref())
         .is_some_and(|t| !t.is_empty());
     let padding = if c.kind == crate::ui::container::ComponentKind::Canvas {

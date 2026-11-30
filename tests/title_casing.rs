@@ -22,7 +22,7 @@ fn render_system_title_row(title: &str) -> String {
     let mut cfg = Config::default();
     if let Some(c) = cfg.ui.containers.iter_mut().find(|c| c.name == "system") {
         c.content.title = Some(title.to_string());
-        c.border = ContainerBorderConfig::titled(title);
+        c.border = Some(ContainerBorderConfig::titled(title));
         c.visible = true;
     }
 

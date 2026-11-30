@@ -352,3 +352,125 @@ fn full_reload_marks_all_resource_flags() {
     assert!(commit.layouts_updated);
     assert!(commit.fonts_updated);
 }
+
+#[test]
+fn full_reload_replaces_global_border_and_discards_removed_container_overrides() {
+    use egotop::config::{BorderStyle, ViewMode};
+    use egotop::ui::layout::compute_dashboard_layout;
+
+    let root = unique_root("border-reload");
+    let cfg_path = root.join("egotop.lua");
+    write(
+        &cfg_path,
+        r#"
+        egotop.config({ border = { enabled = true, style = "rounded" } })
+        local registry = egotop.container_registry()
+        registry:register("inherited", { text = "Inherited" })
+        registry:register("overridden", { border = { style = "double" } })
+        registry:register("disabled", { border = { enabled = false } })
+        registry:start({ "inherited", "overridden", "disabled" })
+        "#,
+    );
+
+    let mut runtime = start_runtime(root.clone());
+    let first = runtime.reload_all();
+    assert!(!first.had_errors, "summary={}", first.summary);
+    let first_config = &runtime.state().config;
+    assert!(first_config.border.enabled);
+    assert_eq!(first_config.border.style, Some(BorderStyle::Rounded));
+    assert!(
+        first_config
+            .ui
+            .containers
+            .iter()
+            .find(|c| c.name == "inherited")
+            .unwrap()
+            .border
+            .is_none()
+    );
+    assert_eq!(
+        first_config
+            .ui
+            .containers
+            .iter()
+            .find(|c| c.name == "overridden")
+            .unwrap()
+            .border
+            .as_ref()
+            .unwrap()
+            .style,
+        Some(BorderStyle::Double)
+    );
+
+    write(
+        &cfg_path,
+        r#"
+        egotop.config({ border = { enabled = true, style = "thick" } })
+        local registry = egotop.container_registry()
+        registry:register("inherited", { text = "Inherited" })
+        registry:register("overridden", { border = { style = "ascii" } })
+        registry:register("disabled", { text = "Override removed" })
+        registry:start({ "inherited", "overridden", "disabled" })
+        "#,
+    );
+
+    let second = runtime.reload_all();
+    assert!(!second.had_errors, "summary={}", second.summary);
+    let second_config = &runtime.state().config;
+    assert!(second_config.border.enabled);
+    assert_eq!(second_config.border.style, Some(BorderStyle::Thick));
+    assert!(second_config.ui.containers.iter().all(|c| {
+        (c.name != "inherited" && c.name != "disabled") || c.border.is_none()
+    }));
+    assert_eq!(
+        second_config
+            .ui
+            .containers
+            .iter()
+            .find(|c| c.name == "overridden")
+            .unwrap()
+            .border
+            .as_ref()
+            .unwrap()
+            .style,
+        Some(BorderStyle::Ascii)
+    );
+
+    let layout = compute_dashboard_layout(
+        ratatui::layout::Rect::new(0, 0, 100, 40),
+        second_config,
+        ViewMode::Dashboard,
+    );
+    let inherited = layout
+        .find_container("inherited")
+        .unwrap()
+        .config
+        .border
+        .as_ref()
+        .unwrap();
+    let disabled = layout
+        .find_container("disabled")
+        .unwrap()
+        .config
+        .border
+        .as_ref()
+        .unwrap();
+    let overridden = layout
+        .find_container("overridden")
+        .unwrap()
+        .config
+        .border
+        .as_ref()
+        .unwrap();
+    assert!(
+        inherited.enabled,
+        "inherited container must use the new global enablement"
+    );
+    assert!(
+        disabled.enabled,
+        "removing an explicit disable must restore global inheritance"
+    );
+    assert_eq!(inherited.style, Some(BorderStyle::Thick));
+    assert!(overridden.enabled, "new local override must take precedence");
+    assert_eq!(overridden.style, Some(BorderStyle::Ascii));
+}

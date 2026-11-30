@@ -1,8 +1,7 @@
-use crate::config::schema::BackgroundBaseType;
 use crate::config::{
-    Align, BorderStyle, GraphStyle, RegionConfig, RegionUnit, StartupTrigger, ThemeConfig, ViewMode,
+    Align, BorderStyle, GraphStyle, StartupTrigger, ThemeConfig, ViewMode,
 };
-use crate::lua::{LuaConfigBundle, LuaEffectSpec};
+use crate::lua::LuaConfigBundle;
 use crate::ui::borders::parse_border_style;
 use crate::ui::container::{
     ComponentAnimationConfig, ComponentCategory, ComponentKind, ContainerBorderConfig,
@@ -72,7 +71,7 @@ pub fn register_egotop_api(lua: &Lua, state: Arc<Mutex<LuaConfigBundle>>) -> mlu
             "config",
             lua.create_function(move |_, tbl: Table| {
                 let mut bundle = st.lock().unwrap();
-                apply_general_config(&tbl, &mut bundle);
+                apply_general_config(&tbl, &mut bundle)?;
                 Ok(())
             })?,
         )?;
@@ -414,9 +413,9 @@ pub fn register_egotop_api(lua: &Lua, state: Arc<Mutex<LuaConfigBundle>>) -> mlu
             "container_styles",
             lua.create_function(move |_, tbl: Table| {
                 let mut bundle = st.lock().unwrap();
-                for pair in tbl.pairs::<String, Table>().flatten() {
-                    let (name, stbl) = pair;
-                    let cs = parse_container_style_table(&stbl);
+                for pair in tbl.pairs::<String, Table>() {
+                    let (name, stbl) = pair?;
+                    let cs = parse_container_style_table(&stbl)?;
                     bundle.config.container_styles.insert(name, cs);
                 }
                 Ok(())
@@ -566,7 +565,7 @@ fn build_mosaic_chain(
     Ok(split)
 }
 
-fn apply_general_config(tbl: &Table, bundle: &mut LuaConfigBundle) {
+fn apply_general_config(tbl: &Table, bundle: &mut LuaConfigBundle) -> mlua::Result<()> {
     let g = &mut bundle.config.general;
     if let Ok(v) = tbl.get::<String>("name") {
         g.name = v;
@@ -629,6 +628,19 @@ fn apply_general_config(tbl: &Table, bundle: &mut LuaConfigBundle) {
     if let Ok(v) = tbl.get::<f32>("marquee_speed") {
         bundle.config.typography.marquee_speed = v;
     }
+
+    if tbl.contains_key("border")? {
+        match tbl.get::<Value>("border")? {
+            Value::Table(border) => bundle.config.border = parse_border_table(&border)?,
+            Value::Nil => {}
+            _ => {
+                return Err(mlua::Error::RuntimeError(
+                    "egotop.config.border must be a table".into(),
+                ));
+            }
+        }
+    }
+    Ok(())
 }
 
 fn apply_wait_config(tbl: &Table, bundle: &mut LuaConfigBundle) {
@@ -914,26 +926,6 @@ fn parse_align(raw: &str) -> Align {
     }
 }
 
-fn parse_region_table(tbl: &Table) -> RegionConfig {
-    let unit = match tbl
-        .get::<String>("unit")
-        .unwrap_or_else(|_| "percent".to_string())
-        .trim()
-        .to_ascii_lowercase()
-        .as_str()
-    {
-        "cells" | "cell" => RegionUnit::Cells,
-        _ => RegionUnit::Percent,
-    };
-    RegionConfig {
-        x: tbl.get::<u16>("x").unwrap_or(0),
-        y: tbl.get::<u16>("y").unwrap_or(0),
-        width: tbl.get::<u16>("width").unwrap_or(100),
-        height: tbl.get::<u16>("height").unwrap_or(100),
-        unit,
-    }
-}
-
 fn parse_gradient_table(tbl: &Table) -> Option<ContainerGradient> {
     let direction = match tbl
         .get::<String>("direction")
@@ -964,27 +956,34 @@ fn parse_gradient_table(tbl: &Table) -> Option<ContainerGradient> {
     }
 }
 
-fn parse_border_table(tbl: &Table) -> ContainerBorderConfig {
+fn parse_border_table(tbl: &Table) -> mlua::Result<ContainerBorderConfig> {
     let enabled = tbl
-        .get::<Option<bool>>("enabled")
-        .ok()
-        .flatten()
+        .get::<Option<bool>>("enabled")?
         .unwrap_or(true);
-    let style = tbl
-        .get::<String>("style")
-        .ok()
-        .and_then(|s| parse_border_style(&s).ok());
-    let color = tbl.get::<Option<String>>("color").unwrap_or(None);
-    let title = tbl.get::<Option<String>>("title").unwrap_or(None);
-    ContainerBorderConfig {
+    let style = match tbl.get::<Option<String>>("style")? {
+        Some(raw) => Some(parse_border_style(&raw).map_err(mlua::Error::RuntimeError)?),
+        None => None,
+    };
+    let color = tbl.get::<Option<String>>("color")?;
+    if let Some(color) = &color
+        && !crate::config::schema::is_valid_color_spec(color)
+    {
+        return Err(mlua::Error::RuntimeError(format!(
+            "Invalid border color '{color}' (use #RRGGBB, a named color, or 'reset')"
+        )));
+    }
+    let title = tbl.get::<Option<String>>("title")?;
+    Ok(ContainerBorderConfig {
         enabled: enabled && style != Some(BorderStyle::None),
         style,
         color,
         title,
-    }
+    })
 }
 
-fn parse_container_style_table(tbl: &Table) -> crate::ui::container::ContainerStyle {
+fn parse_container_style_table(
+    tbl: &Table,
+) -> mlua::Result<crate::ui::container::ContainerStyle> {
     let mut style = crate::ui::container::ContainerStyle::default();
     if let Ok(bg) = tbl.get::<String>("background") {
         let low = bg.trim().to_ascii_lowercase();
@@ -995,11 +994,16 @@ fn parse_container_style_table(tbl: &Table) -> crate::ui::container::ContainerSt
         };
     }
     style.foreground = tbl.get::<Option<String>>("foreground").unwrap_or(None);
-    style.border_color = tbl.get::<Option<String>>("border_color").unwrap_or(None);
-    if let Ok(bs) = tbl.get::<String>("border_style")
-        && let Ok(parsed) = parse_border_style(&bs)
+    style.border_color = tbl.get::<Option<String>>("border_color")?;
+    if let Some(color) = &style.border_color
+        && !crate::config::schema::is_valid_color_spec(color)
     {
-        style.border_style = Some(parsed);
+        return Err(mlua::Error::RuntimeError(format!(
+            "Invalid container border color '{color}' (use #RRGGBB, a named color, or 'reset')"
+        )));
+    }
+    if let Some(raw) = tbl.get::<Option<String>>("border_style")? {
+        style.border_style = Some(parse_border_style(&raw).map_err(mlua::Error::RuntimeError)?);
     }
     if let Ok(gtbl) = tbl.get::<Table>("gradient") {
         style.gradient = parse_gradient_table(&gtbl);
@@ -1017,7 +1021,7 @@ fn parse_container_style_table(tbl: &Table) -> crate::ui::container::ContainerSt
     if let Ok(anim) = tbl.get::<Option<String>>("animation") {
         style.animation = anim;
     }
-    style
+    Ok(style)
 }
 
 fn parse_container_table(tbl: &Table, index: usize) -> mlua::Result<ContainerConfig> {
@@ -1069,8 +1073,17 @@ fn parse_container_table(tbl: &Table, index: usize) -> mlua::Result<ContainerCon
     if let Ok(a) = tbl.get::<String>("align") {
         c.align = parse_align(&a);
     }
-    if let Ok(btbl) = tbl.get::<Table>("border") {
-        c.border = parse_border_table(&btbl);
+    if tbl.contains_key("border")? {
+        match tbl.get::<Value>("border")? {
+            Value::Table(border) => c.border = Some(parse_border_table(&border)?),
+            Value::Nil => {}
+            _ => {
+                return Err(mlua::Error::RuntimeError(format!(
+                    "Container '{}' border must be a table",
+                    c.name
+                )));
+            }
+        }
     }
     if let Ok(fg) = tbl.get::<String>("color") {
         c.color = Some(fg);
@@ -1315,6 +1328,7 @@ fn parse_component_kind(raw: &str) -> ComponentKind {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::config::schema::BackgroundBaseType;
 
     #[test]
     fn documented_minimal_configuration_loads_with_header_telemetry_and_footer() {
