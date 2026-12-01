@@ -15,11 +15,7 @@ use zip::write::SimpleFileOptions;
 use zip::{CompressionMethod, ZipWriter};
 
 fn fresh_tmp(tag: &str) -> PathBuf {
-    let dir = std::env::temp_dir().join(format!(
-        "egotop_pkg_sec_{}_{}",
-        tag,
-        std::process::id()
-    ));
+    let dir = std::env::temp_dir().join(format!("egotop_pkg_sec_{}_{}", tag, std::process::id()));
     let _ = fs::remove_dir_all(&dir);
     fs::create_dir_all(&dir).unwrap();
     dir
@@ -117,7 +113,10 @@ fn edited_lifecycle_modify_add_remove_restore_activate_and_protect_on_update() {
     let st_mod = inspect_local_modifications(&inst.install_dir, Some(&inst.record)).unwrap();
     assert!(st_mod.is_edited);
     assert_eq!(st_mod.modified_files, vec!["egotop.lua"]);
-    assert_ne!(st_mod.installed_integrity_hash, st_mod.current_integrity_hash);
+    assert_ne!(
+        st_mod.installed_integrity_hash,
+        st_mod.current_integrity_hash
+    );
     let ctx_mod = activate_configuration(&paths, "demo").unwrap();
     assert!(ctx_mod.display_label().contains("[EDITED]"));
     let doc = diagnose_configuration(&paths, Some("demo"));
@@ -126,7 +125,10 @@ fn edited_lifecycle_modify_add_remove_restore_activate_and_protect_on_update() {
 
     // Attempt update without --force -> must refuse and preserve local edit!
     let err = update_installed_configuration(&paths, &zip_path, false).unwrap_err();
-    assert!(err.contains("EDITED"), "expected EDITED refusal, got: {err}");
+    assert!(
+        err.contains("EDITED"),
+        "expected EDITED refusal, got: {err}"
+    );
     assert!(
         fs::read_to_string(&lua_path)
             .unwrap()
@@ -146,7 +148,11 @@ fn edited_lifecycle_modify_add_remove_restore_activate_and_protect_on_update() {
     assert!(st_add.is_edited);
     assert_eq!(st_add.added_files, vec!["extra.txt"]);
     fs::remove_file(&extra).unwrap();
-    assert!(!inspect_local_modifications(&inst.install_dir, Some(&inst.record)).unwrap().is_edited);
+    assert!(
+        !inspect_local_modifications(&inst.install_dir, Some(&inst.record))
+            .unwrap()
+            .is_edited
+    );
 
     // Remove an original file -> EDITED
     let note_path = inst.install_dir.join("notes.txt");
@@ -158,7 +164,11 @@ fn edited_lifecycle_modify_add_remove_restore_activate_and_protect_on_update() {
     // Explicit force update overwrites EDITED state cleanly
     update_installed_configuration(&paths, &zip_path, true).unwrap();
     assert!(note_path.is_file());
-    assert!(!inspect_local_modifications(&inst.install_dir, Some(&inst.record)).unwrap().is_edited);
+    assert!(
+        !inspect_local_modifications(&inst.install_dir, Some(&inst.record))
+            .unwrap()
+            .is_edited
+    );
 
     let _ = fs::remove_dir_all(&tmp);
 }
@@ -285,15 +295,18 @@ fn archive_security_blocks_zip_bomb_oversized_paths_symlinks_duplicates_and_exec
         &DEFAULT_SECURITY_LIMITS,
     )
     .unwrap_err();
-    assert!(err.contains("ZIP bomb") || err.contains("ratio"), "got: {err}");
+    assert!(
+        err.contains("ZIP bomb") || err.contains("ratio"),
+        "got: {err}"
+    );
 
     // B. Compressed archive size exceeding custom limit
     let tight = PackageSecurityLimits {
         max_archive_bytes: 32,
         ..DEFAULT_SECURITY_LIMITS
     };
-    let err = extract_and_verify_zip_with_limits(&bomb_zip, &tmp.join("s_tight"), &tight)
-        .unwrap_err();
+    let err =
+        extract_and_verify_zip_with_limits(&bomb_zip, &tmp.join("s_tight"), &tight).unwrap_err();
     assert!(err.contains("maximum allowed size"), "got: {err}");
 
     // C. Path traversal (`../`) and absolute path (`/etc/evil.lua`)
@@ -314,7 +327,8 @@ fn archive_security_blocks_zip_bomb_oversized_paths_symlinks_duplicates_and_exec
     {
         let f = File::create(&sym_zip).unwrap();
         let mut w = ZipWriter::new(f);
-        w.add_symlink("demo/link.lua", "/etc/passwd", SimpleFileOptions::default()).unwrap();
+        w.add_symlink("demo/link.lua", "/etc/passwd", SimpleFileOptions::default())
+            .unwrap();
         w.finish().unwrap();
     }
     let err = extract_and_verify_zip(&sym_zip, &tmp.join("s_sym")).unwrap_err();
@@ -332,7 +346,10 @@ fn archive_security_blocks_zip_bomb_oversized_paths_symlinks_duplicates_and_exec
         w.finish().unwrap();
     }
     let err = extract_and_verify_zip(&dup_zip, &tmp.join("s_dup")).unwrap_err();
-    assert!(err.contains("collision") || err.contains("Duplicate"), "got: {err}");
+    assert!(
+        err.contains("collision") || err.contains("Duplicate"),
+        "got: {err}"
+    );
 
     // F. Forbidden executable & unsupported extensions (.sh, .bin, nested .zip)
     for bad_name in ["demo/install.sh", "demo/payload.bin", "demo/nested.zip"] {
@@ -355,7 +372,10 @@ fn archive_security_blocks_zip_bomb_oversized_paths_symlinks_duplicates_and_exec
         "evilpkg",
         "1.0.0",
         "Attacker",
-        &[("egotop.lua", b"os.execute(\"echo nope\")\negotop.config({ name = \"evilpkg\" })")],
+        &[(
+            "egotop.lua",
+            b"os.execute(\"echo nope\")\negotop.config({ name = \"evilpkg\" })",
+        )],
     );
     assert!(install_from_zip_path(&paths, &bad_lua_zip).is_err());
     let leftovers: Vec<_> = fs::read_dir(&paths.configs_dir)
@@ -376,9 +396,18 @@ fn archive_security_blocks_zip_bomb_oversized_paths_symlinks_duplicates_and_exec
 #[test]
 fn static_security_auditor_blocks_shell_network_ssh_credentials_loops_obfuscation_and_escapes() {
     let malicious_samples: &[(&str, SecurityCategory)] = &[
-        (r#"os.execute("rm -rf /")"#, SecurityCategory::CommandExecution),
-        (r#"io.popen("uname -a")"#, SecurityCategory::CommandExecution),
-        (r#"local b = ":(){:|:&};:""#, SecurityCategory::CommandExecution),
+        (
+            r#"os.execute("rm -rf /")"#,
+            SecurityCategory::CommandExecution,
+        ),
+        (
+            r#"io.popen("uname -a")"#,
+            SecurityCategory::CommandExecution,
+        ),
+        (
+            r#"local b = ":(){:|:&};:""#,
+            SecurityCategory::CommandExecution,
+        ),
         (r#"posix.fork()"#, SecurityCategory::CommandExecution),
         (
             r#"local f = io.open("/etc/passwd", "r")"#,

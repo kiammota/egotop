@@ -1,9 +1,5 @@
-use crate::packages::identity::{
-    compute_identity_hash, config_dir_name, normalize_metadata,
-};
-use crate::packages::limits::{
-    DEFAULT_SECURITY_LIMITS, PackageSecurityLimits, security_reject,
-};
+use crate::packages::identity::{compute_identity_hash, config_dir_name, normalize_metadata};
+use crate::packages::limits::{DEFAULT_SECURITY_LIMITS, PackageSecurityLimits, security_reject};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
@@ -124,8 +120,7 @@ impl PackageManifest {
 
     pub fn to_toml_string(&self) -> Result<String, String> {
         self.validate()?;
-        toml::to_string_pretty(self)
-            .map_err(|e| format!("Failed to serialize manifest.toml: {e}"))
+        toml::to_string_pretty(self).map_err(|e| format!("Failed to serialize manifest.toml: {e}"))
     }
 
     pub fn load_from_path(path: &Path) -> Result<Self, String> {
@@ -309,8 +304,7 @@ impl UserPublisherManifest {
         }
         let raw = fs::read_to_string(path)
             .map_err(|e| format!("Failed to read user manifest '{}': {e}", path.display()))?;
-        toml::from_str(&raw)
-            .map_err(|e| format!("Invalid user manifest '{}': {e}", path.display()))
+        toml::from_str(&raw).map_err(|e| format!("Invalid user manifest '{}': {e}", path.display()))
     }
 
     pub fn save(&self, path: &Path) -> Result<(), String> {
@@ -332,13 +326,34 @@ impl UserPublisherManifest {
 
     pub fn missing_fields(&self) -> Vec<&'static str> {
         let mut missing = Vec::new();
-        if self.package.name.as_deref().map(str::trim).unwrap_or("").is_empty() {
+        if self
+            .package
+            .name
+            .as_deref()
+            .map(str::trim)
+            .unwrap_or("")
+            .is_empty()
+        {
             missing.push("name");
         }
-        if self.package.author.as_deref().map(str::trim).unwrap_or("").is_empty() {
+        if self
+            .package
+            .author
+            .as_deref()
+            .map(str::trim)
+            .unwrap_or("")
+            .is_empty()
+        {
             missing.push("author");
         }
-        if self.package.version.as_deref().map(str::trim).unwrap_or("").is_empty() {
+        if self
+            .package
+            .version
+            .as_deref()
+            .map(str::trim)
+            .unwrap_or("")
+            .is_empty()
+        {
             missing.push("version");
         }
         if self
@@ -351,7 +366,14 @@ impl UserPublisherManifest {
         {
             missing.push("description");
         }
-        if self.package.license.as_deref().map(str::trim).unwrap_or("").is_empty() {
+        if self
+            .package
+            .license
+            .as_deref()
+            .map(str::trim)
+            .unwrap_or("")
+            .is_empty()
+        {
             missing.push("license");
         }
         missing
@@ -392,7 +414,9 @@ impl UserPublisherManifest {
                 val.to_string()
             };
             if final_val.is_empty() {
-                return Err(format!("Field '{field}' is required to publish a configuration"));
+                return Err(format!(
+                    "Field '{field}' is required to publish a configuration"
+                ));
             }
             match field {
                 "name" => {
@@ -528,8 +552,7 @@ impl ConfigRegistry {
         }
         let raw = fs::read_to_string(path)
             .map_err(|e| format!("Failed to read registry '{}': {e}", path.display()))?;
-        toml::from_str(&raw)
-            .map_err(|e| format!("Invalid registry TOML '{}': {e}", path.display()))
+        toml::from_str(&raw).map_err(|e| format!("Invalid registry TOML '{}': {e}", path.display()))
     }
 
     pub fn save(&self, path: &Path) -> Result<(), String> {
@@ -603,8 +626,8 @@ impl ConfigRegistry {
                 .then_with(|| a.identity_hash.cmp(&b.identity_hash))
         });
 
-        let active_identity = preserve_active
-            .filter(|active| records.iter().any(|r| r.identity_hash == *active));
+        let active_identity =
+            preserve_active.filter(|active| records.iter().any(|r| r.identity_hash == *active));
 
         Ok(Self {
             active_identity,
@@ -710,10 +733,7 @@ pub fn validate_semver(version: &str) -> Result<(u64, u64, u64), String> {
     Ok((major, minor, patch))
 }
 
-pub fn check_egotop_compatibility(
-    min_version: &str,
-    current_version: &str,
-) -> Result<(), String> {
+pub fn check_egotop_compatibility(min_version: &str, current_version: &str) -> Result<(), String> {
     let req = validate_semver(min_version)?;
     let cur = validate_semver(current_version)?;
     if cur < req {

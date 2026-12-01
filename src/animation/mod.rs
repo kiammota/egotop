@@ -1,4 +1,3 @@
-pub mod surface;
 pub mod backgrounds;
 pub mod easing;
 pub mod geometry;
@@ -7,6 +6,7 @@ pub mod none;
 pub mod particles;
 pub mod scanlines;
 pub mod scene;
+pub mod surface;
 pub mod text_fx;
 pub mod timeline;
 pub mod transition;
@@ -17,13 +17,6 @@ use crate::ui::theme::Theme;
 use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
 
-pub use surface::{
-    GradientFillSpec, GradientStop, HeightfieldBand, HeightfieldHarmonic, HeightfieldPeak,
-    HeightfieldSpec, LightModel, ParticleFieldSpec, RadialFieldSpec, Rgb as SurfaceRgb,
-    ScatterPointsSpec, ShadedEllipsoidSpec, TaperedSegmentSpec, VectorField, WaveBandSpec,
-    render_gradient_fill, render_heightfield, render_particle_field, render_radial_field,
-    render_scatter_points, render_shaded_ellipsoid, render_tapered_segment, render_wave_band,
-};
 pub use backgrounds::{BackgroundLayerKind, BackgroundLayerSpec, BackgroundPipeline};
 pub use easing::EasingCurve;
 pub use geometry::{
@@ -35,6 +28,13 @@ pub use none::NoneEffect;
 pub use particles::ParticlesEffect;
 pub use scanlines::ScanlinesEffect;
 pub use scene::{CoordAnchor, CoordValue, LayerSpec, SceneCell, SceneDrawItem};
+pub use surface::{
+    GradientFillSpec, GradientStop, HeightfieldBand, HeightfieldHarmonic, HeightfieldPeak,
+    HeightfieldSpec, LightModel, ParticleFieldSpec, RadialFieldSpec, Rgb as SurfaceRgb,
+    ScatterPointsSpec, ShadedEllipsoidSpec, TaperedSegmentSpec, VectorField, WaveBandSpec,
+    render_gradient_fill, render_heightfield, render_particle_field, render_radial_field,
+    render_scatter_points, render_shaded_ellipsoid, render_tapered_segment, render_wave_band,
+};
 pub use text_fx::{TextDirection, TextEffectKind, TextRenderParams, evaluate_text_cells};
 pub use timeline::{LoopConfig, LoopMode, TimelineClock, evaluate_scene_tracks};
 pub use transition::{AnimationCatalog, AnimationCatalogEntry, NativeTransition, TransitionPlayer};

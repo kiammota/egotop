@@ -275,7 +275,15 @@ pub fn render_gradient_fill(buf: &mut CanvasBuffer, spec: &GradientFillSpec) {
     for y in 0..h {
         for x in 0..w {
             let col = grid[(y as usize) * (w as usize) + (x as usize)];
-            buf.put_z(x as i32, y as i32, spec.z, " ", None, Some(col.to_color()), 1.0);
+            buf.put_z(
+                x as i32,
+                y as i32,
+                spec.z,
+                " ",
+                None,
+                Some(col.to_color()),
+                1.0,
+            );
         }
     }
 }
@@ -333,7 +341,10 @@ pub fn render_radial_field(buf: &mut CanvasBuffer, spec: &RadialFieldSpec) {
 
             let bg = if spec.halo_radius > 0.001 && dist < spec.halo_radius {
                 let falloff = (-(dist / spec.halo_radius) * 2.6).exp();
-                existing_bg.lerp(spec.halo_color, (falloff * spec.halo_strength).clamp(0.0, 1.0))
+                existing_bg.lerp(
+                    spec.halo_color,
+                    (falloff * spec.halo_strength).clamp(0.0, 1.0),
+                )
             } else {
                 existing_bg
             };
@@ -355,14 +366,30 @@ pub fn render_radial_field(buf: &mut CanvasBuffer, spec: &RadialFieldSpec) {
                 let fg = spec.inner_color.lerp(spec.outer_color, 1.0 - lum);
                 let mut ch_buf = [0u8; 4];
                 let ch = spec.ramp[ri].encode_utf8(&mut ch_buf);
-                buf.put_z(x, y, spec.z, ch, Some(fg.to_color()), Some(bg.to_color()), 1.0);
+                buf.put_z(
+                    x,
+                    y,
+                    spec.z,
+                    ch,
+                    Some(fg.to_color()),
+                    Some(bg.to_color()),
+                    1.0,
+                );
             } else if spec.halo_radius > 0.001 && dist < spec.halo_radius {
                 let existing_ch = buf
                     .get_cell(x as u16, y as u16)
                     .map(|c| c.ch.clone())
                     .unwrap_or_else(|| " ".to_string());
                 let existing_fg = buf.get_cell(x as u16, y as u16).and_then(|c| c.fg);
-                buf.put_z(x, y, spec.z - 0.001, &existing_ch, existing_fg, Some(bg.to_color()), 1.0);
+                buf.put_z(
+                    x,
+                    y,
+                    spec.z - 0.001,
+                    &existing_ch,
+                    existing_fg,
+                    Some(bg.to_color()),
+                    1.0,
+                );
             }
         }
     }
@@ -418,12 +445,20 @@ pub fn render_scatter_points(buf: &mut CanvasBuffer, spec: &ScatterPointsSpec) {
             .map(Rgb::from_color)
             .unwrap_or(Rgb::new(0.0, 0.0, 0.0));
         let norm = ((pulse - spec.threshold) / (1.0 - spec.threshold).max(0.05)).clamp(0.0, 1.0);
-        let gi = ((norm * (spec.glyphs.len() - 1) as f32).round() as usize)
-            .min(spec.glyphs.len() - 1);
+        let gi =
+            ((norm * (spec.glyphs.len() - 1) as f32).round() as usize).min(spec.glyphs.len() - 1);
         let fg = existing_bg.lerp(spec.color, 0.40 + 0.60 * pulse);
         let mut ch_buf = [0u8; 4];
         let ch = spec.glyphs[gi].encode_utf8(&mut ch_buf);
-        buf.put_z(sx, sy, spec.z, ch, Some(fg.to_color()), Some(existing_bg.to_color()), 1.0);
+        buf.put_z(
+            sx,
+            sy,
+            spec.z,
+            ch,
+            Some(fg.to_color()),
+            Some(existing_bg.to_color()),
+            1.0,
+        );
     }
 }
 
@@ -585,7 +620,15 @@ pub fn render_heightfield(buf: &mut CanvasBuffer, spec: &HeightfieldSpec) {
                         && tex > 0.89
                     {
                         let ch = if (x + y as u16) % 2 == 0 { "." } else { "," };
-                        buf.put_z(x as i32, y, spec.z, ch, Some(scol.to_color()), Some(cell_bg.to_color()), 1.0);
+                        buf.put_z(
+                            x as i32,
+                            y,
+                            spec.z,
+                            ch,
+                            Some(scol.to_color()),
+                            Some(cell_bg.to_color()),
+                            1.0,
+                        );
                         continue;
                     }
                     let norm = ((tex - threshold) / (1.0 - threshold).max(0.05)).clamp(0.0, 1.0);
@@ -605,7 +648,15 @@ pub fn render_heightfield(buf: &mut CanvasBuffer, spec: &HeightfieldSpec) {
                         1.0,
                     );
                 } else {
-                    buf.put_z(x as i32, y, spec.z, " ", None, Some(cell_bg.to_color()), 1.0);
+                    buf.put_z(
+                        x as i32,
+                        y,
+                        spec.z,
+                        " ",
+                        None,
+                        Some(cell_bg.to_color()),
+                        1.0,
+                    );
                 }
             }
         }
@@ -814,7 +865,8 @@ pub fn render_shaded_ellipsoid(buf: &mut CanvasBuffer, spec: &ShadedEllipsoidSpe
             let nz = (1.0 - (nx * nx + ny * ny).min(0.98)).sqrt();
 
             let underside_ao = (1.0 - dy.max(0.0) * 0.52).clamp(0.35, 1.0);
-            let eff_ao = (spec.occlusion * underside_ao * (0.65 + 0.35 * core_factor)).clamp(0.15, 1.0);
+            let eff_ao =
+                (spec.occlusion * underside_ao * (0.65 + 0.35 * core_factor)).clamp(0.15, 1.0);
             let lum = spec.light.shade(nx, ny, nz, eff_ao);
             let micro = (lum * 0.84 + fine_n * 0.24 - (1.0 - core_factor) * 0.14).clamp(0.0, 1.0);
 
@@ -925,7 +977,9 @@ pub fn render_wave_band(buf: &mut CanvasBuffer, spec: &WaveBandSpec) {
                 0.0
             };
 
-            let base_bg = spec.color_dark.lerp(spec.color_mid, 0.25 + 0.55 * (1.0 - vt));
+            let base_bg = spec
+                .color_dark
+                .lerp(spec.color_mid, 0.25 + 0.55 * (1.0 - vt));
             let cell_bg = base_bg.lerp(
                 spec.highlight,
                 (primary_hl * 0.22 + secondary_hl * 0.14).clamp(0.0, 0.35),
@@ -934,19 +988,37 @@ pub fn render_wave_band(buf: &mut CanvasBuffer, spec: &WaveBandSpec) {
             let (glyph, fg) = if y == y_start || edge_dist < 0.09 {
                 ("_", spec.color_mid.lerp(spec.highlight, 0.35))
             } else if primary_hl > 0.62 {
-                ("=", spec.highlight.lerp(Rgb::new(255.0, 248.0, 242.0), 0.55))
+                (
+                    "=",
+                    spec.highlight.lerp(Rgb::new(255.0, 248.0, 242.0), 0.55),
+                )
             } else if primary_hl > 0.38 || secondary_hl > 0.42 {
                 ("~", spec.color_mid.lerp(spec.highlight, 0.65))
             } else if ripple > 0.35 {
                 ("-", spec.color_mid.lerp(spec.highlight, 0.32))
             } else if ripple < -0.45 {
-                (".", spec.color_mid.lerp(Rgb::new(150.0, 180.0, 224.0), 0.35))
+                (
+                    ".",
+                    spec.color_mid.lerp(Rgb::new(150.0, 180.0, 224.0), 0.35),
+                )
             } else {
                 (" ", base_bg)
             };
 
-            let fg_opt = if glyph == " " { None } else { Some(fg.to_color()) };
-            buf.put_z(x as i32, y, spec.z, glyph, fg_opt, Some(cell_bg.to_color()), 1.0);
+            let fg_opt = if glyph == " " {
+                None
+            } else {
+                Some(fg.to_color())
+            };
+            buf.put_z(
+                x as i32,
+                y,
+                spec.z,
+                glyph,
+                fg_opt,
+                Some(cell_bg.to_color()),
+                1.0,
+            );
         }
     }
 }

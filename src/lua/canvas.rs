@@ -983,11 +983,31 @@ impl UserData for LuaCanvasHandle {
         methods.add_method("set_light", |_, this, opts: Table| {
             let mut buf = this.buffer.lock().unwrap();
             let mut l = buf.light;
-            if let Ok(dir) = opts.get::<Table>("dir").or_else(|_| opts.get::<Table>("direction")) {
-                let dx = dir.get::<f32>("x").or_else(|_| dir.get::<f32>(1)).unwrap_or(l.dir_x);
-                let dy = dir.get::<f32>("y").or_else(|_| dir.get::<f32>(2)).unwrap_or(l.dir_y);
-                let dz = dir.get::<f32>("z").or_else(|_| dir.get::<f32>(3)).unwrap_or(l.dir_z);
-                l = LightModel::new(dx, dy, dz, l.ambient, l.intensity, l.color, l.indirect_color);
+            if let Ok(dir) = opts
+                .get::<Table>("dir")
+                .or_else(|_| opts.get::<Table>("direction"))
+            {
+                let dx = dir
+                    .get::<f32>("x")
+                    .or_else(|_| dir.get::<f32>(1))
+                    .unwrap_or(l.dir_x);
+                let dy = dir
+                    .get::<f32>("y")
+                    .or_else(|_| dir.get::<f32>(2))
+                    .unwrap_or(l.dir_y);
+                let dz = dir
+                    .get::<f32>("z")
+                    .or_else(|_| dir.get::<f32>(3))
+                    .unwrap_or(l.dir_z);
+                l = LightModel::new(
+                    dx,
+                    dy,
+                    dz,
+                    l.ambient,
+                    l.intensity,
+                    l.color,
+                    l.indirect_color,
+                );
             }
             if let Ok(amb) = opts.get::<f32>("ambient") {
                 l.ambient = amb.clamp(0.0, 1.0);
@@ -1011,14 +1031,27 @@ impl UserData for LuaCanvasHandle {
         methods.add_method("set_field", |_, this, opts: Table| {
             let mut buf = this.buffer.lock().unwrap();
             let mut f = buf.field;
-            if let Ok(sp) = opts.get::<f32>("speed") { f.speed = sp.clamp(0.0, 10.0); }
-            if let Ok(amp) = opts.get::<f32>("amplitude").or_else(|_| opts.get::<f32>("strength")) {
+            if let Ok(sp) = opts.get::<f32>("speed") {
+                f.speed = sp.clamp(0.0, 10.0);
+            }
+            if let Ok(amp) = opts
+                .get::<f32>("amplitude")
+                .or_else(|_| opts.get::<f32>("strength"))
+            {
                 f.amplitude = amp.clamp(0.0, 0.25);
             }
-            if let Ok(freq) = opts.get::<f32>("frequency") { f.frequency = freq.clamp(0.1, 30.0); }
-            if let Ok(turb) = opts.get::<f32>("turbulence") { f.turbulence = turb.clamp(0.0, 3.0); }
-            if let Ok(bx) = opts.get::<f32>("bias_x") { f.bias_x = bx.clamp(-3.0, 3.0); }
-            if let Ok(by) = opts.get::<f32>("bias_y") { f.bias_y = by.clamp(-3.0, 3.0); }
+            if let Ok(freq) = opts.get::<f32>("frequency") {
+                f.frequency = freq.clamp(0.1, 30.0);
+            }
+            if let Ok(turb) = opts.get::<f32>("turbulence") {
+                f.turbulence = turb.clamp(0.0, 3.0);
+            }
+            if let Ok(bx) = opts.get::<f32>("bias_x") {
+                f.bias_x = bx.clamp(-3.0, 3.0);
+            }
+            if let Ok(by) = opts.get::<f32>("bias_y") {
+                f.bias_y = by.clamp(-3.0, 3.0);
+            }
             buf.field = f;
             Ok(())
         });
@@ -1030,14 +1063,25 @@ impl UserData for LuaCanvasHandle {
             let mut stops = Vec::new();
             if let Ok(tbl) = opts.get::<Table>("stops") {
                 for entry in tbl.sequence_values::<Table>().flatten() {
-                    let t = entry.get::<f32>("t").or_else(|_| entry.get::<f32>(1)).unwrap_or(0.0);
-                    let col_val = entry.get::<Value>("color").or_else(|_| entry.get::<Value>(2)).ok();
+                    let t = entry
+                        .get::<f32>("t")
+                        .or_else(|_| entry.get::<f32>(1))
+                        .unwrap_or(0.0);
+                    let col_val = entry
+                        .get::<Value>("color")
+                        .or_else(|_| entry.get::<Value>(2))
+                        .ok();
                     if let Some(c) = col_val.and_then(|v| parse_lua_color(&v, false)) {
-                        stops.push(GradientStop { t, color: SurfaceRgb::from_color(c) });
+                        stops.push(GradientStop {
+                            t,
+                            color: SurfaceRgb::from_color(c),
+                        });
                     }
                 }
             }
-            let axis = opts.get::<String>("axis").unwrap_or_else(|_| "vertical".into());
+            let axis = opts
+                .get::<String>("axis")
+                .unwrap_or_else(|_| "vertical".into());
             let spec = GradientFillSpec {
                 stops,
                 horizontal: axis.eq_ignore_ascii_case("horizontal"),
@@ -1050,16 +1094,33 @@ impl UserData for LuaCanvasHandle {
             Ok(())
         });
         methods.add_method("radial_field", |_, this, opts: Table| {
-            let ramp_str = opts.get::<String>("ramp").unwrap_or_else(|_| " .:-=+*#".into());
+            let ramp_str = opts
+                .get::<String>("ramp")
+                .unwrap_or_else(|_| " .:-=+*#".into());
             let spec = RadialFieldSpec {
                 u: opts.get::<f32>("u").unwrap_or(0.5),
                 v: opts.get::<f32>("v").unwrap_or(0.5),
                 radius: opts.get::<f32>("radius").unwrap_or(0.05),
                 halo_radius: opts.get::<f32>("halo_radius").unwrap_or(0.20),
                 aspect: opts.get::<f32>("aspect").unwrap_or(1.9),
-                inner_color: opts.get::<Value>("inner_color").ok().and_then(|v| parse_lua_color(&v, false)).map(SurfaceRgb::from_color).unwrap_or(SurfaceRgb::new(255.0, 255.0, 255.0)),
-                outer_color: opts.get::<Value>("outer_color").ok().and_then(|v| parse_lua_color(&v, false)).map(SurfaceRgb::from_color).unwrap_or(SurfaceRgb::new(200.0, 200.0, 210.0)),
-                halo_color: opts.get::<Value>("halo_color").ok().and_then(|v| parse_lua_color(&v, false)).map(SurfaceRgb::from_color).unwrap_or(SurfaceRgb::new(220.0, 200.0, 210.0)),
+                inner_color: opts
+                    .get::<Value>("inner_color")
+                    .ok()
+                    .and_then(|v| parse_lua_color(&v, false))
+                    .map(SurfaceRgb::from_color)
+                    .unwrap_or(SurfaceRgb::new(255.0, 255.0, 255.0)),
+                outer_color: opts
+                    .get::<Value>("outer_color")
+                    .ok()
+                    .and_then(|v| parse_lua_color(&v, false))
+                    .map(SurfaceRgb::from_color)
+                    .unwrap_or(SurfaceRgb::new(200.0, 200.0, 210.0)),
+                halo_color: opts
+                    .get::<Value>("halo_color")
+                    .ok()
+                    .and_then(|v| parse_lua_color(&v, false))
+                    .map(SurfaceRgb::from_color)
+                    .unwrap_or(SurfaceRgb::new(220.0, 200.0, 210.0)),
                 halo_strength: opts.get::<f32>("halo_strength").unwrap_or(0.32),
                 noise_scale: opts.get::<f32>("noise_scale").unwrap_or(40.0),
                 z: opts.get::<f32>("z").unwrap_or(0.05),
@@ -1073,10 +1134,14 @@ impl UserData for LuaCanvasHandle {
             let mut glyphs = Vec::new();
             if let Ok(tbl) = opts.get::<Table>("glyphs") {
                 for s in tbl.sequence_values::<String>().flatten() {
-                    if let Some(ch) = s.chars().next() { glyphs.push(ch); }
+                    if let Some(ch) = s.chars().next() {
+                        glyphs.push(ch);
+                    }
                 }
             }
-            if glyphs.is_empty() { glyphs = vec![',', '.', '+', '*']; }
+            if glyphs.is_empty() {
+                glyphs = vec![',', '.', '+', '*'];
+            }
             let spec = ScatterPointsSpec {
                 time: opts.get::<f32>("time").unwrap_or(0.0),
                 count: opts.get::<usize>("count").unwrap_or(40).min(500),
@@ -1088,7 +1153,12 @@ impl UserData for LuaCanvasHandle {
                 pulse_speed: opts.get::<f32>("pulse_speed").unwrap_or(1.8),
                 threshold: opts.get::<f32>("threshold").unwrap_or(0.42),
                 z: opts.get::<f32>("z").unwrap_or(0.06),
-                color: opts.get::<Value>("color").ok().and_then(|v| parse_lua_color(&v, false)).map(SurfaceRgb::from_color).unwrap_or(SurfaceRgb::new(250.0, 240.0, 248.0)),
+                color: opts
+                    .get::<Value>("color")
+                    .ok()
+                    .and_then(|v| parse_lua_color(&v, false))
+                    .map(SurfaceRgb::from_color)
+                    .unwrap_or(SurfaceRgb::new(250.0, 240.0, 248.0)),
                 glyphs,
             };
             let mut buf = this.buffer.lock().unwrap();
@@ -1123,19 +1193,32 @@ impl UserData for LuaCanvasHandle {
                     max_v: b.get::<f32>("max_v").unwrap_or(0.55),
                     u_center: b.get::<f32>("u_center").unwrap_or(0.5),
                     u_half_width: b.get::<f32>("u_half_width").unwrap_or(0.14),
-                    color: b.get::<Value>("color").ok().and_then(|v| parse_lua_color(&v, false)).map(SurfaceRgb::from_color).unwrap_or(SurfaceRgb::new(235.0, 230.0, 240.0)),
+                    color: b
+                        .get::<Value>("color")
+                        .ok()
+                        .and_then(|v| parse_lua_color(&v, false))
+                        .map(SurfaceRgb::from_color)
+                        .unwrap_or(SurfaceRgb::new(235.0, 230.0, 240.0)),
                     glyphs: gstr.chars().collect(),
                 }
             });
-            let ramp_str = opts.get::<String>("ramp").unwrap_or_else(|_| ".:;-~=+".into());
-            let edge_str = opts.get::<String>("edge_glyphs").unwrap_or_else(|_| "/\\_".into());
+            let ramp_str = opts
+                .get::<String>("ramp")
+                .unwrap_or_else(|_| ".:;-~=+".into());
+            let edge_str = opts
+                .get::<String>("edge_glyphs")
+                .unwrap_or_else(|_| "/\\_".into());
             let ec: Vec<char> = edge_str.chars().collect();
             let edge_glyphs = [
                 ec.first().copied().unwrap_or('/'),
                 ec.get(1).copied().unwrap_or('\\'),
                 ec.get(2).copied().unwrap_or('_'),
             ];
-            let speck_color = opts.get::<Value>("speck_color").ok().and_then(|v| parse_lua_color(&v, false)).map(SurfaceRgb::from_color);
+            let speck_color = opts
+                .get::<Value>("speck_color")
+                .ok()
+                .and_then(|v| parse_lua_color(&v, false))
+                .map(SurfaceRgb::from_color);
             let spec = HeightfieldSpec {
                 seed: opts.get::<u32>("seed").unwrap_or(1),
                 base_y: opts.get::<f32>("base_y").unwrap_or(0.75),
@@ -1143,8 +1226,18 @@ impl UserData for LuaCanvasHandle {
                 harmonics,
                 accent_band,
                 z: opts.get::<f32>("z").unwrap_or(0.4),
-                color: opts.get::<Value>("color").ok().and_then(|v| parse_lua_color(&v, false)).map(SurfaceRgb::from_color).unwrap_or(SurfaceRgb::new(40.0, 30.0, 62.0)),
-                edge_color: opts.get::<Value>("edge_color").ok().and_then(|v| parse_lua_color(&v, false)).map(SurfaceRgb::from_color).unwrap_or(SurfaceRgb::new(92.0, 64.0, 118.0)),
+                color: opts
+                    .get::<Value>("color")
+                    .ok()
+                    .and_then(|v| parse_lua_color(&v, false))
+                    .map(SurfaceRgb::from_color)
+                    .unwrap_or(SurfaceRgb::new(40.0, 30.0, 62.0)),
+                edge_color: opts
+                    .get::<Value>("edge_color")
+                    .ok()
+                    .and_then(|v| parse_lua_color(&v, false))
+                    .map(SurfaceRgb::from_color)
+                    .unwrap_or(SurfaceRgb::new(92.0, 64.0, 118.0)),
                 density: opts.get::<f32>("density").unwrap_or(0.75),
                 ramp: ramp_str.chars().collect(),
                 edge_glyphs,
@@ -1157,7 +1250,9 @@ impl UserData for LuaCanvasHandle {
         });
         methods.add_method("tapered_segment", |_, this, opts: Table| {
             let mut buf = this.buffer.lock().unwrap();
-            let ramp_str = opts.get::<String>("ramp").unwrap_or_else(|_| "M%#H=;:|".into());
+            let ramp_str = opts
+                .get::<String>("ramp")
+                .unwrap_or_else(|_| "M%#H=;:|".into());
             let spec = TaperedSegmentSpec {
                 u0: opts.get::<f32>("u0").unwrap_or(0.5),
                 v0: opts.get::<f32>("v0").unwrap_or(0.9),
@@ -1166,9 +1261,24 @@ impl UserData for LuaCanvasHandle {
                 r0: opts.get::<f32>("r0").unwrap_or(0.02),
                 r1: opts.get::<f32>("r1").unwrap_or(0.01),
                 z: opts.get::<f32>("z").unwrap_or(2.0),
-                color_dark: opts.get::<Value>("color_dark").ok().and_then(|v| parse_lua_color(&v, false)).map(SurfaceRgb::from_color).unwrap_or(SurfaceRgb::new(34.0, 20.0, 28.0)),
-                color_mid: opts.get::<Value>("color_mid").ok().and_then(|v| parse_lua_color(&v, false)).map(SurfaceRgb::from_color).unwrap_or(SurfaceRgb::new(78.0, 46.0, 58.0)),
-                color_lit: opts.get::<Value>("color_lit").ok().and_then(|v| parse_lua_color(&v, false)).map(SurfaceRgb::from_color).unwrap_or(SurfaceRgb::new(138.0, 92.0, 108.0)),
+                color_dark: opts
+                    .get::<Value>("color_dark")
+                    .ok()
+                    .and_then(|v| parse_lua_color(&v, false))
+                    .map(SurfaceRgb::from_color)
+                    .unwrap_or(SurfaceRgb::new(34.0, 20.0, 28.0)),
+                color_mid: opts
+                    .get::<Value>("color_mid")
+                    .ok()
+                    .and_then(|v| parse_lua_color(&v, false))
+                    .map(SurfaceRgb::from_color)
+                    .unwrap_or(SurfaceRgb::new(78.0, 46.0, 58.0)),
+                color_lit: opts
+                    .get::<Value>("color_lit")
+                    .ok()
+                    .and_then(|v| parse_lua_color(&v, false))
+                    .map(SurfaceRgb::from_color)
+                    .unwrap_or(SurfaceRgb::new(138.0, 92.0, 108.0)),
                 bg_blend: opts.get::<f32>("bg_blend").unwrap_or(0.86),
                 noise_scale: opts.get::<f32>("noise_scale").unwrap_or(0.42),
                 ramp: ramp_str.chars().collect(),
@@ -1192,7 +1302,9 @@ impl UserData for LuaCanvasHandle {
                     }
                 }
             }
-            let ramp_str = opts.get::<String>("ramp").unwrap_or_else(|_| ".,:;-~=+*#%@".into());
+            let ramp_str = opts
+                .get::<String>("ramp")
+                .unwrap_or_else(|_| ".,:;-~=+*#%@".into());
             let spec = ShadedEllipsoidSpec {
                 u: opts.get::<f32>("u").unwrap_or(0.5),
                 v: opts.get::<f32>("v").unwrap_or(0.5),
@@ -1221,9 +1333,24 @@ impl UserData for LuaCanvasHandle {
                 bottom_v: opts.get::<f32>("bottom_v").unwrap_or(0.86),
                 z: opts.get::<f32>("z").unwrap_or(0.78),
                 wave_speed: opts.get::<f32>("wave_speed").unwrap_or(1.0),
-                color_dark: opts.get::<Value>("color_dark").ok().and_then(|v| parse_lua_color(&v, false)).map(SurfaceRgb::from_color).unwrap_or(SurfaceRgb::new(20.0, 28.0, 58.0)),
-                color_mid: opts.get::<Value>("color_mid").ok().and_then(|v| parse_lua_color(&v, false)).map(SurfaceRgb::from_color).unwrap_or(SurfaceRgb::new(42.0, 62.0, 104.0)),
-                highlight: opts.get::<Value>("highlight").ok().and_then(|v| parse_lua_color(&v, false)).map(SurfaceRgb::from_color).unwrap_or(SurfaceRgb::new(244.0, 198.0, 220.0)),
+                color_dark: opts
+                    .get::<Value>("color_dark")
+                    .ok()
+                    .and_then(|v| parse_lua_color(&v, false))
+                    .map(SurfaceRgb::from_color)
+                    .unwrap_or(SurfaceRgb::new(20.0, 28.0, 58.0)),
+                color_mid: opts
+                    .get::<Value>("color_mid")
+                    .ok()
+                    .and_then(|v| parse_lua_color(&v, false))
+                    .map(SurfaceRgb::from_color)
+                    .unwrap_or(SurfaceRgb::new(42.0, 62.0, 104.0)),
+                highlight: opts
+                    .get::<Value>("highlight")
+                    .ok()
+                    .and_then(|v| parse_lua_color(&v, false))
+                    .map(SurfaceRgb::from_color)
+                    .unwrap_or(SurfaceRgb::new(244.0, 198.0, 220.0)),
                 highlight_u: opts.get::<f32>("highlight_u").unwrap_or(0.35),
             };
             render_wave_band(&mut buf, &spec);
@@ -1245,17 +1372,25 @@ impl UserData for LuaCanvasHandle {
             let mut glyphs = Vec::new();
             if let Ok(tbl) = opts.get::<Table>("glyphs") {
                 for s in tbl.sequence_values::<String>().flatten() {
-                    if let Some(ch) = s.chars().next() { glyphs.push(ch); }
+                    if let Some(ch) = s.chars().next() {
+                        glyphs.push(ch);
+                    }
                 }
             }
-            if glyphs.is_empty() { glyphs = vec!['.', ',', '\'', '*', '+', '~']; }
+            if glyphs.is_empty() {
+                glyphs = vec!['.', ',', '\'', '*', '+', '~'];
+            }
             let mut far_glyphs = Vec::new();
             if let Ok(tbl) = opts.get::<Table>("far_glyphs") {
                 for s in tbl.sequence_values::<String>().flatten() {
-                    if let Some(ch) = s.chars().next() { far_glyphs.push(ch); }
+                    if let Some(ch) = s.chars().next() {
+                        far_glyphs.push(ch);
+                    }
                 }
             }
-            if far_glyphs.is_empty() { far_glyphs = vec!['.', ',']; }
+            if far_glyphs.is_empty() {
+                far_glyphs = vec!['.', ','];
+            }
             let spec = ParticleFieldSpec {
                 time: opts.get::<f32>("time").unwrap_or(0.0),
                 count: opts.get::<usize>("count").unwrap_or(64).min(500),

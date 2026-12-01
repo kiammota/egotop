@@ -279,7 +279,11 @@ impl LuaAnimationRuntime {
             }
         };
 
-        let normalized = name.trim().trim_start_matches("animations.").to_ascii_lowercase().replace('-', "_");
+        let normalized = name
+            .trim()
+            .trim_start_matches("animations.")
+            .to_ascii_lowercase()
+            .replace('-', "_");
         let custom_path = paths::animations_path().join(format!("{normalized}.lua"));
         let res: mlua::Result<()> = (|| {
             let mod_tbl: Value = if custom_path.exists() {

@@ -1,15 +1,15 @@
 use crate::config::paths;
 use crate::lua::load_lua_config_str;
 use crate::packages::archive::is_official_dependency_available;
-use crate::packages::security::audit_package_directory;
 use crate::packages::identity::{
     compute_file_hashes, compute_package_integrity_hash, normalize_metadata, sha256_bytes,
 };
-use std::collections::BTreeMap;
 use crate::packages::manifest::{
     CURRENT_EGOTOP_VERSION, ConfigRegistry, InstalledConfigRecord, PackageManifest,
     check_egotop_compatibility,
 };
+use crate::packages::security::audit_package_directory;
+use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -214,8 +214,8 @@ fn collect_managed_file_hashes(
     current: &Path,
     out: &mut BTreeMap<String, String>,
 ) -> Result<(), String> {
-    let entries = fs::read_dir(current)
-        .map_err(|e| format!("Cannot read '{}': {e}", current.display()))?;
+    let entries =
+        fs::read_dir(current).map_err(|e| format!("Cannot read '{}': {e}", current.display()))?;
     for entry in entries.flatten() {
         let path = entry.path();
         let name = entry.file_name().to_string_lossy().to_string();
@@ -399,10 +399,8 @@ pub fn activate_configuration(
     let package_dir = paths.configs_dir.join(&record.dir_name);
     verify_installed_directory_with_status(&package_dir, Some(&record))?;
 
-    let mut registry = ConfigRegistry::rebuild_from_disk(
-        &paths.configs_dir,
-        Some(record.identity_hash.clone()),
-    )?;
+    let mut registry =
+        ConfigRegistry::rebuild_from_disk(&paths.configs_dir, Some(record.identity_hash.clone()))?;
     registry.active_identity = Some(record.identity_hash.clone());
     registry.save(&paths.registry_path)?;
 

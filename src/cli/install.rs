@@ -1,7 +1,7 @@
 use crate::cli::ui::CliLogger;
 use crate::packages::{
-    InstallResolution, PackagePaths, activate_configuration, install_configuration,
-    short_identity, update_installed_configuration,
+    InstallResolution, PackagePaths, activate_configuration, install_configuration, short_identity,
+    update_installed_configuration,
 };
 use anyhow::Result;
 use clap::Args;

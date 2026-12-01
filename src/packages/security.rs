@@ -299,9 +299,7 @@ fn tokenize_lua(source: &str) -> Vec<LuaToken> {
             let start = i;
             i += 1;
             while i < bytes.len()
-                && (bytes[i].is_ascii_alphanumeric()
-                    || bytes[i] == b'.'
-                    || bytes[i] == b'_')
+                && (bytes[i].is_ascii_alphanumeric() || bytes[i] == b'.' || bytes[i] == b'_')
             {
                 i += 1;
             }
@@ -576,7 +574,9 @@ fn audit_member_access(
                 line: Some(line),
                 category: SecurityCategory::SandboxEscape,
                 rule: format!("package.{member}"),
-                detail: format!("Modifying/loading native modules via 'package.{member}' is forbidden"),
+                detail: format!(
+                    "Modifying/loading native modules via 'package.{member}' is forbidden"
+                ),
             });
         }
         ("ffi", _) => {
@@ -608,7 +608,10 @@ fn audit_member_access(
         }
         ("string", "char") => {
             // Count numeric arguments inside `string.char(...)` to flag obfuscated payloads
-            if tokens.get(idx + 3).is_some_and(|t| t.kind == TokenKind::Punct('(')) {
+            if tokens
+                .get(idx + 3)
+                .is_some_and(|t| t.kind == TokenKind::Punct('('))
+            {
                 let mut arg_count = 0usize;
                 let mut j = idx + 4;
                 while j < tokens.len() && tokens[j].kind != TokenKind::Punct(')') {
@@ -632,7 +635,10 @@ fn audit_member_access(
         }
         ("string", "rep") => {
             // Detect obvious memory bomb like `string.rep("a", 10000000)`
-            if tokens.get(idx + 3).is_some_and(|t| t.kind == TokenKind::Punct('(')) {
+            if tokens
+                .get(idx + 3)
+                .is_some_and(|t| t.kind == TokenKind::Punct('('))
+            {
                 let mut j = idx + 4;
                 let mut saw_comma = false;
                 while j < tokens.len() && tokens[j].kind != TokenKind::Punct(')') {
@@ -669,10 +675,22 @@ fn audit_require_call(
     violations: &mut Vec<SecurityViolation>,
 ) {
     let mod_name = match (tokens.get(idx + 1), tokens.get(idx + 2)) {
-        (Some(LuaToken { kind: TokenKind::StringLit(s), .. }), _) => Some(s.as_str()),
         (
-            Some(LuaToken { kind: TokenKind::Punct('('), .. }),
-            Some(LuaToken { kind: TokenKind::StringLit(s), .. }),
+            Some(LuaToken {
+                kind: TokenKind::StringLit(s),
+                ..
+            }),
+            _,
+        ) => Some(s.as_str()),
+        (
+            Some(LuaToken {
+                kind: TokenKind::Punct('('),
+                ..
+            }),
+            Some(LuaToken {
+                kind: TokenKind::StringLit(s),
+                ..
+            }),
         ) => Some(s.as_str()),
         _ => None,
     };
@@ -713,7 +731,9 @@ fn audit_require_call(
                 line: Some(tokens[idx].line),
                 category,
                 rule: format!("require({name})"),
-                detail: format!("Requiring restricted external/native module '{name}' is forbidden"),
+                detail: format!(
+                    "Requiring restricted external/native module '{name}' is forbidden"
+                ),
             });
             return;
         }
@@ -730,41 +750,169 @@ fn audit_string_literal(
 
     let patterns: &[(&str, SecurityCategory, &str)] = &[
         // Shell & fork bomb payloads
-        (":(){:|:&};:", SecurityCategory::CommandExecution, "Shell fork bomb pattern detected"),
-        ("/bin/sh", SecurityCategory::CommandExecution, "Direct shell path reference is forbidden"),
-        ("/bin/bash", SecurityCategory::CommandExecution, "Direct shell path reference is forbidden"),
-        ("powershell", SecurityCategory::CommandExecution, "PowerShell invocation is forbidden"),
-        ("cmd.exe", SecurityCategory::CommandExecution, "Windows shell invocation is forbidden"),
+        (
+            ":(){:|:&};:",
+            SecurityCategory::CommandExecution,
+            "Shell fork bomb pattern detected",
+        ),
+        (
+            "/bin/sh",
+            SecurityCategory::CommandExecution,
+            "Direct shell path reference is forbidden",
+        ),
+        (
+            "/bin/bash",
+            SecurityCategory::CommandExecution,
+            "Direct shell path reference is forbidden",
+        ),
+        (
+            "powershell",
+            SecurityCategory::CommandExecution,
+            "PowerShell invocation is forbidden",
+        ),
+        (
+            "cmd.exe",
+            SecurityCategory::CommandExecution,
+            "Windows shell invocation is forbidden",
+        ),
         // Network, internet & SSH exfiltration
-        ("http://", SecurityCategory::NetworkAndSsh, "Outbound HTTP URLs are forbidden in config code"),
-        ("https://", SecurityCategory::NetworkAndSsh, "Outbound HTTPS URLs are forbidden in config code"),
-        ("ftp://", SecurityCategory::NetworkAndSsh, "FTP URLs are forbidden"),
-        ("ws://", SecurityCategory::NetworkAndSsh, "WebSocket URLs are forbidden"),
-        ("wss://", SecurityCategory::NetworkAndSsh, "WebSocket URLs are forbidden"),
-        ("curl ", SecurityCategory::NetworkAndSsh, "Network transfer tool 'curl' is forbidden"),
-        ("wget ", SecurityCategory::NetworkAndSsh, "Network transfer tool 'wget' is forbidden"),
-        ("netcat", SecurityCategory::NetworkAndSsh, "Network tool 'netcat' is forbidden"),
-        ("ncat ", SecurityCategory::NetworkAndSsh, "Network tool 'ncat' is forbidden"),
-        ("socat ", SecurityCategory::NetworkAndSsh, "Network tool 'socat' is forbidden"),
-        (".ssh/", SecurityCategory::NetworkAndSsh, "Accessing SSH directory/keys is forbidden"),
-        ("id_rsa", SecurityCategory::NetworkAndSsh, "Accessing SSH private keys is forbidden"),
-        ("id_ed25519", SecurityCategory::NetworkAndSsh, "Accessing SSH private keys is forbidden"),
-        ("authorized_keys", SecurityCategory::NetworkAndSsh, "Accessing SSH authorized_keys is forbidden"),
-        ("known_hosts", SecurityCategory::NetworkAndSsh, "Accessing SSH known_hosts is forbidden"),
-        ("ssh ", SecurityCategory::NetworkAndSsh, "SSH invocation is forbidden"),
-        ("scp ", SecurityCategory::NetworkAndSsh, "SCP transfer invocation is forbidden"),
-        ("sftp ", SecurityCategory::NetworkAndSsh, "SFTP invocation is forbidden"),
+        (
+            "http://",
+            SecurityCategory::NetworkAndSsh,
+            "Outbound HTTP URLs are forbidden in config code",
+        ),
+        (
+            "https://",
+            SecurityCategory::NetworkAndSsh,
+            "Outbound HTTPS URLs are forbidden in config code",
+        ),
+        (
+            "ftp://",
+            SecurityCategory::NetworkAndSsh,
+            "FTP URLs are forbidden",
+        ),
+        (
+            "ws://",
+            SecurityCategory::NetworkAndSsh,
+            "WebSocket URLs are forbidden",
+        ),
+        (
+            "wss://",
+            SecurityCategory::NetworkAndSsh,
+            "WebSocket URLs are forbidden",
+        ),
+        (
+            "curl ",
+            SecurityCategory::NetworkAndSsh,
+            "Network transfer tool 'curl' is forbidden",
+        ),
+        (
+            "wget ",
+            SecurityCategory::NetworkAndSsh,
+            "Network transfer tool 'wget' is forbidden",
+        ),
+        (
+            "netcat",
+            SecurityCategory::NetworkAndSsh,
+            "Network tool 'netcat' is forbidden",
+        ),
+        (
+            "ncat ",
+            SecurityCategory::NetworkAndSsh,
+            "Network tool 'ncat' is forbidden",
+        ),
+        (
+            "socat ",
+            SecurityCategory::NetworkAndSsh,
+            "Network tool 'socat' is forbidden",
+        ),
+        (
+            ".ssh/",
+            SecurityCategory::NetworkAndSsh,
+            "Accessing SSH directory/keys is forbidden",
+        ),
+        (
+            "id_rsa",
+            SecurityCategory::NetworkAndSsh,
+            "Accessing SSH private keys is forbidden",
+        ),
+        (
+            "id_ed25519",
+            SecurityCategory::NetworkAndSsh,
+            "Accessing SSH private keys is forbidden",
+        ),
+        (
+            "authorized_keys",
+            SecurityCategory::NetworkAndSsh,
+            "Accessing SSH authorized_keys is forbidden",
+        ),
+        (
+            "known_hosts",
+            SecurityCategory::NetworkAndSsh,
+            "Accessing SSH known_hosts is forbidden",
+        ),
+        (
+            "ssh ",
+            SecurityCategory::NetworkAndSsh,
+            "SSH invocation is forbidden",
+        ),
+        (
+            "scp ",
+            SecurityCategory::NetworkAndSsh,
+            "SCP transfer invocation is forbidden",
+        ),
+        (
+            "sftp ",
+            SecurityCategory::NetworkAndSsh,
+            "SFTP invocation is forbidden",
+        ),
         // Sensitive credentials
-        ("/etc/passwd", SecurityCategory::FilesystemAndCredentials, "Reading /etc/passwd is forbidden"),
-        ("/etc/shadow", SecurityCategory::FilesystemAndCredentials, "Reading /etc/shadow is forbidden"),
-        (".aws/", SecurityCategory::FilesystemAndCredentials, "Accessing cloud credentials (.aws) is forbidden"),
-        (".gnupg/", SecurityCategory::FilesystemAndCredentials, "Accessing GPG keys (.gnupg) is forbidden"),
-        (".bash_history", SecurityCategory::FilesystemAndCredentials, "Reading shell history is forbidden"),
-        (".zsh_history", SecurityCategory::FilesystemAndCredentials, "Reading shell history is forbidden"),
-        (".netrc", SecurityCategory::FilesystemAndCredentials, "Reading .netrc credentials is forbidden"),
+        (
+            "/etc/passwd",
+            SecurityCategory::FilesystemAndCredentials,
+            "Reading /etc/passwd is forbidden",
+        ),
+        (
+            "/etc/shadow",
+            SecurityCategory::FilesystemAndCredentials,
+            "Reading /etc/shadow is forbidden",
+        ),
+        (
+            ".aws/",
+            SecurityCategory::FilesystemAndCredentials,
+            "Accessing cloud credentials (.aws) is forbidden",
+        ),
+        (
+            ".gnupg/",
+            SecurityCategory::FilesystemAndCredentials,
+            "Accessing GPG keys (.gnupg) is forbidden",
+        ),
+        (
+            ".bash_history",
+            SecurityCategory::FilesystemAndCredentials,
+            "Reading shell history is forbidden",
+        ),
+        (
+            ".zsh_history",
+            SecurityCategory::FilesystemAndCredentials,
+            "Reading shell history is forbidden",
+        ),
+        (
+            ".netrc",
+            SecurityCategory::FilesystemAndCredentials,
+            "Reading .netrc credentials is forbidden",
+        ),
         // Escaped Lua bytecode
-        ("\\27lua", SecurityCategory::SandboxEscape, "Escaped Lua bytecode literal is forbidden"),
-        ("\\x1blua", SecurityCategory::SandboxEscape, "Hex-escaped Lua bytecode literal is forbidden"),
+        (
+            "\\27lua",
+            SecurityCategory::SandboxEscape,
+            "Escaped Lua bytecode literal is forbidden",
+        ),
+        (
+            "\\x1blua",
+            SecurityCategory::SandboxEscape,
+            "Hex-escaped Lua bytecode literal is forbidden",
+        ),
     ];
 
     for (needle, category, detail) in patterns {
@@ -866,9 +1014,9 @@ fn audit_repeat_loop(
             } else if id == "until" {
                 depth = depth.saturating_sub(1);
                 if depth == 0 {
-                    let always_false = tokens.get(j + 1).is_some_and(|t| {
-                        matches!(&t.kind, TokenKind::Ident(s) if s == "false" || s == "nil")
-                    });
+                    let always_false = tokens.get(j + 1).is_some_and(
+                        |t| matches!(&t.kind, TokenKind::Ident(s) if s == "false" || s == "nil"),
+                    );
                     if always_false && !has_exit {
                         violations.push(SecurityViolation {
                             file: rel_path.to_string(),
@@ -1016,8 +1164,8 @@ fn scan_dir_recursive(
         return Ok(());
     }
 
-    let entries = fs::read_dir(current)
-        .map_err(|e| format!("Cannot read '{}': {e}", current.display()))?;
+    let entries =
+        fs::read_dir(current).map_err(|e| format!("Cannot read '{}': {e}", current.display()))?;
 
     for entry in entries.flatten() {
         if started.elapsed().as_millis() as u64 > limits.max_validation_ms {
@@ -1176,14 +1324,19 @@ fn scan_dir_recursive(
                 line: None,
                 category: SecurityCategory::BinaryOrForbiddenFile,
                 rule: format!("unsupported-extension-.{ext}"),
-                detail: "Only .lua, .toml, .flf, and .txt files are allowed in configuration packages"
-                    .into(),
+                detail:
+                    "Only .lua, .toml, .flf, and .txt files are allowed in configuration packages"
+                        .into(),
             });
             continue;
         }
 
-        let bytes = fs::read(&path)
-            .map_err(|e| format!("Cannot read '{}' during security audit: {e}", path.display()))?;
+        let bytes = fs::read(&path).map_err(|e| {
+            format!(
+                "Cannot read '{}' during security audit: {e}",
+                path.display()
+            )
+        })?;
 
         if ext == "lua" {
             report.violations.extend(audit_lua_bytes(&rel, &bytes));

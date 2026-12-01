@@ -1,6 +1,4 @@
-use egotop::animation::{
-    AnimationCatalog, BackgroundPipeline, TransitionPlayer,
-};
+use egotop::animation::{AnimationCatalog, BackgroundPipeline, TransitionPlayer};
 use egotop::command::CommandLineState;
 use egotop::config::{ViewMode, paths};
 use egotop::lua::load_lua_config_from_path;
@@ -83,7 +81,10 @@ fn sakura_dashboard_loads_animates_and_renders_across_terminal_sizes() {
     let mut frame_t0 = String::new();
     let mut frame_t2 = String::new();
 
-    for (idx, (w, h)) in [(80u16, 24u16), (120, 36), (160, 48)].into_iter().enumerate() {
+    for (idx, (w, h)) in [(80u16, 24u16), (120, 36), (160, 48)]
+        .into_iter()
+        .enumerate()
+    {
         let snap = collector.collect(w, h);
         bg_pipe.resize(w, h, &cfg.background);
         let layout = compute_dashboard_layout(Rect::new(0, 0, w, h), &cfg, ViewMode::Dashboard);
@@ -139,7 +140,10 @@ fn sakura_dashboard_loads_animates_and_renders_across_terminal_sizes() {
         // Real telemetry & landscape elements are present
         assert!(dump.contains("CPU"), "expected CPU telemetry at {w}x{h}");
         assert!(dump.contains("MEM"), "expected Memory telemetry at {w}x{h}");
-        assert!(dump.contains('~') || dump.contains('*') || dump.contains('#'), "expected high-density ASCII landscape at {w}x{h}");
+        assert!(
+            dump.contains('~') || dump.contains('*') || dump.contains('#'),
+            "expected high-density ASCII landscape at {w}x{h}"
+        );
 
         if idx == 1 {
             frame_t0 = dump;
@@ -206,8 +210,14 @@ fn generic_surface_primitives_compose_diverse_scenes_without_domain_logic() {
             buf,
             &GradientFillSpec {
                 stops: vec![
-                    GradientStop { t: 0.0, color: SurfaceRgb::new(6.0, 8.0, 22.0) },
-                    GradientStop { t: 1.0, color: SurfaceRgb::new(20.0, 28.0, 56.0) },
+                    GradientStop {
+                        t: 0.0,
+                        color: SurfaceRgb::new(6.0, 8.0, 22.0),
+                    },
+                    GradientStop {
+                        t: 1.0,
+                        color: SurfaceRgb::new(20.0, 28.0, 56.0),
+                    },
                 ],
                 horizontal: false,
                 phase_offset: 0.0,
@@ -322,7 +332,10 @@ fn generic_surface_primitives_compose_diverse_scenes_without_domain_logic() {
                 osc_fy: 2.0,
                 z_min: 0.4,
                 z_max: 3.5,
-                palette: vec![SurfaceRgb::new(120.0, 240.0, 255.0), SurfaceRgb::new(210.0, 225.0, 255.0)],
+                palette: vec![
+                    SurfaceRgb::new(120.0, 240.0, 255.0),
+                    SurfaceRgb::new(210.0, 225.0, 255.0),
+                ],
                 glyphs: vec!['.', ',', '-', '=', '*'],
                 far_glyphs: vec!['.', ','],
             },
@@ -354,9 +367,19 @@ fn generic_surface_primitives_compose_diverse_scenes_without_domain_logic() {
         }
     }
 
-    assert!(non_space >= 800, "expected dense ASCII output, got {non_space}");
-    assert!(distinct.len() >= 10, "expected rich ASCII glyph variety, got {:?}", distinct);
-    assert!(diff_cells >= 25, "expected animated delta across frames, got {diff_cells}");
+    assert!(
+        non_space >= 800,
+        "expected dense ASCII output, got {non_space}"
+    );
+    assert!(
+        distinct.len() >= 10,
+        "expected rich ASCII glyph variety, got {:?}",
+        distinct
+    );
+    assert!(
+        diff_cells >= 25,
+        "expected animated delta across frames, got {diff_cells}"
+    );
     assert!(elapsed_ms < 500, "frame took too long ({elapsed_ms} ms)");
 }
 
@@ -371,7 +394,10 @@ fn text_rows_strip_background_ascii_glyphs_while_preserving_bg_color() {
     let bg_col = Color::Rgb(42, 24, 68);
     for y in 0..4u16 {
         for x in 0..20u16 {
-            dest[(x, y)].set_symbol("*").set_fg(Color::Rgb(236, 140, 182)).set_bg(bg_col);
+            dest[(x, y)]
+                .set_symbol("*")
+                .set_fg(Color::Rgb(236, 140, 182))
+                .set_bg(bg_col);
         }
     }
 
@@ -379,7 +405,9 @@ fn text_rows_strip_background_ascii_glyphs_while_preserving_bg_color() {
         // Row 1 has text with spaces; Row 2 is empty (should keep background '*' glyphs!)
         for (i, ch) in "Core 16".chars().enumerate() {
             let mut b = [0u8; 4];
-            scratch[(i as u16, 1)].set_symbol(ch.encode_utf8(&mut b)).set_fg(Color::White);
+            scratch[(i as u16, 1)]
+                .set_symbol(ch.encode_utf8(&mut b))
+                .set_fg(Color::White);
         }
     });
 
@@ -409,7 +437,10 @@ egotop.footer({ enabled = false })
     let bundle = load_lua_config_str(ok_src, "strict_ok.lua", None).unwrap();
     assert_eq!(bundle.config.general.animation_fps, 30);
     assert!(bundle.config.intro.enabled);
-    assert_eq!(bundle.config.intro.script.as_deref(), Some("animations.sakura_intro"));
+    assert_eq!(
+        bundle.config.intro.script.as_deref(),
+        Some("animations.sakura_intro")
+    );
     assert_eq!(bundle.config.intro.duration_ms, 2200);
     assert!(bundle.config.intro.skippable);
 
@@ -472,7 +503,10 @@ fn sakura_intro_loads_renders_and_finishes_within_duration() {
     for _ in 0..30 {
         intro.update(0.05);
     }
-    assert!(intro.is_finished(), "intro must finish after duration_ms elapses");
+    assert!(
+        intro.is_finished(),
+        "intro must finish after duration_ms elapses"
+    );
 
     paths::set_active_resource_root(prev_root);
 }

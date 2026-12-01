@@ -261,7 +261,16 @@ pub fn ensure_lua_config_tree() {
 }
 
 pub fn ensure_lua_tree_at(root: &Path) {
-    for sub in ["", "configs", "themes", "effects", "animations", "fonts", "layouts", "panels"] {
+    for sub in [
+        "",
+        "configs",
+        "themes",
+        "effects",
+        "animations",
+        "fonts",
+        "layouts",
+        "panels",
+    ] {
         let dir = if sub.is_empty() {
             root.to_path_buf()
         } else {

@@ -69,7 +69,12 @@ fn list_command() -> Result<i32> {
                     .map(|s| s.is_edited)
                     .unwrap_or(false);
                 if edited {
-                    format!("{}@{} [EDITED] ({})", r.name, r.version, short_identity(hash))
+                    format!(
+                        "{}@{} [EDITED] ({})",
+                        r.name,
+                        r.version,
+                        short_identity(hash)
+                    )
                 } else {
                     format!("{}@{} ({})", r.name, r.version, short_identity(hash))
                 }

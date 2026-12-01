@@ -2,12 +2,13 @@ use egotop::command::{ParsedCommand, parse_command};
 use egotop::config::{Config, paths};
 use egotop::packages::archive::{SilentProgress, extract_and_verify_zip, install_from_zip_path};
 use egotop::packages::{
-    ConfigRegistry, DependenciesSection, EgotopSection,
-    IdentitySection, InstallResolution, IntegritySection, PackageManifest, PackagePaths,
-    PackageSection, RuntimeProfileState, UserPublisherManifest, activate_configuration,
-    compute_identity_hash, compute_package_integrity_hash, config_dir_name, diagnose_configuration,
-    inspect_local_modifications, install_configuration, list_installed_configs, publish_configuration, remove_configuration,
-    resolve_active_profile, restore_original_runtime_profile, sha256_bytes, switch_runtime_profile,
+    ConfigRegistry, DependenciesSection, EgotopSection, IdentitySection, InstallResolution,
+    IntegritySection, PackageManifest, PackagePaths, PackageSection, RuntimeProfileState,
+    UserPublisherManifest, activate_configuration, compute_identity_hash,
+    compute_package_integrity_hash, config_dir_name, diagnose_configuration,
+    inspect_local_modifications, install_configuration, list_installed_configs,
+    publish_configuration, remove_configuration, resolve_active_profile,
+    restore_original_runtime_profile, sha256_bytes, switch_runtime_profile,
 };
 use egotop::ui::ComponentAnimationStore;
 use egotop::ui::theme::Theme;
@@ -280,20 +281,32 @@ fn t10_t11_t12_t13_tampering_and_missing_file_detection() {
     fs::write(&theme_file, format!("{orig_theme}\n-- local tweak\n")).unwrap();
     let edit_st = inspect_local_modifications(&inst.install_dir, Some(&inst.record)).unwrap();
     assert!(edit_st.is_edited);
-    assert!(edit_st.modified_files.contains(&"themes/my_matrix.lua".to_string()));
+    assert!(
+        edit_st
+            .modified_files
+            .contains(&"themes/my_matrix.lua".to_string())
+    );
     let theme_report = diagnose_configuration(&pkg_paths, Some("matrix"));
     assert_eq!(theme_report.failure_count(), 0);
     assert!(theme_report.warning_count() > 0);
     let ctx = activate_configuration(&pkg_paths, "matrix").unwrap();
     assert!(ctx.display_label().contains("[EDITED]"));
     fs::write(&theme_file, orig_theme).unwrap();
-    assert!(!inspect_local_modifications(&inst.install_dir, Some(&inst.record)).unwrap().is_edited);
+    assert!(
+        !inspect_local_modifications(&inst.install_dir, Some(&inst.record))
+            .unwrap()
+            .is_edited
+    );
 
     // 12. Local edit to animation/effect file -> detected as EDITED and remains usable.
     let anim_file = inst.install_dir.join("effects/my_rain.lua");
     let orig_anim = fs::read_to_string(&anim_file).unwrap();
     fs::write(&anim_file, format!("{orig_anim}\n-- local tweak\n")).unwrap();
-    assert!(inspect_local_modifications(&inst.install_dir, Some(&inst.record)).unwrap().is_edited);
+    assert!(
+        inspect_local_modifications(&inst.install_dir, Some(&inst.record))
+            .unwrap()
+            .is_edited
+    );
     assert!(activate_configuration(&pkg_paths, "matrix").is_ok());
     fs::write(&anim_file, orig_anim).unwrap();
 
@@ -301,7 +314,11 @@ fn t10_t11_t12_t13_tampering_and_missing_file_detection() {
     let lua_file = inst.install_dir.join("egotop.lua");
     let orig_lua = fs::read_to_string(&lua_file).unwrap();
     fs::write(&lua_file, format!("{orig_lua}\n-- local tweak\n")).unwrap();
-    assert!(inspect_local_modifications(&inst.install_dir, Some(&inst.record)).unwrap().is_edited);
+    assert!(
+        inspect_local_modifications(&inst.install_dir, Some(&inst.record))
+            .unwrap()
+            .is_edited
+    );
     assert!(activate_configuration(&pkg_paths, "matrix").is_ok());
     fs::write(&lua_file, orig_lua).unwrap();
 
@@ -309,8 +326,18 @@ fn t10_t11_t12_t13_tampering_and_missing_file_detection() {
     fs::remove_file(&theme_file).unwrap();
     let missing_report = diagnose_configuration(&pkg_paths, Some("matrix"));
     assert!(missing_report.failure_count() > 0);
-    assert!(inspect_local_modifications(&inst.install_dir, Some(&inst.record)).unwrap().removed_files.contains(&"themes/my_matrix.lua".to_string()));
-    assert!(activate_configuration(&pkg_paths, "matrix").unwrap().display_label().contains("[EDITED]"));
+    assert!(
+        inspect_local_modifications(&inst.install_dir, Some(&inst.record))
+            .unwrap()
+            .removed_files
+            .contains(&"themes/my_matrix.lua".to_string())
+    );
+    assert!(
+        activate_configuration(&pkg_paths, "matrix")
+            .unwrap()
+            .display_label()
+            .contains("[EDITED]")
+    );
 
     let _ = fs::remove_dir_all(&base);
 }
@@ -437,7 +464,10 @@ fn t16_through_t27_install_coexist_switch_rollback_remove_and_rebuild() {
     fs::write(&v1_lua, v1_backup).unwrap();
 
     // 21. :configs off parser & runtime restoration to original without deleting installed configs.
-    assert_eq!(parse_command(":configs off").unwrap(), ParsedCommand::ConfigsOff);
+    assert_eq!(
+        parse_command(":configs off").unwrap(),
+        ParsedCommand::ConfigsOff
+    );
     let restored = restore_original_runtime_profile(&pkg_paths, &mut rt_state).unwrap();
     assert!(restored.is_original());
     assert_eq!(rt_state.config.general.name, "original_user_env");

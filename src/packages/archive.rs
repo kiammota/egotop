@@ -10,21 +10,19 @@ use crate::packages::limits::{
     NESTED_ARCHIVE_EXTENSIONS, PackageSecurityLimits, security_integrity_reject, security_reject,
 };
 use crate::packages::manager::{PackagePaths, inspect_local_modifications};
-use crate::packages::security::{
-    audit_lua_bytes, audit_package_directory_with_limits,
-};
-use std::time::Instant;
 use crate::packages::manifest::{
     CURRENT_EGOTOP_VERSION, ConfigRegistry, DependenciesSection, IdentitySection,
     InstalledConfigRecord, IntegritySection, PackageManifest, UserPublisherManifest,
     check_egotop_compatibility,
 };
+use crate::packages::security::{audit_lua_bytes, audit_package_directory_with_limits};
 use crate::ui::fonts::available_fonts;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs::{self, File};
 use std::io::{Read, Write};
 use std::path::{Component, Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::Instant;
 use zip::write::SimpleFileOptions;
 use zip::{CompressionMethod, ZipArchive, ZipWriter};
 
@@ -77,7 +75,11 @@ pub struct InstallOutcome {
 /// Strict path validator protecting against ZIP Slip, path traversal, absolute paths,
 /// Windows drive prefixes, backslashes, and NUL bytes.
 pub fn validate_archive_rel_path(raw: &str) -> Result<String, String> {
-    if raw.is_empty() || raw.contains('\0') || raw.contains('\\') || raw.chars().any(|c| c.is_control()) {
+    if raw.is_empty()
+        || raw.contains('\0')
+        || raw.contains('\\')
+        || raw.chars().any(|c| c.is_control())
+    {
         return Err(security_reject(format!(
             "Path traversal attempt detected: unsafe archive entry path '{raw}'."
         )));
@@ -111,13 +113,20 @@ pub fn validate_archive_rel_path(raw: &str) -> Result<String, String> {
 }
 
 /// Lists all valid published ZIP archives found in `publishes_dir`.
-pub fn list_published_archives(publishes_dir: &Path) -> Result<Vec<PublishedPackageSummary>, String> {
+pub fn list_published_archives(
+    publishes_dir: &Path,
+) -> Result<Vec<PublishedPackageSummary>, String> {
     let mut results = Vec::new();
     if !publishes_dir.is_dir() {
         return Ok(results);
     }
     let mut entries: Vec<_> = fs::read_dir(publishes_dir)
-        .map_err(|e| format!("Cannot read publishes directory '{}': {e}", publishes_dir.display()))?
+        .map_err(|e| {
+            format!(
+                "Cannot read publishes directory '{}': {e}",
+                publishes_dir.display()
+            )
+        })?
         .flatten()
         .collect();
     entries.sort_by_key(|e| e.file_name());
@@ -147,8 +156,9 @@ pub fn inspect_zip_manifest_with_limits(
     zip_path: &Path,
     limits: &PackageSecurityLimits,
 ) -> Result<PackageManifest, String> {
-    let meta = fs::metadata(zip_path)
-        .map_err(|e| security_reject(format!("Cannot stat archive '{}': {e}", zip_path.display())))?;
+    let meta = fs::metadata(zip_path).map_err(|e| {
+        security_reject(format!("Cannot stat archive '{}': {e}", zip_path.display()))
+    })?;
     if meta.len() > limits.max_archive_bytes {
         return Err(security_reject(format!(
             "Archive exceeds the maximum allowed size ({} bytes > {} bytes).",
@@ -244,7 +254,10 @@ pub fn publish_configuration(
     load_lua_config_str(&lua_raw, "egotop.lua", Some(source_root))
         .map_err(|e| format!("Cannot publish invalid Lua configuration: {e}"))?;
 
-    progress.on_step(&format!("Collecting {} files", discovered.local_files.len()));
+    progress.on_step(&format!(
+        "Collecting {} files",
+        discovered.local_files.len()
+    ));
     let mut file_contents: BTreeMap<String, Vec<u8>> = BTreeMap::new();
     for rel in &discovered.local_files {
         let full = if rel == "egotop.lua" {
@@ -367,8 +380,12 @@ pub fn publish_configuration(
     let verify_dir = std::env::temp_dir().join(format!("egotop-publish-verify-{suffix}"));
 
     let result = (|| -> Result<u64, String> {
-        let zip_file = File::create(&tmp_zip_path)
-            .map_err(|e| format!("Cannot create temporary ZIP '{}': {e}", tmp_zip_path.display()))?;
+        let zip_file = File::create(&tmp_zip_path).map_err(|e| {
+            format!(
+                "Cannot create temporary ZIP '{}': {e}",
+                tmp_zip_path.display()
+            )
+        })?;
         let mut writer = ZipWriter::new(zip_file);
         let opts = SimpleFileOptions::default().compression_method(CompressionMethod::Deflated);
         let root_prefix = manifest.package.name.trim();
@@ -503,7 +520,10 @@ pub fn install_from_zip_path(
 
     let install_result = (|| -> Result<InstallOutcome, String> {
         let verified_manifest = extract_and_verify_zip(zip_path, &staging_dir)?;
-        check_egotop_compatibility(&verified_manifest.egotop.min_version, CURRENT_EGOTOP_VERSION)?;
+        check_egotop_compatibility(
+            &verified_manifest.egotop.min_version,
+            CURRENT_EGOTOP_VERSION,
+        )?;
 
         // Validate declared official dependencies exist in this Egotop build.
         for dep in &verified_manifest.dependencies.official {
@@ -516,7 +536,8 @@ pub fn install_from_zip_path(
         }
 
         // Security audit: block shell execution, network/SSH, credentials, sandbox escapes, and binaries.
-        audit_package_directory_with_limits(&staging_dir, &DEFAULT_SECURITY_LIMITS)?.into_result()?;
+        audit_package_directory_with_limits(&staging_dir, &DEFAULT_SECURITY_LIMITS)?
+            .into_result()?;
 
         // Validate Lua configuration loads cleanly within the isolated staging directory.
         let lua_path = staging_dir.join("egotop.lua");
@@ -597,9 +618,8 @@ pub fn extract_and_verify_zip_with_limits(
     limits: &PackageSecurityLimits,
 ) -> Result<PackageManifest, String> {
     let started = Instant::now();
-    let archive_meta = fs::metadata(zip_path).map_err(|e| {
-        security_reject(format!("Cannot stat ZIP '{}': {e}", zip_path.display()))
-    })?;
+    let archive_meta = fs::metadata(zip_path)
+        .map_err(|e| security_reject(format!("Cannot stat ZIP '{}': {e}", zip_path.display())))?;
     if archive_meta.len() > limits.max_archive_bytes {
         return Err(security_reject(format!(
             "Archive exceeds the maximum allowed size ({} bytes > {} bytes).",
@@ -611,8 +631,12 @@ pub fn extract_and_verify_zip_with_limits(
     if dest_dir.exists() {
         let _ = fs::remove_dir_all(dest_dir);
     }
-    fs::create_dir_all(dest_dir)
-        .map_err(|e| format!("Cannot create staging directory '{}': {e}", dest_dir.display()))?;
+    fs::create_dir_all(dest_dir).map_err(|e| {
+        format!(
+            "Cannot create staging directory '{}': {e}",
+            dest_dir.display()
+        )
+    })?;
     let canonical_dest = fs::canonicalize(dest_dir)
         .map_err(|e| format!("Cannot canonicalize staging directory: {e}"))?;
 
@@ -985,8 +1009,11 @@ pub fn install_from_directory(
             .map_err(|e| format!("Cannot create staging dir '{}': {e}", staging_dir.display()))?;
 
         // Copy manifest.toml + every integrity-listed file preserving hierarchy
-        fs::copy(source_dir.join("manifest.toml"), staging_dir.join("manifest.toml"))
-            .map_err(|e| format!("Failed copying manifest.toml: {e}"))?;
+        fs::copy(
+            source_dir.join("manifest.toml"),
+            staging_dir.join("manifest.toml"),
+        )
+        .map_err(|e| format!("Failed copying manifest.toml: {e}"))?;
 
         let expected_paths: Vec<String> = manifest.integrity.files.keys().cloned().collect();
         for rel in &expected_paths {
@@ -1015,7 +1042,8 @@ pub fn install_from_directory(
         let lua_src = fs::read_to_string(staging_dir.join("egotop.lua"))
             .map_err(|e| format!("Missing egotop.lua: {e}"))?;
         manifest.verify_identity_against_lua(&lua_src)?;
-        audit_package_directory_with_limits(&staging_dir, &DEFAULT_SECURITY_LIMITS)?.into_result()?;
+        audit_package_directory_with_limits(&staging_dir, &DEFAULT_SECURITY_LIMITS)?
+            .into_result()?;
         for dep in &manifest.dependencies.official {
             if !is_official_dependency_available(dep) {
                 return Err(format!("Missing official dependency '{dep}'"));
@@ -1024,8 +1052,12 @@ pub fn install_from_directory(
         load_lua_config_str(&lua_src, "egotop.lua", Some(&staging_dir))
             .map_err(|e| format!("Package Lua validation failed: {e}"))?;
 
-        fs::rename(&staging_dir, &final_dir)
-            .map_err(|e| format!("Failed moving staged package to '{}': {e}", final_dir.display()))?;
+        fs::rename(&staging_dir, &final_dir).map_err(|e| {
+            format!(
+                "Failed moving staged package to '{}': {e}",
+                final_dir.display()
+            )
+        })?;
 
         let record = InstalledConfigRecord {
             name: manifest.package.name.clone(),
@@ -1071,7 +1103,10 @@ pub fn update_installed_configuration(
     } else {
         inspect_zip_manifest(source)?
     };
-    check_egotop_compatibility(&incoming_manifest.egotop.min_version, CURRENT_EGOTOP_VERSION)?;
+    check_egotop_compatibility(
+        &incoming_manifest.egotop.min_version,
+        CURRENT_EGOTOP_VERSION,
+    )?;
 
     let (installed, prev_active) = crate::packages::manager::list_installed_configs(paths)?;
     let existing_same = installed.iter().find(|r| {
@@ -1106,8 +1141,11 @@ pub fn update_installed_configuration(
             fs::create_dir_all(&staging_dir)
                 .map_err(|e| format!("Cannot create staging dir: {e}"))?;
             let m = PackageManifest::load_from_path(&source.join("manifest.toml"))?;
-            fs::copy(source.join("manifest.toml"), staging_dir.join("manifest.toml"))
-                .map_err(|e| format!("Failed copying manifest.toml: {e}"))?;
+            fs::copy(
+                source.join("manifest.toml"),
+                staging_dir.join("manifest.toml"),
+            )
+            .map_err(|e| format!("Failed copying manifest.toml: {e}"))?;
             for rel in m.integrity.files.keys() {
                 let clean = validate_archive_rel_path(rel)?;
                 let dst = staging_dir.join(&clean);
@@ -1136,7 +1174,8 @@ pub fn update_installed_configuration(
             extract_and_verify_zip_with_limits(source, &staging_dir, &DEFAULT_SECURITY_LIMITS)?
         };
 
-        audit_package_directory_with_limits(&staging_dir, &DEFAULT_SECURITY_LIMITS)?.into_result()?;
+        audit_package_directory_with_limits(&staging_dir, &DEFAULT_SECURITY_LIMITS)?
+            .into_result()?;
         let lua_src = fs::read_to_string(staging_dir.join("egotop.lua"))
             .map_err(|e| format!("Missing egotop.lua: {e}"))?;
         load_lua_config_str(&lua_src, "egotop.lua", Some(&staging_dir))

@@ -182,7 +182,8 @@ pub fn configure_lua_vm(lua: &Lua, extra_root: Option<&Path>) -> mlua::Result<()
     searchers.set(next_idx, fallback)?;
 
     // Enforce hard Lua 5.4 VM memory limit (32 MiB) so untrusted configs cannot OOM Egotop.
-    let _ = lua.set_memory_limit(crate::packages::limits::DEFAULT_SECURITY_LIMITS.lua_memory_limit_bytes);
+    let _ = lua
+        .set_memory_limit(crate::packages::limits::DEFAULT_SECURITY_LIMITS.lua_memory_limit_bytes);
 
     // Harden Lua VM sandbox: remove dangerous stdlib I/O, shell, debug, native loader, and
     // dynamic code-loading globals so even obfuscated Lua code cannot run commands or access files.
