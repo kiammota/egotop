@@ -2,12 +2,12 @@ use egotop::command::{ParsedCommand, parse_command};
 use egotop::config::{Config, paths};
 use egotop::packages::archive::{SilentProgress, extract_and_verify_zip, install_from_zip_path};
 use egotop::packages::{
-    ConfigRegistry, DependenciesSection, EgotopSection,
-    IdentitySection, InstallResolution, IntegritySection, PackageManifest, PackagePaths,
-    PackageSection, RuntimeProfileState, UserPublisherManifest, activate_configuration,
-    compute_identity_hash, compute_package_integrity_hash, config_dir_name, diagnose_configuration,
-    install_configuration, list_installed_configs, publish_configuration, remove_configuration,
-    resolve_active_profile, restore_original_runtime_profile, sha256_bytes, switch_runtime_profile,
+    ConfigRegistry, DependenciesSection, EgotopSection, IdentitySection, InstallResolution,
+    IntegritySection, PackageManifest, PackagePaths, PackageSection, RuntimeProfileState,
+    UserPublisherManifest, activate_configuration, compute_identity_hash,
+    compute_package_integrity_hash, config_dir_name, diagnose_configuration, install_configuration,
+    list_installed_configs, publish_configuration, remove_configuration, resolve_active_profile,
+    restore_original_runtime_profile, sha256_bytes, switch_runtime_profile,
 };
 use egotop::ui::ComponentAnimationStore;
 use egotop::ui::theme::Theme;
@@ -65,7 +65,7 @@ fn write_sample_workspace(root: &std::path::Path, title: &str) {
     fs::write(root.join("egotop.lua"), sample_lua(title)).unwrap();
     fs::write(
         root.join("themes/my_matrix.lua"),
-        r#"
+        r##"
 local M = {}
 function M.setup()
     return {
@@ -82,12 +82,12 @@ function M.setup()
     }
 end
 return M
-"#,
+"##,
     )
     .unwrap();
     fs::write(
         root.join("effects/my_rain.lua"),
-        r#"
+        r##"
 local M = {}
 function M.init(ctx) end
 function M.update(ctx, dt) end
@@ -95,7 +95,7 @@ function M.render(canvas, ctx)
     canvas:text(0, 0, "rain", "#39FF88")
 end
 return M
-"#,
+"##,
     )
     .unwrap();
 }
@@ -428,7 +428,10 @@ fn t16_through_t27_install_coexist_switch_rollback_remove_and_rebuild() {
     fs::write(&v1_lua, v1_backup).unwrap();
 
     // 21. :configs off parser & runtime restoration to original without deleting installed configs.
-    assert_eq!(parse_command(":configs off").unwrap(), ParsedCommand::ConfigsOff);
+    assert_eq!(
+        parse_command(":configs off").unwrap(),
+        ParsedCommand::ConfigsOff
+    );
     let restored = restore_original_runtime_profile(&pkg_paths, &mut rt_state).unwrap();
     assert!(restored.is_original());
     assert_eq!(rt_state.config.general.name, "original_user_env");

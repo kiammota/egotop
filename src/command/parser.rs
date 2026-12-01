@@ -101,8 +101,6 @@ pub enum LayoutSelection {
     Preset(String),
 }
 
-
-
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ParsedCommand {
     Colorscheme(Option<String>),
@@ -163,17 +161,23 @@ pub fn parse_command(raw: &str) -> Result<ParsedCommand, String> {
         "container" => parse_container_command(&rest),
         "set" => parse_set_command(&rest),
         "config" => {
-            if rest.first().is_some_and(|a| a.eq_ignore_ascii_case("off") || a.eq_ignore_ascii_case("original")) {
+            if rest.first().is_some_and(|a| {
+                a.eq_ignore_ascii_case("off") || a.eq_ignore_ascii_case("original")
+            }) {
                 Ok(ParsedCommand::ConfigsOff)
             } else {
-                Ok(ParsedCommand::Config(rest.first().map(|s| (*s).to_string())))
+                Ok(ParsedCommand::Config(
+                    rest.first().map(|s| (*s).to_string()),
+                ))
             }
         }
         "configs" => {
             if rest.first().is_some_and(|a| a.eq_ignore_ascii_case("off")) {
                 Ok(ParsedCommand::ConfigsOff)
             } else {
-                Ok(ParsedCommand::Config(rest.first().map(|s| (*s).to_string())))
+                Ok(ParsedCommand::Config(
+                    rest.first().map(|s| (*s).to_string()),
+                ))
             }
         }
         other => Err(format!("Unknown command ':{other}' (type :help for usage)")),

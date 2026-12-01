@@ -2,9 +2,9 @@ use crate::animation::backgrounds::BackgroundLayerSpec;
 use crate::animation::scene::composite_scene_items;
 use crate::animation::timeline::{LoopMode, TimelineClock, evaluate_scene_tracks};
 use crate::config::{
-    AnimationDefinition, AnimationPackage, AnimationRenderMode, DeclarativeStepEffect,
-    DeclarativeAnimation, DeclarativeStep, EasingKind, PackageOrigin, StepDirection, StepTarget,
-    TrackKind, TrackSpec,
+    AnimationDefinition, AnimationPackage, AnimationRenderMode, DeclarativeAnimation,
+    DeclarativeStep, DeclarativeStepEffect, EasingKind, KeyframeSpec, PackageOrigin, StepDirection,
+    StepTarget, TrackKind, TrackSpec,
 };
 use crate::ui::theme::{Theme, adapt_color, blend_color, parse_color, terminal_supports_truecolor};
 use ratatui::buffer::Buffer;
@@ -344,6 +344,89 @@ fn bundled_animation_packages() -> Vec<AnimationPackage> {
         assets: BTreeMap::new(),
         has_preview: false,
     });
+
+    for (id, display, desc) in [
+        (
+            "shape-morph",
+            "Shape Morph",
+            "Native geometric morphing scene.",
+        ),
+        (
+            "orbital-prism",
+            "Orbital Prism",
+            "Native geometric orbital prism scene.",
+        ),
+        (
+            "neon-banner",
+            "Neon Banner",
+            "Native neon banner showcase scene.",
+        ),
+        (
+            "aurora-horizon",
+            "Aurora Horizon",
+            "Native aurora horizon showcase scene.",
+        ),
+        (
+            "matrix-overload",
+            "Matrix Overload",
+            "Native matrix overload showcase scene.",
+        ),
+        (
+            "starlight-warp",
+            "Starlight Warp",
+            "Native starlight warp showcase scene.",
+        ),
+        (
+            "pulse-scanner",
+            "Pulse Scanner",
+            "Native pulse scanner showcase scene.",
+        ),
+    ] {
+        packages.push(AnimationPackage {
+            definition: AnimationDefinition {
+                schema_version: 2,
+                name: id.to_string(),
+                display_name: Some(display.to_string()),
+                author: Some("egotop".to_string()),
+                description: Some(desc.to_string()),
+                duration_ms: 4000,
+                fps: 30,
+                speed: 1.0,
+                target: StepTarget::Screen,
+                mode: AnimationRenderMode::Scene,
+                loop_cfg: crate::animation::timeline::LoopConfig {
+                    mode: LoopMode::Infinite,
+                    count: 0,
+                    interval_ms: 0,
+                },
+                layers: Vec::new(),
+                tracks: vec![TrackSpec {
+                    id: format!("{id}_shape"),
+                    kind: TrackKind::Shape,
+                    duration_ms: Some(4000),
+                    keyframes: vec![
+                        KeyframeSpec {
+                            at_ms: 0,
+                            rotation: Some(0.0),
+                            scale: Some(0.6),
+                            ..KeyframeSpec::default()
+                        },
+                        KeyframeSpec {
+                            at_ms: 4000,
+                            rotation: Some(360.0),
+                            scale: Some(1.2),
+                            ..KeyframeSpec::default()
+                        },
+                    ],
+                    ..TrackSpec::default()
+                }],
+                backgrounds: Vec::new(),
+            },
+            origin: PackageOrigin::Bundled,
+            assets: BTreeMap::new(),
+            has_preview: false,
+        });
+    }
 
     packages
 }

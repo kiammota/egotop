@@ -1,6 +1,4 @@
-use crate::config::{
-    Align, BorderStyle, GraphStyle, StartupTrigger, ThemeConfig, ViewMode,
-};
+use crate::config::{Align, BorderStyle, GraphStyle, StartupTrigger, ThemeConfig, ViewMode};
 use crate::lua::LuaConfigBundle;
 use crate::ui::borders::parse_border_style;
 use crate::ui::canvas::{
@@ -32,15 +30,11 @@ impl LuaCanvasNode {
 
 impl UserData for LuaCanvasNode {
     fn add_fields<F: UserDataFields<Self>>(fields: &mut F) {
-        fields.add_field_method_get("node_type", |_, this| {
-            Ok(this.node.kind_name().to_string())
-        });
+        fields.add_field_method_get("node_type", |_, this| Ok(this.node.kind_name().to_string()));
     }
 
     fn add_methods<M: UserDataMethods<Self>>(methods: &mut M) {
-        methods.add_method("type", |_, this, ()| {
-            Ok(this.node.kind_name().to_string())
-        });
+        methods.add_method("type", |_, this, ()| Ok(this.node.kind_name().to_string()));
     }
 }
 
@@ -915,8 +909,6 @@ fn apply_background_config(tbl: &Table, bundle: &mut LuaConfigBundle) {
     }
 }
 
-
-
 fn apply_header_config(tbl: &Table, bundle: &mut LuaConfigBundle) {
     let h = &mut bundle.config.header;
     if let Some(v) = tbl.get::<Option<bool>>("enabled").ok().flatten() {
@@ -1051,9 +1043,7 @@ fn parse_gradient_table(tbl: &Table) -> Option<ContainerGradient> {
 }
 
 fn parse_border_table(tbl: &Table) -> mlua::Result<ContainerBorderConfig> {
-    let enabled = tbl
-        .get::<Option<bool>>("enabled")?
-        .unwrap_or(true);
+    let enabled = tbl.get::<Option<bool>>("enabled")?.unwrap_or(true);
     let style = match tbl.get::<Option<String>>("style")? {
         Some(raw) => Some(parse_border_style(&raw).map_err(mlua::Error::RuntimeError)?),
         None => None,
@@ -1075,9 +1065,7 @@ fn parse_border_table(tbl: &Table) -> mlua::Result<ContainerBorderConfig> {
     })
 }
 
-fn parse_container_style_table(
-    tbl: &Table,
-) -> mlua::Result<crate::ui::container::ContainerStyle> {
+fn parse_container_style_table(tbl: &Table) -> mlua::Result<crate::ui::container::ContainerStyle> {
     let mut style = crate::ui::container::ContainerStyle::default();
     if let Ok(bg) = tbl.get::<String>("background") {
         let low = bg.trim().to_ascii_lowercase();
@@ -1991,7 +1979,10 @@ mod tests {
         assert_eq!(bundle.config.footer.color.as_deref(), Some("#abcdef"));
         assert_eq!(bundle.config.footer.animation.as_deref(), Some("pulse"));
         assert_eq!(bundle.config.footer.text, "updated");
-        assert_eq!(bundle.config.background.base.color.as_deref(), Some("#112233"));
+        assert_eq!(
+            bundle.config.background.base.color.as_deref(),
+            Some("#112233")
+        );
         assert!((bundle.config.background.opacity - 0.75).abs() < f32::EPSILON);
     }
 
@@ -2031,7 +2022,7 @@ mod tests {
         );
     }
 
-        #[test]
+    #[test]
     fn background_color_and_opacity_reach_the_runtime_schema() {
         let bundle = crate::lua::load_lua_config_str(
             r##"
@@ -2056,11 +2047,14 @@ mod tests {
         assert!((bundle.config.background.opacity - 0.75).abs() < f32::EPSILON);
         assert!(bundle.config.background.layers.is_empty());
         assert!(bundle.config.background.preset.is_none());
-        assert_eq!(bundle.config.background.effect, crate::config::EffectKind::None);
+        assert_eq!(
+            bundle.config.background.effect,
+            crate::config::EffectKind::None
+        );
         assert!(bundle.config.background.enabled);
     }
 
-#[test]
+    #[test]
     fn changing_background_base_back_to_theme_clears_transparent_mode() {
         let bundle = crate::lua::load_lua_config_str(
             r##"

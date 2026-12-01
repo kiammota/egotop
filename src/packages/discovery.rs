@@ -98,7 +98,12 @@ pub fn discover_configuration_resources(
         }
         for key in ["font", "logo_font"] {
             for font_name in extract_lua_key_strings(&source, key) {
-                resolve_font_resource(source_root, &font_name, &mut local_files, &mut official_deps);
+                resolve_font_resource(
+                    source_root,
+                    &font_name,
+                    &mut local_files,
+                    &mut official_deps,
+                );
             }
         }
     }
@@ -232,13 +237,7 @@ fn resolve_font_resource(
 pub fn is_excluded_rel_path(rel: &str) -> bool {
     let low = rel.replace('\\', "/").to_ascii_lowercase();
     let excluded_prefixes = [
-        ".git/",
-        "target/",
-        "cache/",
-        "logs/",
-        "configs/",
-        "tmp/",
-        ".cache/",
+        ".git/", "target/", "cache/", "logs/", "configs/", "tmp/", ".cache/",
     ];
     if excluded_prefixes.iter().any(|p| low.starts_with(p)) {
         return true;
@@ -263,7 +262,10 @@ fn extract_lua_string_calls(source: &str, fn_name: &str) -> Vec<String> {
         while let Some(idx) = rest.find(fn_name) {
             let after = &rest[idx + fn_name.len()..];
             let trimmed = after.trim_start();
-            let candidate = trimmed.strip_prefix('(').map(str::trim_start).unwrap_or(trimmed);
+            let candidate = trimmed
+                .strip_prefix('(')
+                .map(str::trim_start)
+                .unwrap_or(trimmed);
             if let Some((lit, tail)) = parse_lua_quoted_string(candidate) {
                 results.push(lit);
                 rest = tail;

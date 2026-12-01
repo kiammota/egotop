@@ -1,6 +1,6 @@
+use egotop::animation::BackgroundPipeline;
 use egotop::config::Config;
 use egotop::lua::load_lua_config_str;
-use egotop::animation::BackgroundPipeline;
 use egotop::ui::theme::Theme;
 use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
@@ -15,7 +15,10 @@ fn background_api_accepts_only_color_and_opacity() {
         None,
     )
     .unwrap();
-    assert_eq!(bundle.config.background.base.color.as_deref(), Some("#010203"));
+    assert_eq!(
+        bundle.config.background.base.color.as_deref(),
+        Some("#010203")
+    );
     assert!((bundle.config.background.opacity - 0.5).abs() < f32::EPSILON);
     assert!(bundle.config.background.layers.is_empty());
     assert!(bundle.config.background.enabled);
@@ -24,9 +27,7 @@ fn background_api_accepts_only_color_and_opacity() {
 #[test]
 fn opacity_zero_and_one_are_valid() {
     for (op, _) in [(0.0, "zero"), (1.0, "one")] {
-        let code = format!(
-            r##"egotop.background({{ color = "#000000", opacity = {op} }})"##
-        );
+        let code = format!(r##"egotop.background({{ color = "#000000", opacity = {op} }})"##);
         let bundle = load_lua_config_str(&code, "bg-op", None).unwrap();
         assert!((bundle.config.background.opacity - op).abs() < f32::EPSILON);
     }

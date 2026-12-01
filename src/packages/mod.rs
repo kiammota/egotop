@@ -1,13 +1,14 @@
 pub mod archive;
 pub mod discovery;
 pub mod identity;
-pub mod manifest;
 pub mod manager;
+pub mod manifest;
 pub mod runtime_switch;
 
 pub use archive::{
     InstallOutcome, InstallResolution, PublishOutcome, PublishProgress, PublishedPackageSummary,
-    install_configuration, list_published_archives, publish_configuration, validate_archive_rel_path,
+    install_configuration, list_published_archives, publish_configuration,
+    validate_archive_rel_path,
 };
 pub use discovery::{DiscoveredResources, discover_configuration_resources};
 pub use identity::{

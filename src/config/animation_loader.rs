@@ -18,7 +18,6 @@ pub const MAX_PATH_POINTS: usize = 128;
 pub const MAX_ANIMATION_DURATION_MS: u64 = 300_000;
 pub const MAX_ASSET_BYTES: u64 = 65_536;
 
-
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Default)]
 #[serde(rename_all = "snake_case")]
 pub enum DeclarativeStepEffect {
@@ -405,7 +404,6 @@ pub struct AnimationDefinition {
 }
 
 impl AnimationDefinition {
-
     pub fn validate(&self) -> Result<(), String> {
         if self.schema_version == 0 || self.schema_version > CURRENT_ANIMATION_SCHEMA_VERSION {
             return Err(format!(

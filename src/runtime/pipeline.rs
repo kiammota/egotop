@@ -169,7 +169,9 @@ fn parse_lua_resource(
                 vec![
                     Diagnostic::error("E1001", msg)
                         .with_location(Some(path), Some(1), Some(1))
-                        .with_suggestion("Check Lua syntax and container definitions in layout file"),
+                        .with_suggestion(
+                            "Check Lua syntax and container definitions in layout file",
+                        ),
                 ]
             })?;
             let mut deps = Vec::new();
@@ -550,7 +552,32 @@ pub fn validate_semantics(parsed: &ParsedResource, ctx: &ValidationContext<'_>) 
                 &mut diags,
             );
         }
-        ParsedPayload::Theme(_entry) => {}
+        ParsedPayload::Theme(_entry) => {
+            for field in [
+                "background",
+                "panel_background",
+                "primary",
+                "secondary",
+                "accent",
+                "text",
+                "muted",
+                "border",
+                "danger",
+            ] {
+                if let Some(color) = extract_assigned_string_literal(raw, field)
+                    && !is_valid_color_spec(&color)
+                {
+                    let (l, c) = locate_value_in_source(raw, field);
+                    diags.push(
+                        Diagnostic::error("E1004", format!("Invalid color value: \"{color}\""))
+                            .with_location(Some(path), l, c)
+                            .with_field(format!("theme.{field}"))
+                            .with_expected_actual("#RRGGBB", color)
+                            .with_suggestion("Use #RRGGBB hex format such as #39FF88"),
+                    );
+                }
+            }
+        }
         ParsedPayload::Animation(pkg) => {
             let def = &pkg.definition;
             if def.tracks.is_empty() && def.backgrounds.is_empty() {
@@ -736,4 +763,29 @@ pub fn builtin_themes_lookup() -> BTreeMap<String, ThemeEntry> {
         });
     }
     map
+}
+
+fn extract_assigned_string_literal(raw: &str, key: &str) -> Option<String> {
+    for line in raw.lines() {
+        let trimmed = line.trim_start();
+        if trimmed.starts_with("--") {
+            continue;
+        }
+        if let Some(after) = trimmed.strip_prefix(key)
+            && let Some(after_eq) = after.trim_start().strip_prefix('=')
+        {
+            let val = after_eq.trim_start();
+            if let Some(rest) = val.strip_prefix('"')
+                && let Some(end) = rest.find('"')
+            {
+                return Some(rest[..end].to_string());
+            }
+            if let Some(rest) = val.strip_prefix('\'')
+                && let Some(end) = rest.find('\'')
+            {
+                return Some(rest[..end].to_string());
+            }
+        }
+    }
+    None
 }

@@ -517,7 +517,6 @@ impl BackgroundConfig {
     }
 }
 
-
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Default)]
 #[serde(rename_all = "lowercase")]
 pub enum EffectKind {
@@ -764,7 +763,10 @@ impl Config {
             });
         }
         for container in &self.ui.containers {
-            if let Some(color) = container.border.as_ref().and_then(|border| border.color.as_ref())
+            if let Some(color) = container
+                .border
+                .as_ref()
+                .and_then(|border| border.color.as_ref())
                 && !is_valid_color_spec(color)
             {
                 return Err(ConfigError::Validation {

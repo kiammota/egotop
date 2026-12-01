@@ -188,7 +188,8 @@ impl ComponentAnimationStore {
                 let allocations = cont.canvas.compute_allocations(local_area);
                 let canvas_paused = self.paused_canvases.contains(&cont.name);
                 for alloc in allocations {
-                    let Some(CanvasNode::Animation(anim_node)) = cont.canvas.nodes().get(alloc.index)
+                    let Some(CanvasNode::Animation(anim_node)) =
+                        cont.canvas.nodes().get(alloc.index)
                     else {
                         continue;
                     };
@@ -198,7 +199,9 @@ impl ComponentAnimationStore {
                     let state_key = Canvas::node_state_key(&cont.name, alloc.index);
                     let nw = alloc.rect.width.max(1);
                     let nh = alloc.rect.height.max(1);
-                    self.update_animation_node(&state_key, &cont.name, anim_node, nw, nh, dt_secs, config);
+                    self.update_animation_node(
+                        &state_key, &cont.name, anim_node, nw, nh, dt_secs, config,
+                    );
                 }
                 continue;
             }
@@ -870,9 +873,7 @@ pub fn render_animated_to_canvas(
             };
             let align = cont.align;
             let left_pad = u16::from(
-                cont.border
-                    .as_ref()
-                    .is_some_and(|border| border.enabled)
+                cont.border.as_ref().is_some_and(|border| border.enabled)
                     && align == crate::config::Align::Left,
             );
             fill_bg(buf, local, bg);
@@ -1002,7 +1003,6 @@ pub fn render_animated_to_canvas(
         _ => {}
     }
 }
-
 
 /// Renders a single `AnimationNode` strictly within its Canvas-allocated local `Rect`,
 /// reusing the existing animation engine state stored under `state_key`.

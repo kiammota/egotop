@@ -20,7 +20,7 @@ egotop.config({
     },
 })
 egotop.theme({ theme = matrix.setup })
-egotop.background({ color = "#050A07", opacity = 1.0 })
+egotop.background({ opacity = 1.0 })
 
 -- Header: single-line, pure Lua
 egotop.header({

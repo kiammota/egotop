@@ -419,9 +419,13 @@ fn full_reload_replaces_global_border_and_discards_removed_container_overrides()
     let second_config = &runtime.state().config;
     assert!(second_config.border.enabled);
     assert_eq!(second_config.border.style, Some(BorderStyle::Thick));
-    assert!(second_config.ui.containers.iter().all(|c| {
-        (c.name != "inherited" && c.name != "disabled") || c.border.is_none()
-    }));
+    assert!(
+        second_config
+            .ui
+            .containers
+            .iter()
+            .all(|c| { (c.name != "inherited" && c.name != "disabled") || c.border.is_none() })
+    );
     assert_eq!(
         second_config
             .ui
@@ -471,6 +475,9 @@ fn full_reload_replaces_global_border_and_discards_removed_container_overrides()
         "removing an explicit disable must restore global inheritance"
     );
     assert_eq!(inherited.style, Some(BorderStyle::Thick));
-    assert!(overridden.enabled, "new local override must take precedence");
+    assert!(
+        overridden.enabled,
+        "new local override must take precedence"
+    );
     assert_eq!(overridden.style, Some(BorderStyle::Ascii));
 }

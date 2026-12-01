@@ -506,7 +506,6 @@ impl Default for ContainerConfig {
     }
 }
 
-
 impl ContainerConfig {
     /// Ensures the Container's owned Canvas records this Container as its authoritative owner.
     pub fn sync_canvas_owner(&mut self) {

@@ -102,7 +102,7 @@ pub fn run() -> Result<i32> {
             Commands::Remove(args) => remove::handle(args),
             Commands::Fonts(args) => fonts::handle(args),
             Commands::Context(args) => context::handle(args),
-            Commands::Doctor(args) => doctor::handle(args),
+            Commands::Doctor(args) => doctor::handle(args, cli.config.as_deref()),
         };
     }
 
@@ -138,13 +138,10 @@ mod egotop_app_launch {
             }
         }
 
-        let effective_path = cli
-            .config
-            .as_deref()
-            .or_else(|| match &active_profile {
-                ActiveProfileContext::External { config_path, .. } => Some(config_path.as_path()),
-                ActiveProfileContext::Original { .. } => None,
-            });
+        let effective_path = cli.config.as_deref().or_else(|| match &active_profile {
+            ActiveProfileContext::External { config_path, .. } => Some(config_path.as_path()),
+            ActiveProfileContext::Original { .. } => None,
+        });
 
         let loaded = load_or_create(effective_path)?;
         let mut cfg = loaded.config;

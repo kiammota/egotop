@@ -3,7 +3,7 @@ use egotop::command::CommandLineState;
 use egotop::config::{Config, EffectKind, ViewMode};
 use egotop::lua::{builtins::DEFAULT_EGOTOP_LUA, load_lua_config_str};
 use egotop::system::SystemCollector;
-use egotop::terminal::{CursorStartupState, draw_frame};
+use egotop::terminal::renderer::{CursorStartupState, draw_frame};
 use egotop::ui::canvas::{
     AnimationNode, AnimationNodeKind, Canvas, CanvasLayoutConfig, CanvasNode, CanvasNodeKind,
     ColorStyle, LayoutDirection, NodeLayout, TextAlignment, TextNode, compute_canvas_layout,
@@ -174,7 +174,7 @@ local t = egotop.text({ content = "Hi", border = { enabled = true } })
 
 #[test]
 fn lua_constructs_typed_text_and_animation_nodes_with_validation() {
-    let lua_src = r#"
+    let lua_src = r##"
 local title = egotop.text({
     content = "Hello, world!",
     alignment = "center",
@@ -203,7 +203,7 @@ egotop.layout({
         }),
     },
 })
-"#;
+"##;
     let bundle = load_lua_config_str(lua_src, "nodes.lua", None).unwrap();
     let hero = &bundle.config.ui.containers[0];
     assert_eq!(hero.name, "hero");
@@ -226,15 +226,19 @@ egotop.layout({
     );
     assert!(
         load_lua_config_str(
-            r#"egotop.text({ content = "x", foreground = { color = "#FFFFFF", opacity = 1.5 } })"#,
+            r##"egotop.text({ content = "x", foreground = { color = "#FFFFFF", opacity = 1.5 } })"##,
             "err3.lua",
             None
         )
         .is_err()
     );
     assert!(
-        load_lua_config_str(r#"egotop.animation({ type = "unknown_fx" })"#, "err4.lua", None)
-            .is_err()
+        load_lua_config_str(
+            r#"egotop.animation({ type = "unknown_fx" })"#,
+            "err4.lua",
+            None
+        )
+        .is_err()
     );
     assert!(
         load_lua_config_str(
@@ -418,8 +422,14 @@ fn canvas_layout_covers_equal_weighted_gaps_constraints_and_edge_cases() {
     });
     canvas.add_node(make_text_node("Left", 1.0)).unwrap();
     canvas.add_node(make_text_node("Right", 1.0)).unwrap();
-    assert_eq!(canvas.resolve_layout(Rect::new(0, 0, 40, 10))[0].rect.width, 20);
-    assert_eq!(canvas.resolve_layout(Rect::new(0, 0, 80, 10))[0].rect.width, 40);
+    assert_eq!(
+        canvas.resolve_layout(Rect::new(0, 0, 40, 10))[0].rect.width,
+        20
+    );
+    assert_eq!(
+        canvas.resolve_layout(Rect::new(0, 0, 80, 10))[0].rect.width,
+        40
+    );
 }
 
 // ============================================================================
@@ -493,7 +503,9 @@ fn text_node_renders_unicode_multiline_alignment_opacity_and_preserves_bg() {
         }
     }
 
-    canvas.render(&mut buf, area, container_bg, &store, &ctx).unwrap();
+    canvas
+        .render(&mut buf, area, container_bg, &store, &ctx)
+        .unwrap();
 
     // Node 0 background is composited (blended between container_bg and #202020 at 0.5).
     assert_ne!(buf[(0, 0)].bg, container_bg);
@@ -557,7 +569,10 @@ egotop.layout({
         Some(ComponentAnimState::Spinner(st)) => st.frame_idx,
         _ => panic!("expected spinner state for node 1"),
     };
-    assert!(fast_idx > slow_idx, "20 FPS node must advance faster than 2 FPS node");
+    assert!(
+        fast_idx > slow_idx,
+        "20 FPS node must advance faster than 2 FPS node"
+    );
 
     // Removing the container cleans up both animation node states cleanly.
     let mut empty_cfg = Config::default();

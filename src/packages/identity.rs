@@ -92,8 +92,12 @@ pub fn compute_file_hashes(
     for rel in rel_paths {
         let normalized = rel.replace('\\', "/");
         let full = root_dir.join(&normalized);
-        let bytes = fs::read(&full)
-            .map_err(|e| format!("Failed to read '{}' for integrity hashing: {e}", full.display()))?;
+        let bytes = fs::read(&full).map_err(|e| {
+            format!(
+                "Failed to read '{}' for integrity hashing: {e}",
+                full.display()
+            )
+        })?;
         map.insert(normalized, sha256_bytes(&bytes));
     }
     Ok(map)

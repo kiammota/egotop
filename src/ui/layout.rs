@@ -125,12 +125,8 @@ pub fn compute_dashboard_layout(screen: Rect, cfg: &Config, view_mode: ViewMode)
 
     for c in &mut ui.containers {
         let style = cfg.container_styles.get(&c.name);
-        let resolved_border = resolve_container_border(
-            &cfg.border,
-            c.border.as_ref(),
-            style,
-            cfg.theme.border_type,
-        );
+        let resolved_border =
+            resolve_container_border(&cfg.border, c.border.as_ref(), style, cfg.theme.border_type);
         c.border = Some(resolved_border);
 
         // Activity's information block, chart heading, and two history graphs form one
@@ -998,12 +994,9 @@ fn push_placed_container(c: &ContainerConfig, outer: Rect, out: &mut ComputedLay
     if outer.width == 0 || outer.height == 0 {
         return;
     }
-    let has_border = c
-        .border
-        .as_ref()
-        .is_some_and(|border| {
-            border.enabled && border.style != Some(crate::config::BorderStyle::None)
-        });
+    let has_border = c.border.as_ref().is_some_and(|border| {
+        border.enabled && border.style != Some(crate::config::BorderStyle::None)
+    });
     let has_title = c
         .border
         .as_ref()

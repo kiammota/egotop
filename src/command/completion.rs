@@ -283,9 +283,7 @@ impl CompletionEngine {
                 CompletionProviderKind::Container => {
                     complete_container(&prev_args, &current_token, ctx.containers)
                 }
-                CompletionProviderKind::ConfigProfile => {
-                    complete_config_profile(&current_token)
-                }
+                CompletionProviderKind::ConfigProfile => complete_config_profile(&current_token),
                 CompletionProviderKind::SetOption => {
                     complete_set_option(&prev_args, &current_token)
                 }

@@ -30,9 +30,8 @@ use crate::ui::customizer::{
 use crate::ui::theme::Theme;
 use crate::ui::widgets::RenderContext;
 use crate::ui::{
-    ComponentAnimationStore, ComponentCategory, ComponentContent, ComponentKind,
-    ContainerConfig, ContainerGradient, ContainerSize, ContainerStyle,
-    LayoutRegion, RevealState,
+    ComponentAnimationStore, ComponentCategory, ComponentContent, ComponentKind, ContainerConfig,
+    ContainerGradient, ContainerSize, ContainerStyle, LayoutRegion, RevealState,
     collect_container_names, compute_dashboard_layout, has_container, remove_container,
 };
 use anyhow::Result;
@@ -1019,9 +1018,8 @@ impl App {
                             "Installed configs: {summary} (use :config <name> or :configs off)"
                         ));
                     }
-                    Ok(_) => self.set_toast(
-                        "No external configs installed (use `egotop install <config>`)",
-                    ),
+                    Ok(_) => self
+                        .set_toast("No external configs installed (use `egotop install <config>`)"),
                     Err(err) => self.set_toast(format!("Config list error: {err}")),
                 }
             }
@@ -1063,10 +1061,7 @@ impl App {
                 let key = name.trim().to_ascii_lowercase();
                 if let Some(entry) = self.themes_map.get(&key).cloned() {
                     self.apply_theme_entry(&entry);
-                    self.set_toast(format!(
-                        "Colorscheme '{}' applied",
-                        entry.name
-                    ));
+                    self.set_toast(format!("Colorscheme '{}' applied", entry.name));
                 } else {
                     self.set_toast(format!(
                         "Colorscheme '{name}' not found in built-ins or ~/.config/egotop/themes/"
@@ -1657,7 +1652,6 @@ impl App {
         }
     }
 
-
     fn switch_runtime_config(&mut self, target: &str, width: u16, height: u16) {
         let pkg_paths = crate::packages::PackagePaths::default_paths();
         let prev_profile = crate::packages::resolve_active_profile(&pkg_paths);
@@ -1674,7 +1668,10 @@ impl App {
         match crate::packages::switch_runtime_profile(&pkg_paths, target, &mut state) {
             Ok(active) => {
                 self.apply_switched_profile(state, width, height);
-                self.set_toast(format!("Activated configuration '{}'", active.display_label()));
+                self.set_toast(format!(
+                    "Activated configuration '{}'",
+                    active.display_label()
+                ));
             }
             Err(err) => {
                 self.anim_store = state.anim_store;
@@ -1728,12 +1725,12 @@ impl App {
         }
         self.container_ids.clear();
         collect_container_names(&self.config.ui.containers, &mut self.container_ids);
-        self.effect = BackgroundPipeline::from_config_with_lua(
+        self.effect = BackgroundPipeline::from_config_and_lua(
             &self.config.background,
             &self.config.background.lua_effects,
             width,
             height,
-            self.theme.clone(),
+            Some(&self.theme),
         );
         self.runtime = ConfigurationRuntime::start(
             RuntimePaths::default_with_config(state.config_path),
@@ -1821,7 +1818,11 @@ impl App {
                     self.config.general.animation_fps,
                     self.theme.clone(),
                 ));
-                if self.lua_anim.as_ref().is_some_and(LuaAnimationRuntime::is_intro) {
+                if self
+                    .lua_anim
+                    .as_ref()
+                    .is_some_and(LuaAnimationRuntime::is_intro)
+                {
                     self.transition.stop();
                 }
             }
@@ -2359,10 +2360,8 @@ mod tests {
     #[test]
     fn newly_added_container_inherits_global_border_configuration() {
         let mut app = test_app();
-        app.config_path = std::env::temp_dir().join(format!(
-            "egotop_border_add_test_{}.lua",
-            std::process::id()
-        ));
+        app.config_path =
+            std::env::temp_dir().join(format!("egotop_border_add_test_{}.lua", std::process::id()));
         app.config.border.enabled = false;
 
         app.execute_container_command(ContainerCommand::Add {
@@ -2377,7 +2376,10 @@ mod tests {
             .iter()
             .find(|container| container.name == "border_inheritance_test")
             .expect("container command should add the requested container");
-        assert!(added.border.is_none(), "new containers must not pin a local border");
+        assert!(
+            added.border.is_none(),
+            "new containers must not pin a local border"
+        );
         assert_eq!(
             added.content.title.as_deref(),
             Some("border_inheritance_test")
@@ -2411,14 +2413,16 @@ mod tests {
         app.execute_border_command(BorderCommand::GlobalStyle(BorderStyle::Plain));
         assert_eq!(app.config.background.border, original_background_border);
         app.execute_border_command(BorderCommand::GlobalStyle(BorderStyle::Double));
-        assert!(app.config
-            .ui
-            .containers
-            .iter()
-            .find(|c| c.name == "system")
-            .unwrap()
-            .border
-            .is_none());
+        assert!(
+            app.config
+                .ui
+                .containers
+                .iter()
+                .find(|c| c.name == "system")
+                .unwrap()
+                .border
+                .is_none()
+        );
 
         // Per-canvas border style & background border style update only target canvas
         app.execute_border_command(BorderCommand::TargetStyle {

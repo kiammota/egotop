@@ -423,7 +423,9 @@ impl AnimationNode {
         if let Some(fps) = self.fps
             && (fps == 0 || fps > 120)
         {
-            return Err(format!("AnimationNode fps must be within 1..=120 (got {fps})"));
+            return Err(format!(
+                "AnimationNode fps must be within 1..=120 (got {fps})"
+            ));
         }
         if !self.speed.is_finite() || self.speed <= 0.0 || self.speed > 20.0 {
             return Err(format!(
@@ -1094,11 +1096,7 @@ fn justify_line_clusters(clusters: &[DisplayCluster], target_width: usize) -> Ve
         return clusters.to_vec();
     }
 
-    let words_width: usize = words
-        .iter()
-        .flat_map(|w| w.iter())
-        .map(|c| c.width)
-        .sum();
+    let words_width: usize = words.iter().flat_map(|w| w.iter()).map(|c| c.width).sum();
     if words_width >= target_width {
         return clusters.to_vec();
     }

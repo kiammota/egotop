@@ -675,7 +675,13 @@ impl BackgroundPipeline {
         let _ = lua_specs;
         layers.clear();
         let fill_color = theme_opt.map(|th| {
-            match cfg.base.color.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+            match cfg
+                .base
+                .color
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+            {
                 Some(c) => crate::ui::theme::parse_color(c, th.background),
                 None => th.background,
             }
@@ -871,7 +877,13 @@ impl BackgroundPipeline {
             return;
         }
         let fill = self.fill_color.unwrap_or_else(|| {
-            match cfg.base.color.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+            match cfg
+                .base
+                .color
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+            {
                 Some(c) => crate::ui::theme::parse_color(c, theme.background),
                 None => theme.background,
             }

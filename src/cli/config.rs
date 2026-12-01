@@ -189,7 +189,7 @@ pub fn validate_command(config_override: Option<&Path>) -> Result<i32> {
 
     if errors.is_empty() {
         println!(
-            "OK: '{}' is valid ({} warning(s)).",
+            "Configuration OK: '{}' is valid ({} warning(s)).",
             path.display(),
             warnings.len()
         );

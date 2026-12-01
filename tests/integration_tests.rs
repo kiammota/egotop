@@ -11,9 +11,8 @@ use egotop::command::{
     parse_command,
 };
 use egotop::config::{
-    Align, AnimationDefinition, AnimationPackage, BackgroundConfig, BorderStyle, Config,
-    DeclarativeAnimation, EffectKind, PackageOrigin, RegionConfig, RegionUnit, StartupMode,
-    ThemeEntry, UiConfig, ViewMode, load_from_path, load_or_create,
+    Align, BackgroundConfig, BorderStyle, Config, EffectKind, RegionConfig, RegionUnit,
+    StartupMode, ThemeEntry, UiConfig, ViewMode, load_from_path, load_or_create,
     validate_safe_asset_path,
 };
 use egotop::runtime::{
@@ -1472,10 +1471,11 @@ fn global_border_style_applies_to_all_containers_and_none_removes_all() {
     theme_none.set_border_style(BorderStyle::None);
     let layout_none = compute_dashboard_layout(area, &cfg, ViewMode::Dashboard);
     assert!(
-        layout_none
-            .containers
-            .iter()
-            .all(|c| c.config.border.as_ref().is_none_or(|border| !border.enabled)),
+        layout_none.containers.iter().all(|c| c
+            .config
+            .border
+            .as_ref()
+            .is_none_or(|border| !border.enabled)),
         "all containers must disable borders when global border_type is None"
     );
 }
@@ -2224,7 +2224,11 @@ egotop.background({ base = { type = "particles" } })
     // Simulate editor atomic write: write tmp -> rename into themes/live_jade.lua
     let tmp_file = paths.themes_dir.join(".live_jade.lua.tmp");
     let final_file = paths.themes_dir.join("live_jade.lua");
-    std::fs::write(&tmp_file, "return { name = \"live_jade\", primary = \"#22DD88\" }\n").unwrap();
+    std::fs::write(
+        &tmp_file,
+        "return { name = \"live_jade\", primary = \"#22DD88\" }\n",
+    )
+    .unwrap();
     std::fs::rename(&tmp_file, &final_file).unwrap();
 
     let mut seen_commit = None;
@@ -2292,7 +2296,7 @@ fn cli_commands_parse_and_execute_with_appropriate_exit_codes() {
     ));
     assert!(matches!(
         Cli::try_parse_from(["egotop", "doctor"]).unwrap().command,
-        Some(Commands::Doctor)
+        Some(Commands::Doctor(_))
     ));
 
     // 2. End-to-end subprocess checks against compiled binary
@@ -2322,7 +2326,7 @@ fn cli_commands_parse_and_execute_with_appropriate_exit_codes() {
         .output()
         .unwrap();
     assert!(summary_out.status.success());
-    assert!(String::from_utf8_lossy(&summary_out.stdout).contains("egotop configuration summary"));
+    assert!(String::from_utf8_lossy(&summary_out.stdout).contains("EGOTOP CONFIGURATIONS"));
 
     let show_out = Command::new(bin)
         .args(["--config", cfg_path.to_str().unwrap(), "config", "show"])
@@ -2464,7 +2468,10 @@ text = "Hello EgoTop"
         std::path::Path::new("egotop.conf"),
         non_lua_cfg.to_string(),
     );
-    assert!(reject.is_err(), "Non-Lua ApplicationConfig must be rejected");
+    assert!(
+        reject.is_err(),
+        "Non-Lua ApplicationConfig must be rejected"
+    );
     let diags = reject.err().unwrap();
     assert!(
         diags
@@ -4140,7 +4147,10 @@ fn unified_background_canvas_layers_borders_and_per_container_canvas_isolation()
     let layout = compute_dashboard_layout(area, &cfg, ViewMode::Dashboard);
     let sys_placed = layout.find_container("system").unwrap();
     assert!(sys_placed.config.border.as_ref().unwrap().enabled);
-    assert_eq!(sys_placed.config.border.as_ref().unwrap().style, Some(BorderStyle::Double));
+    assert_eq!(
+        sys_placed.config.border.as_ref().unwrap().style,
+        Some(BorderStyle::Double)
+    );
     assert!(sys_placed.inner_rect.x > sys_placed.outer_rect.x);
     let greet_placed = layout.find_container("distro").unwrap();
     assert!(!greet_placed.config.border.as_ref().unwrap().enabled);

@@ -3,8 +3,8 @@
 use egotop::animation::{AnimationCatalog, TransitionPlayer, create_effect};
 use egotop::command::CommandLineState;
 use egotop::config::schema::ViewMode;
-use egotop::config::{Config, EffectKind};
 use egotop::config::theme_loader::ThemeEntry;
+use egotop::config::{Config, EffectKind};
 use egotop::system::SystemCollector;
 use egotop::terminal::renderer::{CursorStartupState, draw_frame};
 use egotop::ui::components::ComponentAnimationStore;
@@ -31,12 +31,7 @@ fn render_system_title_row(title: &str) -> String {
     let layout = compute_dashboard_layout(area, &cfg, ViewMode::Dashboard);
     let mut collector = SystemCollector::new();
     let snapshot = collector.collect(area.width, area.height);
-    let effect = create_effect(
-        EffectKind::None,
-        area.width,
-        area.height,
-        &cfg.background,
-    );
+    let effect = create_effect(EffectKind::None, area.width, area.height, &cfg.background);
     let mut anim_store = ComponentAnimationStore::new();
     let catalog = AnimationCatalog::load();
     anim_store.update_all(0.0, &layout, &cfg, &catalog);

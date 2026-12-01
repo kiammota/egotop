@@ -159,7 +159,6 @@ impl FileWatcher {
     }
 }
 
-
 fn translate_notify_event(ev: Event) -> Vec<FileWatchEvent> {
     if ev.need_rescan() {
         return vec![FileWatchEvent {

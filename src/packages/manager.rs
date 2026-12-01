@@ -267,10 +267,8 @@ pub fn activate_configuration(
     let package_dir = paths.configs_dir.join(&record.dir_name);
     verify_installed_directory(&package_dir)?;
 
-    let mut registry = ConfigRegistry::rebuild_from_disk(
-        &paths.configs_dir,
-        Some(record.identity_hash.clone()),
-    )?;
+    let mut registry =
+        ConfigRegistry::rebuild_from_disk(&paths.configs_dir, Some(record.identity_hash.clone()))?;
     registry.active_identity = Some(record.identity_hash.clone());
     registry.save(&paths.registry_path)?;
 
@@ -528,6 +526,7 @@ pub fn diagnose_configuration(paths: &PackagePaths, target: Option<&str>) -> Doc
                 match fs::read_to_string(&config_path)
                     .map_err(|e| e.to_string())
                     .and_then(|src| load_lua_config_str(&src, "egotop.lua", Some(&resource_root)))
+                    .and_then(|b| b.config.validate().map_err(|e| e.to_string()))
                 {
                     Ok(_) => checks.push(DoctorCheck {
                         label: "Lua configuration".into(),

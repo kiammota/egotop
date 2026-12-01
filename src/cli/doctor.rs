@@ -2,19 +2,30 @@ use crate::cli::ui::CliLogger;
 use crate::packages::{DoctorStatus, PackagePaths, diagnose_configuration};
 use anyhow::Result;
 use clap::Args;
+use std::path::Path;
 
 #[derive(Debug, Args)]
 pub struct DoctorArgs {
     /// Optional installed configuration name or identity hash to diagnose
-    pub config: Option<String>,
+    #[arg(value_name = "CONFIG")]
+    pub target: Option<String>,
 }
 
-pub fn handle(args: DoctorArgs) -> Result<i32> {
+pub fn handle(args: DoctorArgs, config_override: Option<&Path>) -> Result<i32> {
     let ui = CliLogger::detect();
-    let paths = PackagePaths::default_paths();
-    let report = diagnose_configuration(&paths, args.config.as_deref());
+    let mut paths = PackagePaths::default_paths();
+    if let Some(custom) = config_override {
+        paths.original_config_path = custom.to_path_buf();
+        if let Some(parent) = custom.parent().filter(|p| !p.as_os_str().is_empty()) {
+            paths.root_dir = parent.to_path_buf();
+            paths.configs_dir = parent.join("configs");
+            paths.registry_path = parent.join("registry.toml");
+        }
+    }
+    let report = diagnose_configuration(&paths, args.target.as_deref());
 
     ui.header("EGOTOP DOCTOR");
+    ui.note("egotop doctor — installation & configuration diagnostics");
 
     for check in &report.checks {
         let line = match &check.detail {
@@ -22,9 +33,9 @@ pub fn handle(args: DoctorArgs) -> Result<i32> {
             None => check.label.clone(),
         };
         match check.status {
-            DoctorStatus::Ok => ui.step_ok(&line),
-            DoctorStatus::Warn => ui.step_warn(&line),
-            DoctorStatus::Fail => ui.step_err(&line),
+            DoctorStatus::Ok => println!("  [OK] {line}"),
+            DoctorStatus::Warn => println!("  [WARN] {line}"),
+            DoctorStatus::Fail => println!("  [FAIL] {line}"),
         }
     }
 

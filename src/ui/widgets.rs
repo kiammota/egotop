@@ -201,7 +201,9 @@ fn render_placed_container(
         }
         if !cont.canvas.is_empty() {
             cont.sync_canvas_owner();
-            let _ = cont.canvas.render(canvas_buf, local_inner, bg, anim_store, ctx);
+            let _ = cont
+                .canvas
+                .render(canvas_buf, local_inner, bg, anim_store, ctx);
         } else if cont.inline_lua.is_some() || cont.kind == ComponentKind::Canvas {
             if anim_store.canvas_overlay(&cont.name).is_none() {
                 render_animated_to_canvas(

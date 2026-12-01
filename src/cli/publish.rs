@@ -42,13 +42,14 @@ pub fn handle(args: PublishArgs, config_override: Option<&Path>) -> Result<i32> 
         return Ok(1);
     }
 
-    let mut publisher_manifest = match UserPublisherManifest::load_or_default(&paths.user_manifest_path) {
-        Ok(m) => m,
-        Err(err) => {
-            ui.step_err(&err);
-            return Ok(1);
-        }
-    };
+    let mut publisher_manifest =
+        match UserPublisherManifest::load_or_default(&paths.user_manifest_path) {
+            Ok(m) => m,
+            Err(err) => {
+                ui.step_err(&err);
+                return Ok(1);
+            }
+        };
 
     if !publisher_manifest.missing_fields().is_empty() {
         if args.non_interactive {

@@ -67,7 +67,10 @@ impl RuntimePaths {
             if dir.as_os_str().is_empty() {
                 continue;
             }
-            if !roots.iter().any(|r| dir.starts_with(r) || r.starts_with(dir)) {
+            if !roots
+                .iter()
+                .any(|r| dir.starts_with(r) || r.starts_with(dir))
+            {
                 roots.push(dir.clone());
             }
         }
@@ -208,9 +211,7 @@ impl ConfigurationRuntime {
         let mut commit = self.reload_all();
         if !commit.had_errors && commit.summary.is_empty() {
             commit.summary = "Configuration automatically reloaded".to_string();
-        } else if !commit.had_errors
-            && commit.summary == "Configuration successfully reloaded"
-        {
+        } else if !commit.had_errors && commit.summary == "Configuration successfully reloaded" {
             commit.summary = "Configuration automatically reloaded".to_string();
         }
         Some(commit)
@@ -816,10 +817,7 @@ impl ConfigurationRuntime {
         let themes_norm = fs::canonicalize(&self.paths.themes_dir)
             .unwrap_or_else(|_| self.paths.themes_dir.clone());
         if (p.starts_with(&themes_norm) || raw_path.starts_with(&self.paths.themes_dir))
-            && matches!(
-                p.extension().and_then(|e| e.to_str()),
-                Some("lua")
-            )
+            && matches!(p.extension().and_then(|e| e.to_str()), Some("lua"))
         {
             let key = p
                 .file_stem()
@@ -829,14 +827,10 @@ impl ConfigurationRuntime {
             return Some((ResourceKind::Theme, key, raw_path.to_path_buf()));
         }
 
-
         let layouts_norm = fs::canonicalize(&self.paths.layouts_dir)
             .unwrap_or_else(|_| self.paths.layouts_dir.clone());
         if (p.starts_with(&layouts_norm) || raw_path.starts_with(&self.paths.layouts_dir))
-            && matches!(
-                p.extension().and_then(|e| e.to_str()),
-                Some("lua")
-            )
+            && matches!(p.extension().and_then(|e| e.to_str()), Some("lua"))
         {
             let key = p
                 .file_stem()
@@ -848,11 +842,9 @@ impl ConfigurationRuntime {
 
         // Custom FIGlet fonts: fonts/*.flf under the config root.
         let fonts_dir = self.paths.root_dir.join("fonts");
-        let fonts_norm =
-            fs::canonicalize(&fonts_dir).unwrap_or_else(|_| fonts_dir.clone());
+        let fonts_norm = fs::canonicalize(&fonts_dir).unwrap_or_else(|_| fonts_dir.clone());
         let fonts_std = paths::fonts_path();
-        let fonts_std_norm =
-            fs::canonicalize(&fonts_std).unwrap_or_else(|_| fonts_std.clone());
+        let fonts_std_norm = fs::canonicalize(&fonts_std).unwrap_or_else(|_| fonts_std.clone());
         if (p.starts_with(&fonts_norm)
             || p.starts_with(&fonts_std_norm)
             || raw_path.starts_with(&fonts_dir)
@@ -961,10 +953,7 @@ fn collect_theme_entries(dir: &Path, out: &mut Vec<PendingChange>) {
     };
     for entry in entries.flatten() {
         let path = entry.path();
-        if matches!(
-            path.extension().and_then(|e| e.to_str()),
-            Some("lua")
-        ) {
+        if matches!(path.extension().and_then(|e| e.to_str()), Some("lua")) {
             // Skip private helpers such as themes/_util.lua
             if path
                 .file_stem()
@@ -999,4 +988,3 @@ fn collect_font_entries(dir: &Path, out: &mut Vec<PendingChange>) {
         }
     }
 }
-

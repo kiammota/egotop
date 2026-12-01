@@ -116,7 +116,10 @@ fn explicit_local_disable_wins_over_enabled_global_border() {
 
     let border = resolved_border(&config, "quiet");
     assert!(!border.enabled);
-    assert_eq!(border.style, None, "a complete local table does not inherit the global style");
+    assert_eq!(
+        border.style, None,
+        "a complete local table does not inherit the global style"
+    );
 }
 
 #[test]
@@ -137,7 +140,10 @@ fn multiple_local_overrides_are_independent_and_do_not_mutate_global_border() {
     assert_eq!(config.border.color.as_deref(), Some("#FFFFFF"));
     let double = resolved_border(&config, "double");
     assert_eq!(double.style, Some(BorderStyle::Double));
-    assert_eq!(double.color, None, "a local table replaces the global table");
+    assert_eq!(
+        double.color, None,
+        "a local table replaces the global table"
+    );
     assert_eq!(
         resolved_border(&config, "thick").style,
         Some(BorderStyle::Thick)
