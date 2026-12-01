@@ -1,3 +1,4 @@
+pub mod ascii_scene;
 pub mod backgrounds;
 pub mod easing;
 pub mod geometry;
@@ -16,6 +17,11 @@ use crate::ui::theme::Theme;
 use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
 
+pub use ascii_scene::{
+    AsciiGroundSpec, AsciiMountainSpec, AsciiParticlesSpec, AsciiSakuraTreeSpec, AsciiSkySpec,
+    DirectionalLight, Rgb as AsciiRgb, WindField, render_ascii_ground, render_ascii_mountain,
+    render_ascii_particles, render_ascii_sakura_tree, render_ascii_sky,
+};
 pub use backgrounds::{BackgroundLayerKind, BackgroundLayerSpec, BackgroundPipeline};
 pub use easing::EasingCurve;
 pub use geometry::{

@@ -139,7 +139,7 @@ fn sakura_dashboard_loads_animates_and_renders_across_terminal_sizes() {
         // Real telemetry & landscape elements are present
         assert!(dump.contains("CPU"), "expected CPU telemetry at {w}x{h}");
         assert!(dump.contains("MEM"), "expected Memory telemetry at {w}x{h}");
-        assert!(dump.contains('▀'), "expected subpixel landscape at {w}x{h}");
+        assert!(dump.contains('*') && dump.contains('#'), "expected high-density ASCII landscape at {w}x{h}");
 
         if idx == 1 {
             frame_t0 = dump;
@@ -180,4 +180,124 @@ fn sakura_dashboard_loads_animates_and_renders_across_terminal_sizes() {
     );
 
     paths::set_active_resource_root(prev_root);
+}
+
+#[test]
+fn ascii_scene_engine_renders_high_density_shaded_sakura_with_wind_and_performance() {
+    use egotop::animation::{
+        AsciiGroundSpec, AsciiMountainSpec, AsciiParticlesSpec, AsciiRgb, AsciiSakuraTreeSpec,
+        AsciiSkySpec, DirectionalLight, WindField, render_ascii_ground, render_ascii_mountain,
+        render_ascii_particles, render_ascii_sakura_tree, render_ascii_sky,
+    };
+    use egotop::lua::CanvasBuffer;
+    use std::collections::BTreeSet;
+    use std::time::Instant;
+
+    let mut buf_t0 = CanvasBuffer::new(160, 48);
+    let mut buf_t2 = CanvasBuffer::new(160, 48);
+
+    let render_frame = |buf: &mut CanvasBuffer, t: f32| {
+        buf.begin_frame();
+        buf.light = DirectionalLight::default();
+        buf.wind = WindField::default();
+        render_ascii_sky(buf, &AsciiSkySpec { time: t, ..AsciiSkySpec::default() });
+        render_ascii_mountain(
+            buf,
+            &AsciiMountainSpec {
+                seed: 1,
+                base_y: 0.72,
+                peak_u: 0.42,
+                peak_height: 0.26,
+                peak_width: 5.5,
+                snow_line: Some(0.56),
+                z: 0.4,
+                color: AsciiRgb::new(40.0, 27.0, 63.0),
+                ridge_color: AsciiRgb::new(90.0, 64.0, 120.0),
+                snow_color: AsciiRgb::new(234.0, 224.0, 240.0),
+                density: 0.72,
+            },
+        );
+        render_ascii_ground(
+            buf,
+            &AsciiGroundSpec {
+                base_y: 0.87,
+                right_rise: 0.09,
+                z: 0.9,
+                color: AsciiRgb::new(22.0, 41.0, 37.0),
+                highlight: AsciiRgb::new(57.0, 93.0, 76.0),
+                grass_density: 0.70,
+            },
+        );
+        render_ascii_sakura_tree(
+            buf,
+            &AsciiSakuraTreeSpec {
+                time: t,
+                light: buf.light,
+                wind: buf.wind,
+                ..AsciiSakuraTreeSpec::default()
+            },
+        );
+        render_ascii_particles(
+            buf,
+            &AsciiParticlesSpec {
+                time: t,
+                count: 72,
+                seed: 108,
+                palette: vec![
+                    AsciiRgb::new(255.0, 230.0, 242.0),
+                    AsciiRgb::new(247.0, 168.0, 198.0),
+                ],
+                glyphs: vec!['.', ',', '\'', '*', '+', '~'],
+                z_min: 0.55,
+                z_max: 4.6,
+                wind: buf.wind,
+            },
+        );
+    };
+
+    let started = Instant::now();
+    render_frame(&mut buf_t0, 0.0);
+    let elapsed_ms = started.elapsed().as_millis();
+    render_frame(&mut buf_t2, 2.5);
+
+    // Count non-space conventional ASCII glyphs and distinct shading characters
+    let mut non_space_count = 0usize;
+    let mut distinct_ascii = BTreeSet::new();
+    let mut diff_cells = 0usize;
+    for y in 0..48u16 {
+        for x in 0..160u16 {
+            let c0 = buf_t0.get_cell(x, y);
+            let c2 = buf_t2.get_cell(x, y);
+            if let Some(cell) = c0
+                && cell.ch != " "
+                && cell.ch.is_ascii()
+            {
+                non_space_count += 1;
+                distinct_ascii.insert(cell.ch.clone());
+            }
+            let s0 = c0.map(|c| c.ch.as_str()).unwrap_or("");
+            let s2 = c2.map(|c| c.ch.as_str()).unwrap_or("");
+            if s0 != s2 {
+                diff_cells += 1;
+            }
+        }
+    }
+
+    assert!(
+        non_space_count >= 1500,
+        "expected high-density ASCII composition (>= 1500 glyphs at 160x48), got {non_space_count}"
+    );
+    assert!(
+        distinct_ascii.len() >= 10,
+        "expected rich ASCII density & structural character variety (>= 10), got {:?}",
+        distinct_ascii
+    );
+    assert!(
+        diff_cells >= 25,
+        "expected visible coherent wind/particle animation between t=0 and t=2.5, got {diff_cells} changed cells"
+    );
+    assert!(
+        elapsed_ms < 500,
+        "single 160x48 volumetric ASCII frame took too long ({elapsed_ms} ms)"
+    );
 }
