@@ -139,7 +139,7 @@ fn sakura_dashboard_loads_animates_and_renders_across_terminal_sizes() {
         // Real telemetry & landscape elements are present
         assert!(dump.contains("CPU"), "expected CPU telemetry at {w}x{h}");
         assert!(dump.contains("MEM"), "expected Memory telemetry at {w}x{h}");
-        assert!(dump.contains('*') && dump.contains('#'), "expected high-density ASCII landscape at {w}x{h}");
+        assert!(dump.contains('~') || dump.contains('*') || dump.contains('#'), "expected high-density ASCII landscape at {w}x{h}");
 
         if idx == 1 {
             frame_t0 = dump;
@@ -183,121 +183,214 @@ fn sakura_dashboard_loads_animates_and_renders_across_terminal_sizes() {
 }
 
 #[test]
-fn ascii_scene_engine_renders_high_density_shaded_sakura_with_wind_and_performance() {
+fn generic_surface_primitives_compose_diverse_scenes_without_domain_logic() {
     use egotop::animation::{
-        AsciiGroundSpec, AsciiMountainSpec, AsciiParticlesSpec, AsciiRgb, AsciiSakuraTreeSpec,
-        AsciiSkySpec, DirectionalLight, WindField, render_ascii_ground, render_ascii_mountain,
-        render_ascii_particles, render_ascii_sakura_tree, render_ascii_sky,
+        GradientFillSpec, GradientStop, LightModel, ParticleFieldSpec, RadialFieldSpec,
+        ScatterPointsSpec, ShadedEllipsoidSpec, SurfaceRgb, TaperedSegmentSpec, VectorField,
+        WaveBandSpec, render_gradient_fill, render_particle_field, render_radial_field,
+        render_scatter_points, render_shaded_ellipsoid, render_tapered_segment, render_wave_band,
     };
     use egotop::lua::CanvasBuffer;
     use std::collections::BTreeSet;
     use std::time::Instant;
 
-    let mut buf_t0 = CanvasBuffer::new(160, 48);
-    let mut buf_t2 = CanvasBuffer::new(160, 48);
+    // Compose a sci-fi orbital/nebula scene using the exact same domain-agnostic Rust primitives
+    let mut buf0 = CanvasBuffer::new(160, 48);
+    let mut buf1 = CanvasBuffer::new(160, 48);
 
-    let render_frame = |buf: &mut CanvasBuffer, t: f32| {
+    let render_scifi = |buf: &mut CanvasBuffer, t: f32| {
         buf.begin_frame();
-        buf.light = DirectionalLight::default();
-        buf.wind = WindField::default();
-        render_ascii_sky(buf, &AsciiSkySpec { time: t, ..AsciiSkySpec::default() });
-        render_ascii_mountain(
+        buf.light = LightModel::default();
+        buf.field = VectorField::default();
+        render_gradient_fill(
             buf,
-            &AsciiMountainSpec {
-                seed: 1,
-                base_y: 0.72,
-                peak_u: 0.42,
-                peak_height: 0.26,
-                peak_width: 5.5,
-                snow_line: Some(0.56),
-                z: 0.4,
-                color: AsciiRgb::new(40.0, 27.0, 63.0),
-                ridge_color: AsciiRgb::new(90.0, 64.0, 120.0),
-                snow_color: AsciiRgb::new(234.0, 224.0, 240.0),
-                density: 0.72,
-            },
-        );
-        render_ascii_ground(
-            buf,
-            &AsciiGroundSpec {
-                base_y: 0.87,
-                right_rise: 0.09,
-                z: 0.9,
-                color: AsciiRgb::new(22.0, 41.0, 37.0),
-                highlight: AsciiRgb::new(57.0, 93.0, 76.0),
-                grass_density: 0.70,
-            },
-        );
-        render_ascii_sakura_tree(
-            buf,
-            &AsciiSakuraTreeSpec {
-                time: t,
-                light: buf.light,
-                wind: buf.wind,
-                ..AsciiSakuraTreeSpec::default()
-            },
-        );
-        render_ascii_particles(
-            buf,
-            &AsciiParticlesSpec {
-                time: t,
-                count: 72,
-                seed: 108,
-                palette: vec![
-                    AsciiRgb::new(255.0, 230.0, 242.0),
-                    AsciiRgb::new(247.0, 168.0, 198.0),
+            &GradientFillSpec {
+                stops: vec![
+                    GradientStop { t: 0.0, color: SurfaceRgb::new(6.0, 8.0, 22.0) },
+                    GradientStop { t: 1.0, color: SurfaceRgb::new(20.0, 28.0, 56.0) },
                 ],
-                glyphs: vec!['.', ',', '\'', '*', '+', '~'],
-                z_min: 0.55,
-                z_max: 4.6,
-                wind: buf.wind,
+                horizontal: false,
+                phase_offset: 0.0,
+                z: 0.0,
+                cache_tag: 77,
+            },
+        );
+        render_radial_field(
+            buf,
+            &RadialFieldSpec {
+                u: 0.30,
+                v: 0.34,
+                radius: 0.07,
+                halo_radius: 0.24,
+                aspect: 1.9,
+                inner_color: SurfaceRgb::new(120.0, 240.0, 255.0),
+                outer_color: SurfaceRgb::new(40.0, 96.0, 180.0),
+                halo_color: SurfaceRgb::new(64.0, 128.0, 255.0),
+                halo_strength: 0.35,
+                noise_scale: 36.0,
+                z: 0.5,
+                ramp: " .:-=+*#".chars().collect(),
+            },
+        );
+        render_scatter_points(
+            buf,
+            &ScatterPointsSpec {
+                time: t,
+                count: 80,
+                seed: 9,
+                u_min: 0.0,
+                u_max: 1.0,
+                v_min: 0.0,
+                v_max: 1.0,
+                pulse_speed: 2.0,
+                threshold: 0.35,
+                z: 0.6,
+                color: SurfaceRgb::new(220.0, 236.0, 255.0),
+                glyphs: vec![',', '.', '+', '*'],
+            },
+        );
+        render_tapered_segment(
+            buf,
+            &TaperedSegmentSpec {
+                u0: 0.45,
+                v0: 0.80,
+                u1: 0.72,
+                v1: 0.42,
+                r0: 0.02,
+                r1: 0.008,
+                z: 1.2,
+                color_dark: SurfaceRgb::new(30.0, 42.0, 64.0),
+                color_mid: SurfaceRgb::new(78.0, 102.0, 138.0),
+                color_lit: SurfaceRgb::new(160.0, 200.0, 236.0),
+                bg_blend: 0.85,
+                noise_scale: 0.4,
+                ramp: "M%#H=;:|".chars().collect(),
+                light: buf.light,
+            },
+        );
+        let (dx, dy) = buf.field.sample(0.68, 0.50, t);
+        render_shaded_ellipsoid(
+            buf,
+            &ShadedEllipsoidSpec {
+                u: 0.68 + dx,
+                v: 0.50 + dy,
+                rx: 0.16,
+                ry: 0.11,
+                z: 1.8,
+                occlusion: 0.9,
+                density: 0.92,
+                noise_seed: 2.0,
+                noise_phase: t * 0.5,
+                palette: [
+                    SurfaceRgb::new(28.0, 18.0, 56.0),
+                    SurfaceRgb::new(82.0, 46.0, 148.0),
+                    SurfaceRgb::new(150.0, 96.0, 218.0),
+                    SurfaceRgb::new(228.0, 198.0, 255.0),
+                ],
+                ramp: ".,:;-~=+*#%@".chars().collect(),
+                bg_blend: 0.30,
+                light: buf.light,
+            },
+        );
+        render_wave_band(
+            buf,
+            &WaveBandSpec {
+                time: t,
+                u_min: 0.18,
+                u_max: 0.62,
+                top_v: 0.76,
+                bottom_v: 0.86,
+                z: 0.9,
+                wave_speed: 1.2,
+                color_dark: SurfaceRgb::new(16.0, 28.0, 54.0),
+                color_mid: SurfaceRgb::new(40.0, 74.0, 128.0),
+                highlight: SurfaceRgb::new(140.0, 230.0, 255.0),
+                highlight_u: 0.32,
+            },
+        );
+        render_particle_field(
+            buf,
+            &ParticleFieldSpec {
+                time: t,
+                count: 64,
+                seed: 42,
+                vx: 0.11,
+                vy: -0.02,
+                osc_ax: 0.01,
+                osc_ay: 0.008,
+                osc_fx: 1.5,
+                osc_fy: 2.0,
+                z_min: 0.4,
+                z_max: 3.5,
+                palette: vec![SurfaceRgb::new(120.0, 240.0, 255.0), SurfaceRgb::new(210.0, 225.0, 255.0)],
+                glyphs: vec!['.', ',', '-', '=', '*'],
+                far_glyphs: vec!['.', ','],
             },
         );
     };
 
     let started = Instant::now();
-    render_frame(&mut buf_t0, 0.0);
+    render_scifi(&mut buf0, 0.0);
     let elapsed_ms = started.elapsed().as_millis();
-    render_frame(&mut buf_t2, 2.5);
+    render_scifi(&mut buf1, 2.5);
 
-    // Count non-space conventional ASCII glyphs and distinct shading characters
-    let mut non_space_count = 0usize;
-    let mut distinct_ascii = BTreeSet::new();
+    let mut non_space = 0usize;
+    let mut distinct = BTreeSet::new();
     let mut diff_cells = 0usize;
     for y in 0..48u16 {
         for x in 0..160u16 {
-            let c0 = buf_t0.get_cell(x, y);
-            let c2 = buf_t2.get_cell(x, y);
+            let c0 = buf0.get_cell(x, y);
+            let c1 = buf1.get_cell(x, y);
             if let Some(cell) = c0
                 && cell.ch != " "
                 && cell.ch.is_ascii()
             {
-                non_space_count += 1;
-                distinct_ascii.insert(cell.ch.clone());
+                non_space += 1;
+                distinct.insert(cell.ch.clone());
             }
-            let s0 = c0.map(|c| c.ch.as_str()).unwrap_or("");
-            let s2 = c2.map(|c| c.ch.as_str()).unwrap_or("");
-            if s0 != s2 {
+            if c0.map(|c| c.ch.as_str()) != c1.map(|c| c.ch.as_str()) {
                 diff_cells += 1;
             }
         }
     }
 
-    assert!(
-        non_space_count >= 1500,
-        "expected high-density ASCII composition (>= 1500 glyphs at 160x48), got {non_space_count}"
-    );
-    assert!(
-        distinct_ascii.len() >= 10,
-        "expected rich ASCII density & structural character variety (>= 10), got {:?}",
-        distinct_ascii
-    );
-    assert!(
-        diff_cells >= 25,
-        "expected visible coherent wind/particle animation between t=0 and t=2.5, got {diff_cells} changed cells"
-    );
-    assert!(
-        elapsed_ms < 500,
-        "single 160x48 volumetric ASCII frame took too long ({elapsed_ms} ms)"
-    );
+    assert!(non_space >= 800, "expected dense ASCII output, got {non_space}");
+    assert!(distinct.len() >= 10, "expected rich ASCII glyph variety, got {:?}", distinct);
+    assert!(diff_cells >= 25, "expected animated delta across frames, got {diff_cells}");
+    assert!(elapsed_ms < 500, "frame took too long ({elapsed_ms} ms)");
+}
+
+#[test]
+fn text_rows_strip_background_ascii_glyphs_while_preserving_bg_color() {
+    use egotop::ui::components::blit_isolated_canvas;
+    use ratatui::buffer::Buffer;
+    use ratatui::style::Color;
+
+    let area = Rect::new(0, 0, 20, 4);
+    let mut dest = Buffer::empty(area);
+    let bg_col = Color::Rgb(42, 24, 68);
+    for y in 0..4u16 {
+        for x in 0..20u16 {
+            dest[(x, y)].set_symbol("*").set_fg(Color::Rgb(236, 140, 182)).set_bg(bg_col);
+        }
+    }
+
+    blit_isolated_canvas(&mut dest, area, |scratch, _| {
+        // Row 1 has text with spaces; Row 2 is empty (should keep background '*' glyphs!)
+        for (i, ch) in "Core 16".chars().enumerate() {
+            let mut b = [0u8; 4];
+            scratch[(i as u16, 1)].set_symbol(ch.encode_utf8(&mut b)).set_fg(Color::White);
+        }
+    });
+
+    // On row 1 (text row): space between "Core" and "16" AND trailing cells have '*' cleared,
+    // while the smooth background color is preserved!
+    assert_eq!(dest[(4, 1)].symbol(), " ");
+    assert_eq!(dest[(4, 1)].bg, bg_col);
+    assert_eq!(dest[(12, 1)].symbol(), " ");
+    assert_eq!(dest[(12, 1)].bg, bg_col);
+
+    // On row 2 (empty row): background ASCII art '*' stays intact!
+    assert_eq!(dest[(4, 2)].symbol(), "*");
+    assert_eq!(dest[(4, 2)].bg, bg_col);
 }

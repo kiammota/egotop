@@ -1,7 +1,9 @@
-use crate::animation::ascii_scene::{
-    AsciiGroundSpec, AsciiMountainSpec, AsciiParticlesSpec, AsciiSakuraTreeSpec, AsciiSkySpec,
-    DirectionalLight, Rgb as AsciiRgb, WindField, render_ascii_ground, render_ascii_mountain,
-    render_ascii_particles, render_ascii_sakura_tree, render_ascii_sky,
+use crate::animation::surface::{
+    GradientFillSpec, GradientStop, HeightfieldBand, HeightfieldHarmonic, HeightfieldPeak,
+    HeightfieldSpec, LightModel, ParticleFieldSpec, RadialFieldSpec, Rgb as SurfaceRgb,
+    ScatterPointsSpec, ShadedEllipsoidSpec, TaperedSegmentSpec, VectorField, WaveBandSpec,
+    render_gradient_fill, render_heightfield, render_particle_field, render_radial_field,
+    render_scatter_points, render_shaded_ellipsoid, render_tapered_segment, render_wave_band,
 };
 use crate::ui::theme::{Theme, blend_color, parse_color};
 use mlua::{Function, Lua, Table, UserData, UserDataFields, UserDataMethods, Value};
@@ -30,8 +32,8 @@ pub struct CanvasBuffer {
     pub cell_aspect: f64,
     cells: Vec<Option<CanvasCell>>,
     zbuf: Vec<f32>,
-    pub light: DirectionalLight,
-    pub wind: WindField,
+    pub light: LightModel,
+    pub field: VectorField,
 }
 
 impl CanvasBuffer {
@@ -54,8 +56,8 @@ impl CanvasBuffer {
             cell_aspect: 0.5,
             cells: vec![None; len],
             zbuf: vec![f32::NEG_INFINITY; len],
-            light: DirectionalLight::default(),
-            wind: WindField::default(),
+            light: LightModel::default(),
+            field: VectorField::default(),
         }
     }
 
@@ -981,161 +983,296 @@ impl UserData for LuaCanvasHandle {
         methods.add_method("set_light", |_, this, opts: Table| {
             let mut buf = this.buffer.lock().unwrap();
             let mut l = buf.light;
-            if let Ok(dir) = opts.get::<Table>("dir") {
-                let dx = dir.get::<f32>(1).unwrap_or(l.dir_x);
-                let dy = dir.get::<f32>(2).unwrap_or(l.dir_y);
-                let dz = dir.get::<f32>(3).unwrap_or(l.dir_z);
-                l = DirectionalLight::new(dx, dy, dz, l.ambient, l.intensity, l.color, l.indirect_color);
+            if let Ok(dir) = opts.get::<Table>("dir").or_else(|_| opts.get::<Table>("direction")) {
+                let dx = dir.get::<f32>("x").or_else(|_| dir.get::<f32>(1)).unwrap_or(l.dir_x);
+                let dy = dir.get::<f32>("y").or_else(|_| dir.get::<f32>(2)).unwrap_or(l.dir_y);
+                let dz = dir.get::<f32>("z").or_else(|_| dir.get::<f32>(3)).unwrap_or(l.dir_z);
+                l = LightModel::new(dx, dy, dz, l.ambient, l.intensity, l.color, l.indirect_color);
             }
             if let Ok(amb) = opts.get::<f32>("ambient") {
                 l.ambient = amb.clamp(0.0, 1.0);
             }
             if let Ok(int) = opts.get::<f32>("intensity") {
-                l.intensity = int.clamp(0.1, 2.5);
+                l.intensity = int.clamp(0.0, 3.0);
             }
             if let Ok(val) = opts.get::<Value>("color")
                 && let Some(c) = parse_lua_color(&val, false)
             {
-                l.color = AsciiRgb::from_color(c);
+                l.color = SurfaceRgb::from_color(c);
             }
             if let Ok(val) = opts.get::<Value>("indirect")
                 && let Some(c) = parse_lua_color(&val, false)
             {
-                l.indirect_color = AsciiRgb::from_color(c);
+                l.indirect_color = SurfaceRgb::from_color(c);
             }
             buf.light = l;
             Ok(())
         });
-        methods.add_method("set_wind", |_, this, opts: Table| {
+        methods.add_method("set_field", |_, this, opts: Table| {
             let mut buf = this.buffer.lock().unwrap();
-            let mut w = buf.wind;
-            if let Ok(sp) = opts.get::<f32>("speed") {
-                w.speed = sp.clamp(0.0, 5.0);
+            let mut f = buf.field;
+            if let Ok(sp) = opts.get::<f32>("speed") { f.speed = sp.clamp(0.0, 10.0); }
+            if let Ok(amp) = opts.get::<f32>("amplitude").or_else(|_| opts.get::<f32>("strength")) {
+                f.amplitude = amp.clamp(0.0, 0.25);
             }
-            if let Ok(st) = opts.get::<f32>("strength") {
-                w.strength = st.clamp(0.0, 0.15);
-            }
-            if let Ok(g) = opts.get::<f32>("gust") {
-                w.gust = g.clamp(0.0, 2.0);
-            }
-            if let Ok(d) = opts.get::<f32>("direction") {
-                w.direction = d.clamp(-2.0, 2.0);
-            }
-            buf.wind = w;
+            if let Ok(freq) = opts.get::<f32>("frequency") { f.frequency = freq.clamp(0.1, 30.0); }
+            if let Ok(turb) = opts.get::<f32>("turbulence") { f.turbulence = turb.clamp(0.0, 3.0); }
+            if let Ok(bx) = opts.get::<f32>("bias_x") { f.bias_x = bx.clamp(-3.0, 3.0); }
+            if let Ok(by) = opts.get::<f32>("bias_y") { f.bias_y = by.clamp(-3.0, 3.0); }
+            buf.field = f;
             Ok(())
         });
-        methods.add_method("ascii_sky", |_, this, opts: Table| {
-            let mut spec = AsciiSkySpec::default();
-            if let Ok(t) = opts.get::<f32>("time") { spec.time = t; }
-            if let Ok(v) = opts.get::<Value>("top") && let Some(c) = parse_lua_color(&v, false) { spec.top = AsciiRgb::from_color(c); }
-            if let Ok(v) = opts.get::<Value>("mid") && let Some(c) = parse_lua_color(&v, false) { spec.mid = AsciiRgb::from_color(c); }
-            if let Ok(v) = opts.get::<Value>("horizon") && let Some(c) = parse_lua_color(&v, false) { spec.horizon = AsciiRgb::from_color(c); }
-            if let Ok(v) = opts.get::<Value>("glow") && let Some(c) = parse_lua_color(&v, false) { spec.glow = AsciiRgb::from_color(c); }
-            if let Ok(m) = opts.get::<Table>("moon") {
-                if let Ok(u) = m.get::<f32>("u") { spec.moon_u = u; }
-                if let Ok(v) = m.get::<f32>("v") { spec.moon_v = v; }
-                if let Ok(r) = m.get::<f32>("radius") { spec.moon_radius = r; }
-                if let Ok(h) = m.get::<f32>("halo") { spec.moon_halo = h; }
+        methods.add_method("sample_field", |_, this, (u, v, t): (f32, f32, f32)| {
+            let buf = this.buffer.lock().unwrap();
+            Ok(buf.field.sample(u, v, t))
+        });
+        methods.add_method("gradient_fill", |_, this, opts: Table| {
+            let mut stops = Vec::new();
+            if let Ok(tbl) = opts.get::<Table>("stops") {
+                for entry in tbl.sequence_values::<Table>().flatten() {
+                    let t = entry.get::<f32>("t").or_else(|_| entry.get::<f32>(1)).unwrap_or(0.0);
+                    let col_val = entry.get::<Value>("color").or_else(|_| entry.get::<Value>(2)).ok();
+                    if let Some(c) = col_val.and_then(|v| parse_lua_color(&v, false)) {
+                        stops.push(GradientStop { t, color: SurfaceRgb::from_color(c) });
+                    }
+                }
             }
-            if let Ok(s) = opts.get::<usize>("stars") { spec.stars = s.min(400); }
-            if let Ok(mist) = opts.get::<bool>("mist") { spec.mist = mist; }
+            let axis = opts.get::<String>("axis").unwrap_or_else(|_| "vertical".into());
+            let spec = GradientFillSpec {
+                stops,
+                horizontal: axis.eq_ignore_ascii_case("horizontal"),
+                phase_offset: opts.get::<f32>("phase").unwrap_or(0.0),
+                z: opts.get::<f32>("z").unwrap_or(0.0),
+                cache_tag: opts.get::<u64>("cache_tag").unwrap_or(1),
+            };
             let mut buf = this.buffer.lock().unwrap();
-            render_ascii_sky(&mut buf, &spec);
+            render_gradient_fill(&mut buf, &spec);
             Ok(())
         });
-        methods.add_method("ascii_mountain", |_, this, opts: Table| {
-            let spec = AsciiMountainSpec {
+        methods.add_method("radial_field", |_, this, opts: Table| {
+            let ramp_str = opts.get::<String>("ramp").unwrap_or_else(|_| " .:-=+*#".into());
+            let spec = RadialFieldSpec {
+                u: opts.get::<f32>("u").unwrap_or(0.5),
+                v: opts.get::<f32>("v").unwrap_or(0.5),
+                radius: opts.get::<f32>("radius").unwrap_or(0.05),
+                halo_radius: opts.get::<f32>("halo_radius").unwrap_or(0.20),
+                aspect: opts.get::<f32>("aspect").unwrap_or(1.9),
+                inner_color: opts.get::<Value>("inner_color").ok().and_then(|v| parse_lua_color(&v, false)).map(SurfaceRgb::from_color).unwrap_or(SurfaceRgb::new(255.0, 255.0, 255.0)),
+                outer_color: opts.get::<Value>("outer_color").ok().and_then(|v| parse_lua_color(&v, false)).map(SurfaceRgb::from_color).unwrap_or(SurfaceRgb::new(200.0, 200.0, 210.0)),
+                halo_color: opts.get::<Value>("halo_color").ok().and_then(|v| parse_lua_color(&v, false)).map(SurfaceRgb::from_color).unwrap_or(SurfaceRgb::new(220.0, 200.0, 210.0)),
+                halo_strength: opts.get::<f32>("halo_strength").unwrap_or(0.32),
+                noise_scale: opts.get::<f32>("noise_scale").unwrap_or(40.0),
+                z: opts.get::<f32>("z").unwrap_or(0.05),
+                ramp: ramp_str.chars().collect(),
+            };
+            let mut buf = this.buffer.lock().unwrap();
+            render_radial_field(&mut buf, &spec);
+            Ok(())
+        });
+        methods.add_method("scatter_points", |_, this, opts: Table| {
+            let mut glyphs = Vec::new();
+            if let Ok(tbl) = opts.get::<Table>("glyphs") {
+                for s in tbl.sequence_values::<String>().flatten() {
+                    if let Some(ch) = s.chars().next() { glyphs.push(ch); }
+                }
+            }
+            if glyphs.is_empty() { glyphs = vec![',', '.', '+', '*']; }
+            let spec = ScatterPointsSpec {
+                time: opts.get::<f32>("time").unwrap_or(0.0),
+                count: opts.get::<usize>("count").unwrap_or(40).min(500),
+                seed: opts.get::<u32>("seed").unwrap_or(7),
+                u_min: opts.get::<f32>("u_min").unwrap_or(0.0),
+                u_max: opts.get::<f32>("u_max").unwrap_or(1.0),
+                v_min: opts.get::<f32>("v_min").unwrap_or(0.0),
+                v_max: opts.get::<f32>("v_max").unwrap_or(1.0),
+                pulse_speed: opts.get::<f32>("pulse_speed").unwrap_or(1.8),
+                threshold: opts.get::<f32>("threshold").unwrap_or(0.42),
+                z: opts.get::<f32>("z").unwrap_or(0.06),
+                color: opts.get::<Value>("color").ok().and_then(|v| parse_lua_color(&v, false)).map(SurfaceRgb::from_color).unwrap_or(SurfaceRgb::new(250.0, 240.0, 248.0)),
+                glyphs,
+            };
+            let mut buf = this.buffer.lock().unwrap();
+            render_scatter_points(&mut buf, &spec);
+            Ok(())
+        });
+        methods.add_method("heightfield", |_, this, opts: Table| {
+            let mut peaks = Vec::new();
+            if let Ok(tbl) = opts.get::<Table>("peaks") {
+                for pk in tbl.sequence_values::<Table>().flatten() {
+                    peaks.push(HeightfieldPeak {
+                        u: pk.get::<f32>("u").unwrap_or(0.5),
+                        height: pk.get::<f32>("height").unwrap_or(0.2),
+                        width: pk.get::<f32>("width").unwrap_or(5.0),
+                        indent: pk.get::<f32>("indent").unwrap_or(0.0),
+                    });
+                }
+            }
+            let mut harmonics = Vec::new();
+            if let Ok(tbl) = opts.get::<Table>("harmonics") {
+                for hm in tbl.sequence_values::<Table>().flatten() {
+                    harmonics.push(HeightfieldHarmonic {
+                        amp: hm.get::<f32>("amp").unwrap_or(0.03),
+                        freq: hm.get::<f32>("freq").unwrap_or(6.0),
+                        phase: hm.get::<f32>("phase").unwrap_or(0.0),
+                    });
+                }
+            }
+            let accent_band = opts.get::<Table>("accent_band").ok().map(|b| {
+                let gstr = b.get::<String>("glyphs").unwrap_or_else(|_| ".:*".into());
+                HeightfieldBand {
+                    max_v: b.get::<f32>("max_v").unwrap_or(0.55),
+                    u_center: b.get::<f32>("u_center").unwrap_or(0.5),
+                    u_half_width: b.get::<f32>("u_half_width").unwrap_or(0.14),
+                    color: b.get::<Value>("color").ok().and_then(|v| parse_lua_color(&v, false)).map(SurfaceRgb::from_color).unwrap_or(SurfaceRgb::new(235.0, 230.0, 240.0)),
+                    glyphs: gstr.chars().collect(),
+                }
+            });
+            let ramp_str = opts.get::<String>("ramp").unwrap_or_else(|_| ".:;-~=+".into());
+            let edge_str = opts.get::<String>("edge_glyphs").unwrap_or_else(|_| "/\\_".into());
+            let ec: Vec<char> = edge_str.chars().collect();
+            let edge_glyphs = [
+                ec.first().copied().unwrap_or('/'),
+                ec.get(1).copied().unwrap_or('\\'),
+                ec.get(2).copied().unwrap_or('_'),
+            ];
+            let speck_color = opts.get::<Value>("speck_color").ok().and_then(|v| parse_lua_color(&v, false)).map(SurfaceRgb::from_color);
+            let spec = HeightfieldSpec {
                 seed: opts.get::<u32>("seed").unwrap_or(1),
-                base_y: opts.get::<f32>("base_y").unwrap_or(0.72),
-                peak_u: opts.get::<f32>("peak_u").unwrap_or(0.42),
-                peak_height: opts.get::<f32>("peak_height").unwrap_or(0.24),
-                peak_width: opts.get::<f32>("peak_width").unwrap_or(5.6),
-                snow_line: opts.get::<Option<f32>>("snow_line").unwrap_or(None),
+                base_y: opts.get::<f32>("base_y").unwrap_or(0.75),
+                peaks,
+                harmonics,
+                accent_band,
                 z: opts.get::<f32>("z").unwrap_or(0.4),
-                color: opts.get::<Value>("color").ok().and_then(|v| parse_lua_color(&v, false)).map(AsciiRgb::from_color).unwrap_or(AsciiRgb::new(40.0, 28.0, 62.0)),
-                ridge_color: opts.get::<Value>("ridge_color").ok().and_then(|v| parse_lua_color(&v, false)).map(AsciiRgb::from_color).unwrap_or(AsciiRgb::new(92.0, 62.0, 118.0)),
-                snow_color: opts.get::<Value>("snow_color").ok().and_then(|v| parse_lua_color(&v, false)).map(AsciiRgb::from_color).unwrap_or(AsciiRgb::new(236.0, 224.0, 238.0)),
-                density: opts.get::<f32>("density").unwrap_or(0.78),
+                color: opts.get::<Value>("color").ok().and_then(|v| parse_lua_color(&v, false)).map(SurfaceRgb::from_color).unwrap_or(SurfaceRgb::new(40.0, 30.0, 62.0)),
+                edge_color: opts.get::<Value>("edge_color").ok().and_then(|v| parse_lua_color(&v, false)).map(SurfaceRgb::from_color).unwrap_or(SurfaceRgb::new(92.0, 64.0, 118.0)),
+                density: opts.get::<f32>("density").unwrap_or(0.75),
+                ramp: ramp_str.chars().collect(),
+                edge_glyphs,
+                speck_color,
+                speck_u_min: opts.get::<f32>("speck_u_min").unwrap_or(0.0),
             };
             let mut buf = this.buffer.lock().unwrap();
-            render_ascii_mountain(&mut buf, &spec);
+            render_heightfield(&mut buf, &spec);
             Ok(())
         });
-        methods.add_method("ascii_ground", |_, this, opts: Table| {
-            let spec = AsciiGroundSpec {
-                base_y: opts.get::<f32>("base_y").unwrap_or(0.86),
-                right_rise: opts.get::<f32>("right_rise").unwrap_or(0.09),
-                z: opts.get::<f32>("z").unwrap_or(0.9),
-                color: opts.get::<Value>("color").ok().and_then(|v| parse_lua_color(&v, false)).map(AsciiRgb::from_color).unwrap_or(AsciiRgb::new(24.0, 42.0, 38.0)),
-                highlight: opts.get::<Value>("highlight").ok().and_then(|v| parse_lua_color(&v, false)).map(AsciiRgb::from_color).unwrap_or(AsciiRgb::new(62.0, 96.0, 78.0)),
-                grass_density: opts.get::<f32>("grass_density").unwrap_or(0.68),
-            };
+        methods.add_method("tapered_segment", |_, this, opts: Table| {
             let mut buf = this.buffer.lock().unwrap();
-            render_ascii_ground(&mut buf, &spec);
-            Ok(())
-        });
-        methods.add_method("ascii_sakura_tree", |_, this, opts: Table| {
-            let mut buf = this.buffer.lock().unwrap();
-            let mut spec = AsciiSakuraTreeSpec {
+            let ramp_str = opts.get::<String>("ramp").unwrap_or_else(|_| "M%#H=;:|".into());
+            let spec = TaperedSegmentSpec {
+                u0: opts.get::<f32>("u0").unwrap_or(0.5),
+                v0: opts.get::<f32>("v0").unwrap_or(0.9),
+                u1: opts.get::<f32>("u1").unwrap_or(0.5),
+                v1: opts.get::<f32>("v1").unwrap_or(0.5),
+                r0: opts.get::<f32>("r0").unwrap_or(0.02),
+                r1: opts.get::<f32>("r1").unwrap_or(0.01),
+                z: opts.get::<f32>("z").unwrap_or(2.0),
+                color_dark: opts.get::<Value>("color_dark").ok().and_then(|v| parse_lua_color(&v, false)).map(SurfaceRgb::from_color).unwrap_or(SurfaceRgb::new(34.0, 20.0, 28.0)),
+                color_mid: opts.get::<Value>("color_mid").ok().and_then(|v| parse_lua_color(&v, false)).map(SurfaceRgb::from_color).unwrap_or(SurfaceRgb::new(78.0, 46.0, 58.0)),
+                color_lit: opts.get::<Value>("color_lit").ok().and_then(|v| parse_lua_color(&v, false)).map(SurfaceRgb::from_color).unwrap_or(SurfaceRgb::new(138.0, 92.0, 108.0)),
+                bg_blend: opts.get::<f32>("bg_blend").unwrap_or(0.86),
+                noise_scale: opts.get::<f32>("noise_scale").unwrap_or(0.42),
+                ramp: ramp_str.chars().collect(),
                 light: buf.light,
-                wind: buf.wind,
-                ..AsciiSakuraTreeSpec::default()
             };
-            if let Ok(t) = opts.get::<f32>("time") { spec.time = t; }
-            if let Ok(u) = opts.get::<f32>("root_u") { spec.root_u = u; }
-            if let Ok(v) = opts.get::<f32>("root_v") { spec.root_v = v; }
-            if let Ok(s) = opts.get::<f32>("scale") { spec.scale = s.clamp(0.4, 2.0); }
-            if let Ok(sw) = opts.get::<f32>("sway") { spec.sway = sw.clamp(0.0, 3.0); }
-            if let Ok(z) = opts.get::<f32>("z_base") { spec.z_base = z; }
-            if let Ok(v) = opts.get::<Value>("bark_dark") && let Some(c) = parse_lua_color(&v, false) { spec.bark_dark = AsciiRgb::from_color(c); }
-            if let Ok(v) = opts.get::<Value>("bark_mid") && let Some(c) = parse_lua_color(&v, false) { spec.bark_mid = AsciiRgb::from_color(c); }
-            if let Ok(v) = opts.get::<Value>("bark_lit") && let Some(c) = parse_lua_color(&v, false) { spec.bark_lit = AsciiRgb::from_color(c); }
-            if let Ok(v) = opts.get::<Value>("blossom_shadow") && let Some(c) = parse_lua_color(&v, false) { spec.blossom_shadow = AsciiRgb::from_color(c); }
-            if let Ok(v) = opts.get::<Value>("blossom_mid") && let Some(c) = parse_lua_color(&v, false) { spec.blossom_mid = AsciiRgb::from_color(c); }
-            if let Ok(v) = opts.get::<Value>("blossom_pink") && let Some(c) = parse_lua_color(&v, false) { spec.blossom_pink = AsciiRgb::from_color(c); }
-            if let Ok(v) = opts.get::<Value>("blossom_lit") && let Some(c) = parse_lua_color(&v, false) { spec.blossom_lit = AsciiRgb::from_color(c); }
-            render_ascii_sakura_tree(&mut buf, &spec);
+            render_tapered_segment(&mut buf, &spec);
             Ok(())
         });
-        methods.add_method("ascii_particles", |_, this, opts: Table| {
+        methods.add_method("shaded_ellipsoid", |_, this, opts: Table| {
+            let mut buf = this.buffer.lock().unwrap();
+            let mut palette = [
+                SurfaceRgb::new(66.0, 28.0, 68.0),
+                SurfaceRgb::new(172.0, 74.0, 124.0),
+                SurfaceRgb::new(236.0, 140.0, 182.0),
+                SurfaceRgb::new(255.0, 230.0, 242.0),
+            ];
+            if let Ok(tbl) = opts.get::<Table>("palette") {
+                for (i, val) in tbl.sequence_values::<Value>().flatten().take(4).enumerate() {
+                    if let Some(c) = parse_lua_color(&val, false) {
+                        palette[i] = SurfaceRgb::from_color(c);
+                    }
+                }
+            }
+            let ramp_str = opts.get::<String>("ramp").unwrap_or_else(|_| ".,:;-~=+*#%@".into());
+            let spec = ShadedEllipsoidSpec {
+                u: opts.get::<f32>("u").unwrap_or(0.5),
+                v: opts.get::<f32>("v").unwrap_or(0.5),
+                rx: opts.get::<f32>("rx").unwrap_or(0.12),
+                ry: opts.get::<f32>("ry").unwrap_or(0.08),
+                z: opts.get::<f32>("z").unwrap_or(2.5),
+                occlusion: opts.get::<f32>("occlusion").unwrap_or(0.8),
+                density: opts.get::<f32>("density").unwrap_or(0.9),
+                noise_seed: opts.get::<f32>("noise_seed").unwrap_or(1.0),
+                noise_phase: opts.get::<f32>("noise_phase").unwrap_or(0.0),
+                palette,
+                ramp: ramp_str.chars().collect(),
+                bg_blend: opts.get::<f32>("bg_blend").unwrap_or(0.30),
+                light: buf.light,
+            };
+            render_shaded_ellipsoid(&mut buf, &spec);
+            Ok(())
+        });
+        methods.add_method("wave_band", |_, this, opts: Table| {
+            let mut buf = this.buffer.lock().unwrap();
+            let spec = WaveBandSpec {
+                time: opts.get::<f32>("time").unwrap_or(0.0),
+                u_min: opts.get::<f32>("u_min").unwrap_or(0.22),
+                u_max: opts.get::<f32>("u_max").unwrap_or(0.64),
+                top_v: opts.get::<f32>("top_v").unwrap_or(0.75),
+                bottom_v: opts.get::<f32>("bottom_v").unwrap_or(0.86),
+                z: opts.get::<f32>("z").unwrap_or(0.78),
+                wave_speed: opts.get::<f32>("wave_speed").unwrap_or(1.0),
+                color_dark: opts.get::<Value>("color_dark").ok().and_then(|v| parse_lua_color(&v, false)).map(SurfaceRgb::from_color).unwrap_or(SurfaceRgb::new(20.0, 28.0, 58.0)),
+                color_mid: opts.get::<Value>("color_mid").ok().and_then(|v| parse_lua_color(&v, false)).map(SurfaceRgb::from_color).unwrap_or(SurfaceRgb::new(42.0, 62.0, 104.0)),
+                highlight: opts.get::<Value>("highlight").ok().and_then(|v| parse_lua_color(&v, false)).map(SurfaceRgb::from_color).unwrap_or(SurfaceRgb::new(244.0, 198.0, 220.0)),
+                highlight_u: opts.get::<f32>("highlight_u").unwrap_or(0.35),
+            };
+            render_wave_band(&mut buf, &spec);
+            Ok(())
+        });
+        methods.add_method("particle_field", |_, this, opts: Table| {
             let mut buf = this.buffer.lock().unwrap();
             let mut palette = Vec::new();
             if let Ok(tbl) = opts.get::<Table>("palette") {
                 for val in tbl.sequence_values::<Value>().flatten() {
                     if let Some(c) = parse_lua_color(&val, false) {
-                        palette.push(AsciiRgb::from_color(c));
+                        palette.push(SurfaceRgb::from_color(c));
                     }
                 }
             }
             if palette.is_empty() {
-                palette = vec![
-                    AsciiRgb::new(255.0, 232.0, 242.0),
-                    AsciiRgb::new(247.0, 168.0, 196.0),
-                    AsciiRgb::new(224.0, 118.0, 162.0),
-                ];
+                palette = vec![SurfaceRgb::new(255.0, 255.0, 255.0)];
             }
             let mut glyphs = Vec::new();
             if let Ok(tbl) = opts.get::<Table>("glyphs") {
                 for s in tbl.sequence_values::<String>().flatten() {
-                    if let Some(ch) = s.chars().next() {
-                        glyphs.push(ch);
-                    }
+                    if let Some(ch) = s.chars().next() { glyphs.push(ch); }
                 }
             }
-            if glyphs.is_empty() {
-                glyphs = vec!['.', ',', '\'', '*', '+', '~'];
+            if glyphs.is_empty() { glyphs = vec!['.', ',', '\'', '*', '+', '~']; }
+            let mut far_glyphs = Vec::new();
+            if let Ok(tbl) = opts.get::<Table>("far_glyphs") {
+                for s in tbl.sequence_values::<String>().flatten() {
+                    if let Some(ch) = s.chars().next() { far_glyphs.push(ch); }
+                }
             }
-            let spec = AsciiParticlesSpec {
+            if far_glyphs.is_empty() { far_glyphs = vec!['.', ',']; }
+            let spec = ParticleFieldSpec {
                 time: opts.get::<f32>("time").unwrap_or(0.0),
                 count: opts.get::<usize>("count").unwrap_or(64).min(500),
                 seed: opts.get::<u32>("seed").unwrap_or(42),
-                palette,
-                glyphs,
+                vx: opts.get::<f32>("vx").unwrap_or(-0.06),
+                vy: opts.get::<f32>("vy").unwrap_or(0.05),
+                osc_ax: opts.get::<f32>("osc_ax").unwrap_or(0.018),
+                osc_ay: opts.get::<f32>("osc_ay").unwrap_or(0.008),
+                osc_fx: opts.get::<f32>("osc_fx").unwrap_or(1.4),
+                osc_fy: opts.get::<f32>("osc_fy").unwrap_or(2.1),
                 z_min: opts.get::<f32>("z_min").unwrap_or(0.5),
                 z_max: opts.get::<f32>("z_max").unwrap_or(4.5),
-                wind: buf.wind,
+                palette,
+                glyphs,
+                far_glyphs,
             };
-            render_ascii_particles(&mut buf, &spec);
+            render_particle_field(&mut buf, &spec);
             Ok(())
         });
     }

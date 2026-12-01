@@ -188,8 +188,7 @@ impl ComponentAnimationStore {
                 let allocations = cont.canvas.compute_allocations(local_area);
                 let canvas_paused = self.paused_canvases.contains(&cont.name);
                 for alloc in allocations {
-                    let Some(CanvasNode::Animation(anim_node)) =
-                        cont.canvas.nodes().get(alloc.index)
+                    let Some(CanvasNode::Animation(anim_node)) = cont.canvas.nodes().get(alloc.index)
                     else {
                         continue;
                     };
@@ -199,9 +198,7 @@ impl ComponentAnimationStore {
                     let state_key = Canvas::node_state_key(&cont.name, alloc.index);
                     let nw = alloc.rect.width.max(1);
                     let nh = alloc.rect.height.max(1);
-                    self.update_animation_node(
-                        &state_key, &cont.name, anim_node, nw, nh, dt_secs, config,
-                    );
+                    self.update_animation_node(&state_key, &cont.name, anim_node, nw, nh, dt_secs, config);
                 }
                 continue;
             }
@@ -782,10 +779,17 @@ where
     draw_fn(&mut scratch, local_area);
 
     for dy in 0..clipped.height {
+        // Validation rule: on any row inside a container that renders foreground text,
+        // strip underlying animated background glyphs (preserving only the background color)
+        // so background ASCII characters never bleed into or blur text lines.
+        let row_has_text = (0..clipped.width).any(|dx| scratch[(dx, dy)].symbol() != " ");
         for dx in 0..clipped.width {
             let src_cell = &scratch[(dx, dy)];
             if let Some(dst_cell) = dest.cell_mut((clipped.x + dx, clipped.y + dy)) {
                 if src_cell.symbol() == " " && src_cell.bg == Color::Reset {
+                    if row_has_text {
+                        dst_cell.set_symbol(" ");
+                    }
                     continue;
                 }
                 let preserved_bg = if src_cell.bg == Color::Reset {
@@ -873,7 +877,9 @@ pub fn render_animated_to_canvas(
             };
             let align = cont.align;
             let left_pad = u16::from(
-                cont.border.as_ref().is_some_and(|border| border.enabled)
+                cont.border
+                    .as_ref()
+                    .is_some_and(|border| border.enabled)
                     && align == crate::config::Align::Left,
             );
             fill_bg(buf, local, bg);
@@ -1003,6 +1009,7 @@ pub fn render_animated_to_canvas(
         _ => {}
     }
 }
+
 
 /// Renders a single `AnimationNode` strictly within its Canvas-allocated local `Rect`,
 /// reusing the existing animation engine state stored under `state_key`.

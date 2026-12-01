@@ -14,10 +14,10 @@ hash = "a38216bf327dcb1fd1228a55e734dde06551ba198c248b8845f326627fbb6fb3"
 
 [integrity]
 algorithm = "sha256"
-hash = "1ac6546bfa7b8b886dfab59f823c8200ede72fc8748afb350fe5829a5cfd5c3c"
+hash = "ad5c78415eca5f37cdd8dc170c6a54ad1ae0db869b08791ce35836679a03ec7d"
 
 [integrity.files]
-"effects/sakura_landscape.lua" = "b8d271b690f9998cd24cd2ccfd6d8fab5e11c329930013151000a9858e06c3bf"
+"effects/sakura_landscape.lua" = "5968d881af8af1fb197bc25f692c847adcdd0649a1366abe388b01f20a532bf7"
 "egotop.lua" = "d083146da84c69c62d506412a96789aca6be136ad98944ef21033a6e24bc029e"
 "panels/arch_identity.lua" = "0541c39506c351faf739b90728cb655fc8c351a2c4e9019e7bf465eafcd1b45f"
 "panels/live_telemetry.lua" = "93b511287a2d063bfe1e7aff06dd5b9ff161d24b174f9597fd98f94a4864ef22"

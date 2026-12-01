@@ -51,43 +51,117 @@ See [Canvas and Nodes](canvas.md), [Effects](effects.md), [Input and commands](i
 
 ---
 
-## High-Density Volumetric ASCII Scene Engine
+---
 
-Egotop's Rust animation engine provides high-level, Z-buffered, truecolor ASCII scene primitives on `CanvasHandle` so Lua configurations can compose richly shaded, organic animated landscapes without manually coding per-pixel math or lighting loops.
+## Domain-Agnostic Surface, Lighting, Field & Particle Primitives
 
-### Core Concepts
+Egotop's Rust animation engine is strictly **domain-agnostic**. It knows how to compute 3D lighting, evaluate vector fields, rasterize gradients, shade geometric primitives, and composite Z-buffered ASCII cells — it has **zero built-in knowledge** of trees, mountains, skies, wind, oceans, or any specific artistic subject.
 
-- **3D Directional Lighting & Occlusion (`canvas:set_light`)**: Evaluates diffuse 3D surface normals, ambient light, indirect sky bounce, and inter-cluster ambient occlusion to shade every ASCII character and select its density glyph.
-- **Continuous Wind Field (`canvas:set_wind`)**: Drives coherent horizontal/vertical sway across tree trunks, branches, blossom canopy clusters, and drifting particles simultaneously.
-- **Purposeful ASCII Density Ramps**: Uses conventional ASCII characters mapped by depth, luminance, and structure (`. , : ; - ~ = + * # % @` for foliage and sky, `/ \ | _ ( ) : ; = # % M H` for bark and ridges).
-- **Z-Buffer Occlusion & Layer Composition**: Every primitive accepts explicit `z` depth values so distant mountains sit behind the tree, boughs peek through foliage clusters, and drifting petals pass both behind and in front of the canopy.
-- **Static Backdrop Cache**: `canvas:ascii_sky` caches the computed sky gradient grid per terminal size and quantized lighting phase, avoiding redundant per-frame recomputation.
+All artistic interpretation and scene composition belong entirely to Lua.
 
-### Lua API Reference
+### Generic Canvas Primitives (`CanvasHandle`)
 
-- `canvas:set_light({ dir = {x, y, z}, ambient = 0.26, intensity = 1.0, color = "#FFE8D8", indirect = "#9A5286" })`
-- `canvas:set_wind({ speed = 0.95, strength = 0.014, gust = 0.48, direction = -1.0 })`
-- `canvas:ascii_sky({ time = t, top = "#0D0B1F", mid = "#2A1844", horizon = "#7E3C66", glow = "#C97E96", moon = { u = 0.16, v = 0.18, radius = 0.044, halo = 0.22 }, stars = 54, mist = true })`
-- `canvas:ascii_mountain({ seed = 1, base_y = 0.72, peak_u = 0.42, peak_height = 0.26, peak_width = 5.5, snow_line = 0.56, z = 0.40, color = "#281B3F", ridge_color = "#5A4078", snow_color = "#EAE0F0", density = 0.72 })`
-- `canvas:ascii_ground({ base_y = 0.87, right_rise = 0.09, z = 0.90, color = "#162925", highlight = "#395D4C", grass_density = 0.70 })`
-- `canvas:ascii_sakura_tree({ time = t, root_u = 0.85, root_v = 0.98, scale = 1.0, sway = 1.0, z_base = 2.0, bark_dark = "#1F111A", bark_mid = "#4E2D3A", bark_lit = "#8C5B6C", blossom_shadow = "#421B46", blossom_mid = "#B24A80", blossom_pink = "#EC8CB6", blossom_lit = "#FFE6F2" })`
-- `canvas:ascii_particles({ time = t, count = 72, seed = 108, palette = { "#FFE6F2", "#F7A8C6", "#E078A6" }, glyphs = { ".", ",", "'", "*", "+", "~" }, z_min = 0.55, z_max = 4.60 })`
+| Method | Computational Purpose |
+| :--- | :--- |
+| `canvas:set_light({ direction = {x,y,z}, ambient, intensity, color, indirect })` | Configures the active 3D directional + ambient + indirect lighting model. |
+| `canvas:set_field({ speed, amplitude, frequency, turbulence, bias_x, bias_y })` | Configures a continuous 2D spatio-temporal harmonic vector field. |
+| `canvas:sample_field(u, v, t)` | Returns `(dx, dy)` displacement from the active vector field at `(u, v, t)`. |
+| `canvas:gradient_fill({ axis, phase, z, cache_tag, stops = { {t, color}, ... } })` | Rasterizes a cached multi-stop truecolor gradient across the canvas. |
+| `canvas:radial_field({ u, v, radius, halo_radius, aspect, inner_color, outer_color, halo_color, halo_strength, noise_scale, z, ramp })` | Renders a 2D radial intensity/falloff field with optional ASCII density ramp. |
+| `canvas:scatter_points({ time, count, seed, u_min, u_max, v_min, v_max, pulse_speed, threshold, z, color, glyphs })` | Deterministic seeded point distribution with phase-modulated intensity. |
+| `canvas:heightfield({ seed, base_y, z, color, edge_color, density, ramp, edge_glyphs, peaks, harmonics, accent_band })` | Filled 1D contour surface with slope-aware edge glyphs and textured body. |
+| `canvas:tapered_segment({ u0, v0, u1, v1, r0, r1, z, color_dark, color_mid, color_lit, bg_blend, noise_scale, ramp })` | 3D cylindrical-normal-shaded tapered capsule segment using active `LightModel`. |
+| `canvas:shaded_ellipsoid({ u, v, rx, ry, z, occlusion, density, noise_seed, noise_phase, palette, ramp, bg_blend })` | 3D normal-shaded volumetric ellipsoid with noise boundary and ambient occlusion. |
+| `canvas:wave_band({ time, u_min, u_max, top_v, bottom_v, z, wave_speed, color_dark, color_mid, highlight, highlight_u })` | Tapered horizontal wave-modulated surface with specular highlight column. |
+| `canvas:particle_field({ time, count, seed, vx, vy, osc_ax, osc_ay, osc_fx, osc_fy, z_min, z_max, palette, glyphs, far_glyphs })` | Deterministic multi-depth parallax particle distribution with Z-occlusion. |
 
-### Complete Example (`effects/sakura_landscape.lua`)
+### Examples (Composing Concepts Purely in Lua)
 
+#### 1. Building a Branching Structure from Tapered Segments
+```lua
+local segs = {
+    { u0 = 0.80, v0 = 0.96, u1 = 0.78, v1 = 0.62, r0 = 0.025, r1 = 0.015, z = 2.2 },
+    { u0 = 0.78, v0 = 0.62, u1 = 0.64, v1 = 0.45, r0 = 0.012, r1 = 0.005, z = 2.4 },
+}
+for _, s in ipairs(segs) do
+    canvas:tapered_segment({
+        u0 = s.u0, v0 = s.v0, u1 = s.u1, v1 = s.v1,
+        r0 = s.r0, r1 = s.r1, z = s.z,
+        color_dark = "#1F111A", color_mid = "#4E2D3A", color_lit = "#8C5B6C",
+        ramp = "M%#H=;:|",
+    })
+end
+```
+
+#### 2. Creating a Moving Vector Field and Applying It Selectively
+```lua
+canvas:set_field({ speed = 1.0, amplitude = 0.015, frequency = 3.5, turbulence = 0.4, bias_x = -0.3 })
+local dx, dy = canvas:sample_field(0.75, 0.40, ctx.time)
+canvas:shaded_ellipsoid({ u = 0.75 + dx, v = 0.40 + dy * 0.5, rx = 0.12, ry = 0.08, z = 2.8 })
+```
+
+#### 3. Constructing a Layered Backdrop from Gradients, Heightfields & Wave Bands
+```lua
+canvas:gradient_fill({
+    axis = "vertical", z = 0.0, cache_tag = 1,
+    stops = { { t = 0.0, color = "#0D0B1F" }, { t = 0.6, color = "#6C3460" }, { t = 1.0, color = "#C87E96" } },
+})
+canvas:heightfield({
+    seed = 1, base_y = 0.74, z = 0.4, color = "#281B3F", edge_color = "#5A4078",
+    peaks = { { u = 0.42, height = 0.24, width = 5.5, indent = 0.01 } },
+})
+canvas:wave_band({ time = ctx.time, u_min = 0.22, u_max = 0.62, top_v = 0.76, bottom_v = 0.86, z = 0.75 })
+```
+
+#### 4. Creating Multi-Depth Particles with Custom Motion
+```lua
+canvas:particle_field({
+    time = ctx.time, count = 64, seed = 42,
+    vx = -0.07, vy = 0.04, osc_ax = 0.018, osc_ay = 0.008,
+    z_min = 0.5, z_max = 4.5,
+    palette = { "#FFE6F2", "#F7A8C6", "#D974A2" },
+    glyphs = { ".", ",", "'", "*", "+" },
+})
+```
+
+#### 5. Volumetric ASCII Shading with Generic Directional Lighting
+```lua
+canvas:set_light({
+    direction = { x = -0.7, y = -0.55, z = 0.45 },
+    ambient = 0.25, intensity = 1.05, color = "#FFE8D8",
+})
+canvas:shaded_ellipsoid({
+    u = 0.5, v = 0.45, rx = 0.15, ry = 0.10, z = 2.0,
+    occlusion = 0.9, density = 0.92,
+    palette = { "#3B1B40", "#9E4278", "#E684B0", "#FFE6F2" },
+    ramp = ".,:;-~=+*#%@",
+})
+```
+
+#### 6. Composing an Independent Sci-Fi Nebula & Orbital Scene (Zero Domain Bias)
 ```lua
 local M = {}
-
 function M.render(canvas, ctx)
     local t = ctx.time
-    canvas:set_light({ dir = { -0.72, -0.58, 0.44 }, ambient = 0.26, intensity = 1.0 })
-    canvas:set_wind({ speed = 0.95, strength = 0.014, gust = 0.48, direction = -1.0 })
-    canvas:ascii_sky({ time = t, stars = 54, mist = true })
-    canvas:ascii_mountain({ seed = 1, base_y = 0.72, peak_u = 0.42, peak_height = 0.26, snow_line = 0.56, z = 0.40 })
-    canvas:ascii_ground({ base_y = 0.87, right_rise = 0.09, z = 0.90 })
-    canvas:ascii_sakura_tree({ time = t, root_u = 0.85, root_v = 0.98, z_base = 2.0 })
-    canvas:ascii_particles({ time = t, count = 72, seed = 108, z_min = 0.55, z_max = 4.60 })
+    canvas:set_light({ direction = { x = 0.6, y = -0.5, z = 0.6 }, ambient = 0.20, intensity = 1.1 })
+    canvas:gradient_fill({
+        axis = "vertical", z = 0.0, cache_tag = 77,
+        stops = { { t = 0.0, color = "#050714" }, { t = 1.0, color = "#101830" } },
+    })
+    canvas:scatter_points({ time = t, count = 90, seed = 9, color = "#D8E8FF", glyphs = { ".", "+", "*" } })
+    canvas:radial_field({
+        u = 0.32, v = 0.35, radius = 0.08, halo_radius = 0.28,
+        inner_color = "#70F0FF", outer_color = "#2458A8", halo_color = "#4080FF", z = 1.0,
+    })
+    canvas:shaded_ellipsoid({
+        u = 0.68, v = 0.52, rx = 0.18, ry = 0.11, z = 1.5,
+        palette = { "#1A1038", "#482480", "#8A46C8", "#D8A8FF" },
+        noise_phase = t * 0.3,
+    })
+    canvas:particle_field({
+        time = t, count = 50, seed = 3, vx = 0.14, vy = -0.02,
+        palette = { "#70F0FF", "#B8D8FF" }, glyphs = { ".", "-", "=" },
+    })
 end
-
 return M
 ```
