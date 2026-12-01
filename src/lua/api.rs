@@ -109,6 +109,19 @@ pub fn register_egotop_api(lua: &Lua, state: Arc<Mutex<LuaConfigBundle>>) -> mlu
         )?;
     }
 
+    // egotop.intro({ enabled = true, script = "...", duration_ms = 2400, skippable = true })
+    {
+        let st = Arc::clone(&state);
+        egotop.set(
+            "intro",
+            lua.create_function(move |_, tbl: Table| {
+                let mut bundle = st.lock().unwrap();
+                apply_intro_config(&tbl, &mut bundle)?;
+                Ok(())
+            })?,
+        )?;
+    }
+
     // egotop.wait({ ... })
     {
         let st = Arc::clone(&state);
@@ -116,7 +129,7 @@ pub fn register_egotop_api(lua: &Lua, state: Arc<Mutex<LuaConfigBundle>>) -> mlu
             "wait",
             lua.create_function(move |_, tbl: Table| {
                 let mut bundle = st.lock().unwrap();
-                apply_wait_config(&tbl, &mut bundle);
+                apply_wait_config(&tbl, &mut bundle)?;
                 Ok(())
             })?,
         )?;
@@ -130,6 +143,43 @@ pub fn register_egotop_api(lua: &Lua, state: Arc<Mutex<LuaConfigBundle>>) -> mlu
             lua.create_function(move |lua, tbl: Table| {
                 let resolved = resolve_theme_table(lua, &tbl)?;
                 let mut bundle = st.lock().unwrap();
+                validate_allowed_keys(
+                    "egotop.theme()",
+                    &resolved,
+                    &[
+                        "name",
+                        "background_transparent",
+                        "background",
+                        "panel_background",
+                        "primary",
+                        "secondary",
+                        "accent",
+                        "text",
+                        "muted",
+                        "border",
+                        "danger",
+                        "error",
+                        "warning",
+                        "success",
+                        "info",
+                        "border_type",
+                        "borders",
+                    ],
+                )?;
+                if let Ok(btbl) = resolved.get::<Table>("borders") {
+                    validate_allowed_keys(
+                        "egotop.theme().borders",
+                        &btbl,
+                        &[
+                            "top_left",
+                            "top_right",
+                            "bottom_left",
+                            "bottom_right",
+                            "horizontal",
+                            "vertical",
+                        ],
+                    )?;
+                }
                 apply_theme_table(&resolved, &mut bundle.theme_config);
                 bundle.config.theme = bundle.theme_config.clone();
                 Ok(())
@@ -144,7 +194,7 @@ pub fn register_egotop_api(lua: &Lua, state: Arc<Mutex<LuaConfigBundle>>) -> mlu
             "background",
             lua.create_function(move |_, tbl: Table| {
                 let mut bundle = st.lock().unwrap();
-                apply_background_config(&tbl, &mut bundle);
+                apply_background_config(&tbl, &mut bundle)?;
                 Ok(())
             })?,
         )?;
@@ -157,7 +207,7 @@ pub fn register_egotop_api(lua: &Lua, state: Arc<Mutex<LuaConfigBundle>>) -> mlu
             "header",
             lua.create_function(move |_, tbl: Table| {
                 let mut bundle = st.lock().unwrap();
-                apply_header_config(&tbl, &mut bundle);
+                apply_header_config(&tbl, &mut bundle)?;
                 Ok(())
             })?,
         )?;
@@ -170,7 +220,7 @@ pub fn register_egotop_api(lua: &Lua, state: Arc<Mutex<LuaConfigBundle>>) -> mlu
             "footer",
             lua.create_function(move |_, tbl: Table| {
                 let mut bundle = st.lock().unwrap();
-                apply_footer_config(&tbl, &mut bundle);
+                apply_footer_config(&tbl, &mut bundle)?;
                 Ok(())
             })?,
         )?;
@@ -188,6 +238,11 @@ pub fn register_egotop_api(lua: &Lua, state: Arc<Mutex<LuaConfigBundle>>) -> mlu
                             .to_string(),
                     ));
                 }
+                validate_allowed_keys(
+                    "egotop.layout()",
+                    &tbl,
+                    &["padding", "gap", "min_container_width", "cell_aspect", "containers"],
+                )?;
                 let mut ui = crate::config::UiConfig {
                     padding: tbl.get::<u16>("padding").unwrap_or(1),
                     gap: tbl.get::<u16>("gap").unwrap_or(1),
@@ -531,6 +586,51 @@ pub fn register_egotop_api(lua: &Lua, state: Arc<Mutex<LuaConfigBundle>>) -> mlu
             {
                 validate_container_content_value(&content_val)?;
             }
+            validate_allowed_keys("egotop.container()", &tbl, &[
+        "id",
+        "name",
+        "description",
+        "visible",
+        "region",
+        "order",
+        "row",
+        "width",
+        "height",
+        "min_width",
+        "max_width",
+        "min_height",
+        "max_height",
+        "padding",
+        "transparent",
+        "align",
+        "border",
+        "color",
+        "background",
+        "gradient",
+        "opacity",
+        "font",
+        "graph_style",
+        "effects",
+        "category",
+        "kind",
+        "type",
+        "title",
+        "text",
+        "preset",
+        "script",
+        "metric",
+        "separator_char",
+        "frames",
+        "fields",
+        "layout",
+        "content",
+        "animation",
+        "init",
+        "update",
+        "render",
+        "on_render",
+        "resize",
+    ])?;
             tbl.set("__egotop_container", true)?;
             Ok(tbl)
         })?,
@@ -561,6 +661,11 @@ fn parse_mosaic_node(
             id: id.to_string_lossy().to_string(),
         }),
         Value::Table(tbl) => {
+            validate_allowed_keys(
+                "egotop.mosaic()",
+                &tbl,
+                &["__egotop_mosaic", "id", "direction", "default_direction", "split", "ratio", "default_ratio", "children", "padding", "gap", "min_container_width", "cell_aspect"],
+            )?;
             if let Ok(id) = tbl.get::<String>("id") {
                 return Ok(MosaicNode::Leaf { id });
             }
@@ -659,7 +764,116 @@ fn build_mosaic_chain(
     Ok(split)
 }
 
+
+/// Strictly validates that every string key in a Lua options table belongs to `allowed`.
+/// Rejects unknown or misspelled fields immediately with a clear, actionable error message.
+pub fn validate_allowed_keys(context: &str, tbl: &Table, allowed: &[&str]) -> mlua::Result<()> {
+    let mut unknown = Vec::new();
+    for pair in tbl.pairs::<Value, Value>() {
+        let (k, _) = pair?;
+        if let Value::String(s) = k {
+            let key = s.to_str()?.to_string();
+            if key == "__egotop_container" {
+                continue;
+            }
+            if !allowed.iter().any(|a| *a == key) {
+                unknown.push(key);
+            }
+        }
+    }
+    if !unknown.is_empty() {
+        unknown.sort();
+        return Err(mlua::Error::RuntimeError(format!(
+            "Unknown field(s) {} in {context}. Valid fields: {}",
+            unknown
+                .iter()
+                .map(|k| format!("'{k}'"))
+                .collect::<Vec<_>>()
+                .join(", "),
+            allowed.join(", ")
+        )));
+    }
+    Ok(())
+}
+
+fn apply_intro_config(tbl: &Table, bundle: &mut LuaConfigBundle) -> mlua::Result<()> {
+    validate_allowed_keys(
+        "egotop.intro()",
+        tbl,
+        &["enabled", "script", "duration_ms", "duration", "skippable"],
+    )?;
+    let intro = &mut bundle.config.intro;
+    intro.enabled = tbl
+        .get::<Option<bool>>("enabled")?
+        .unwrap_or(true);
+    if tbl.contains_key("script")? {
+        match tbl.get::<Value>("script")? {
+            Value::String(s) => {
+                let raw = s.to_str()?.trim().to_string();
+                if raw.is_empty() {
+                    return Err(mlua::Error::RuntimeError(
+                        "egotop.intro().script cannot be empty".into(),
+                    ));
+                }
+                intro.script = Some(raw);
+            }
+            Value::Nil => intro.script = None,
+            other => {
+                return Err(mlua::Error::RuntimeError(format!(
+                    "egotop.intro().script must be a string, got {}",
+                    other.type_name()
+                )));
+            }
+        }
+    }
+    if let Ok(ms) = tbl.get::<u64>("duration_ms") {
+        intro.duration_ms = ms.clamp(100, 30_000);
+    } else if let Ok(secs) = tbl.get::<f64>("duration") {
+        if !secs.is_finite() || secs <= 0.0 {
+            return Err(mlua::Error::RuntimeError(
+                "egotop.intro().duration must be a positive number of seconds".into(),
+            ));
+        }
+        intro.duration_ms = ((secs * 1000.0).round() as u64).clamp(100, 30_000);
+    }
+    if let Some(skip) = tbl.get::<Option<bool>>("skippable")? {
+        intro.skippable = skip;
+    }
+    if intro.enabled && intro.script.is_none() {
+        return Err(mlua::Error::RuntimeError(
+            "egotop.intro() requires 'script' when enabled = true".into(),
+        ));
+    }
+    Ok(())
+}
+
 fn apply_general_config(tbl: &Table, bundle: &mut LuaConfigBundle) -> mlua::Result<()> {
+    validate_allowed_keys(
+        "egotop.config()",
+        tbl,
+        &[
+            "name",
+            "greeting",
+            "user_override",
+            "message",
+            "refresh_rate_ms",
+            "refresh_rate",
+            "fps",
+            "animation_fps",
+            "time_format",
+            "date_format",
+            "hide_unavailable",
+            "default_page",
+            "view_mode",
+            "startup_animation",
+            "startup_duration_ms",
+            "font",
+            "ascii_fallback",
+            "use_nerd_fonts",
+            "marquee_speed",
+            "border",
+        ],
+    )?;
     let g = &mut bundle.config.general;
     if let Ok(v) = tbl.get::<String>("name") {
         g.name = v;
@@ -737,7 +951,12 @@ fn apply_general_config(tbl: &Table, bundle: &mut LuaConfigBundle) -> mlua::Resu
     Ok(())
 }
 
-fn apply_wait_config(tbl: &Table, bundle: &mut LuaConfigBundle) {
+fn apply_wait_config(tbl: &Table, bundle: &mut LuaConfigBundle) -> mlua::Result<()> {
+    validate_allowed_keys(
+        "egotop.wait()",
+        tbl,
+        &["enabled", "message", "trigger", "animation", "cursor"],
+    )?;
     let enabled = tbl
         .get::<Option<bool>>("enabled")
         .ok()
@@ -773,10 +992,16 @@ fn apply_wait_config(tbl: &Table, bundle: &mut LuaConfigBundle) {
         if let Some(blink) = cursor_tbl.get::<Option<bool>>("blink").ok().flatten() {
             bundle.config.startup.cursor.blink = blink;
         }
+        validate_allowed_keys(
+            "egotop.wait().cursor",
+            &cursor_tbl,
+            &["enabled", "character", "color", "blink", "blink_interval_ms"],
+        )?;
         if let Ok(ms) = cursor_tbl.get::<u64>("blink_interval_ms") {
             bundle.config.startup.cursor.blink_interval = ms.max(50);
         }
     }
+    Ok(())
 }
 
 fn resolve_theme_table(lua: &Lua, tbl: &Table) -> mlua::Result<Table> {
@@ -921,9 +1146,14 @@ fn parse_lua_effect_entry(val: Value) -> Option<crate::lua::LuaEffectSpec> {
     }
 }
 
-fn apply_background_config(tbl: &Table, bundle: &mut LuaConfigBundle) {
+fn apply_background_config(tbl: &Table, bundle: &mut LuaConfigBundle) -> mlua::Result<()> {
+    validate_allowed_keys(
+        "egotop.background()",
+        tbl,
+        &["enabled", "color", "opacity", "gradient", "effect", "effects"],
+    )?;
     let bg = &mut bundle.config.background;
-    bg.enabled = true;
+    bg.enabled = tbl.get::<Option<bool>>("enabled").ok().flatten().unwrap_or(true);
     bg.effect = crate::config::EffectKind::None;
     bg.preset = None;
     bg.layers.clear();
@@ -983,11 +1213,26 @@ fn apply_background_config(tbl: &Table, bundle: &mut LuaConfigBundle) {
             }
         }
     }
+    Ok(())
 }
 
 
 
-fn apply_header_config(tbl: &Table, bundle: &mut LuaConfigBundle) {
+fn apply_header_config(tbl: &Table, bundle: &mut LuaConfigBundle) -> mlua::Result<()> {
+    validate_allowed_keys(
+        "egotop.header()",
+        tbl,
+        &[
+            "enabled",
+            "show_clock",
+            "show_date",
+            "show_indicators",
+            "show_fps",
+            "format",
+            "color",
+            "align",
+        ],
+    )?;
     let h = &mut bundle.config.header;
     if let Some(v) = tbl.get::<Option<bool>>("enabled").ok().flatten() {
         h.enabled = v;
@@ -1017,9 +1262,15 @@ fn apply_header_config(tbl: &Table, bundle: &mut LuaConfigBundle) {
     if let Ok(v) = tbl.get::<String>("align") {
         h.align = parse_align(&v);
     }
+    Ok(())
 }
 
-fn apply_footer_config(tbl: &Table, bundle: &mut LuaConfigBundle) {
+fn apply_footer_config(tbl: &Table, bundle: &mut LuaConfigBundle) -> mlua::Result<()> {
+    validate_allowed_keys(
+        "egotop.footer()",
+        tbl,
+        &["enabled", "text", "icon", "color", "align", "animation", "fps"],
+    )?;
     let f = &mut bundle.config.footer;
     if let Some(v) = tbl.get::<Option<bool>>("enabled").ok().flatten() {
         f.enabled = v;
@@ -1048,6 +1299,7 @@ fn apply_footer_config(tbl: &Table, bundle: &mut LuaConfigBundle) {
     if let Ok(v) = tbl.get::<u32>("fps") {
         f.fps = v.clamp(1, 60);
     }
+    Ok(())
 }
 
 fn parse_size(val: Value) -> ContainerSize {
@@ -1121,6 +1373,7 @@ fn parse_gradient_table(tbl: &Table) -> Option<ContainerGradient> {
 }
 
 fn parse_border_table(tbl: &Table) -> mlua::Result<ContainerBorderConfig> {
+    validate_allowed_keys("border", tbl, &["enabled", "style", "color", "title"])?;
     let enabled = tbl
         .get::<Option<bool>>("enabled")?
         .unwrap_or(true);
@@ -1195,6 +1448,51 @@ fn parse_container_table(tbl: &Table, index: usize) -> mlua::Result<ContainerCon
         ));
     }
 
+    validate_allowed_keys("egotop.container()", tbl, &[
+        "id",
+        "name",
+        "description",
+        "visible",
+        "region",
+        "order",
+        "row",
+        "width",
+        "height",
+        "min_width",
+        "max_width",
+        "min_height",
+        "max_height",
+        "padding",
+        "transparent",
+        "align",
+        "border",
+        "color",
+        "background",
+        "gradient",
+        "opacity",
+        "font",
+        "graph_style",
+        "effects",
+        "category",
+        "kind",
+        "type",
+        "title",
+        "text",
+        "preset",
+        "script",
+        "metric",
+        "separator_char",
+        "frames",
+        "fields",
+        "layout",
+        "content",
+        "animation",
+        "init",
+        "update",
+        "render",
+        "on_render",
+        "resize",
+    ])?;
     let mut c = ContainerConfig::default();
     c.name = tbl
         .get::<String>("id")
@@ -1463,6 +1761,11 @@ fn parse_color_style_value(val: Value, field_name: &str) -> mlua::Result<ColorSt
 }
 
 fn parse_node_layout_table(tbl: &Table) -> mlua::Result<NodeLayout> {
+    validate_allowed_keys(
+        "node.layout",
+        tbl,
+        &["weight", "min_size", "max_size", "align", "alignment"],
+    )?;
     let mut layout = NodeLayout::default();
     match tbl.get::<Value>("weight")? {
         Value::Nil => {}
@@ -1519,6 +1822,7 @@ fn parse_node_layout_table(tbl: &Table) -> mlua::Result<NodeLayout> {
 }
 
 fn parse_canvas_layout_table(tbl: &Table) -> mlua::Result<CanvasLayoutConfig> {
+    validate_allowed_keys("container.layout", tbl, &["direction", "gap"])?;
     let mut cfg = CanvasLayoutConfig::default();
     match tbl.get::<Value>("direction")? {
         Value::Nil => {}
@@ -1555,6 +1859,11 @@ fn parse_text_node_table(tbl: &Table) -> mlua::Result<TextNode> {
             )));
         }
     }
+    validate_allowed_keys(
+        "egotop.text()",
+        tbl,
+        &["content", "alignment", "align", "wrap", "foreground", "background", "layout"],
+    )?;
     let mut node = TextNode::default();
     match tbl.get::<Value>("content")? {
         Value::Nil => {}
@@ -1623,6 +1932,27 @@ fn parse_animation_node_table(tbl: &Table) -> mlua::Result<AnimationNode> {
             )));
         }
     }
+    validate_allowed_keys(
+        "egotop.animation()",
+        tbl,
+        &[
+            "type",
+            "kind",
+            "script",
+            "style",
+            "text",
+            "frames",
+            "fps",
+            "speed",
+            "density",
+            "loop_anim",
+            "loop",
+            "color",
+            "alignment",
+            "align",
+            "layout",
+        ],
+    )?;
     let mut node = AnimationNode::default();
     let script_opt = match tbl.get::<Value>("script")? {
         Value::Nil => None,

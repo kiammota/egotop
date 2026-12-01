@@ -161,6 +161,23 @@ impl LuaAnimationRuntime {
         rt
     }
 
+    /// Starts a dedicated startup intro animation with an explicit predefined duration.
+    pub fn start_intro(
+        script: &str,
+        screen_w: u16,
+        screen_h: u16,
+        target_fps: u32,
+        duration_ms: u64,
+        theme: Theme,
+    ) -> Self {
+        let mut rt = Self::start_with_theme(script, screen_w, screen_h, target_fps, theme);
+        rt.is_intro = true;
+        if duration_ms > 0 {
+            *rt.shared.duration_limit_ms.lock().unwrap() = Some(duration_ms as f32);
+        }
+        rt
+    }
+
     pub fn layer(&self) -> AnimationLayer {
         *self.shared.layer.lock().unwrap()
     }
@@ -262,7 +279,7 @@ impl LuaAnimationRuntime {
             }
         };
 
-        let normalized = name.trim().to_ascii_lowercase().replace('-', "_");
+        let normalized = name.trim().trim_start_matches("animations.").to_ascii_lowercase().replace('-', "_");
         let custom_path = paths::animations_path().join(format!("{normalized}.lua"));
         let res: mlua::Result<()> = (|| {
             let mod_tbl: Value = if custom_path.exists() {
@@ -587,6 +604,13 @@ impl LuaAnimationRuntime {
             "lod",
             ((cw as f64 * ch as f64 / 2400.0).sqrt()).clamp(0.0, 1.0),
         );
+        if let Some(limit_ms) = *self.shared.duration_limit_ms.lock().unwrap() {
+            let dur_s = (limit_ms / 1000.0).max(0.001);
+            let prog = (self.shared.elapsed_ms / limit_ms).clamp(0.0, 1.0);
+            let _ = ctx.set("duration", dur_s);
+            let _ = ctx.set("duration_ms", limit_ms);
+            let _ = ctx.set("progress", prog);
+        }
         let _ = ctx.set("dt", step_dt);
         let _ = ctx.set("t", t_secs);
         let _ = ctx.set("time", t_secs);
@@ -817,6 +841,12 @@ impl LuaAnimationRuntime {
         }
         let p = self.reveal_progress().clamp(0.0, 1.0);
         let name = self.active_id.to_ascii_lowercase().replace('-', "_");
+        if !matches!(name.as_str(), "fade" | "crt_power_on" | "crt")
+            && self.shared.shader_module.lock().unwrap().is_some()
+        {
+            self.render(buf, area);
+            return;
+        }
         if p < 1.0 {
             if name == "fade" {
                 for y in area.top()..area.bottom() {

@@ -2,7 +2,7 @@
 name = "sakura"
 version = "1.0.0"
 author = "Egotop"
-description = "Animated Japanese Sakura twilight landscape dashboard with high-density volumetric ASCII art, Mount Fuji, drifting cherry blossoms, and translucent real-time system panels"
+description = "Animated Japanese Sakura twilight landscape dashboard with startup intro, high-density volumetric ASCII art, Mount Fuji, shimmering lake, and responsive real-time telemetry"
 license = "MIT"
 
 [egotop]
@@ -10,18 +10,19 @@ min_version = "0.1.0"
 
 [identity]
 algorithm = "sha256"
-hash = "9ae3e6462f6bc0c0d11ba1fab23c79646e0957d745e7c9e813e74a47e5b1b1d5"
+hash = "2237490cea2c6d0aa16942e6f676ea8e80f9e9b0be10c310fb69094b1cb5fb1a"
 
 [integrity]
 algorithm = "sha256"
-hash = "435af06a460d8bd4df2669f5e9f73f623793d61ee53b282a2c155f7182c08cbd"
+hash = "b55d05acbd0aa1218879aba0d6a22a486874f259fc971cac82255181b2b54637"
 
 [integrity.files]
+"animations/sakura_intro.lua" = "e91fe2dc077f5e7e116ac39c3876c7391b3775104baba315d4567c11c43d3e8c"
 "effects/sakura_landscape.lua" = "5968d881af8af1fb197bc25f692c847adcdd0649a1366abe388b01f20a532bf7"
-"egotop.lua" = "8e1f08f4e21f44c754f80b4f66d99bd29367a5bc72d7338e5a3bc140d91f2f1f"
+"egotop.lua" = "7c440ee8de4bc8dfb106ddbcb752c8e66e70290a5471285c1c7ab732d1dbb031"
 "panels/arch_identity.lua" = "cd69f05913117d2ea2bbe8c397ecc7fc612c0b87d39c8556944545facc89e9f8"
-"panels/live_telemetry.lua" = "ba6ca2f982f43533474024678c53889a4c095fa7b2cc3a7e4bf106b1749e10e5"
-"panels/system_info.lua" = "f604a7b3bcaf0780afc04608f4377df91fa0b96153b8cf5bd4b02792c45943f8"
+"panels/live_telemetry.lua" = "5982be0297046ecc793885a80c39b5f79b4da16a9a1392990804339c5c397b00"
+"panels/system_info.lua" = "145510cbda1aedddfcfbf5585d8de58b158fb2b7dea6a58e1e1395307f521b09"
 "themes/sakura.lua" = "09be9dd6f71a784a25df40ff026fc92739edab1eea4c56e35592314e04ddef2c"
 
 [dependencies]

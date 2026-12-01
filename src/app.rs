@@ -30,8 +30,9 @@ use crate::ui::customizer::{
 use crate::ui::theme::Theme;
 use crate::ui::widgets::RenderContext;
 use crate::ui::{
-    ComponentAnimationStore, ComponentCategory, ComponentContent, ComponentKind, ContainerConfig,
-    ContainerGradient, ContainerSize, ContainerStyle, LayoutRegion, RevealState,
+    ComponentAnimationStore, ComponentCategory, ComponentContent, ComponentKind,
+    ContainerConfig, ContainerGradient, ContainerSize, ContainerStyle,
+    LayoutRegion, RevealState,
     collect_container_names, compute_dashboard_layout, has_container, remove_container,
 };
 use anyhow::Result;
@@ -140,6 +141,23 @@ impl App {
             .map(|bundle| bundle.effect_specs.clone())
             .unwrap_or_else(|| config.background.lua_effects.clone());
         let lua_anim = if !wait_init
+            && config.intro.enabled
+            && config
+                .intro
+                .script
+                .as_deref()
+                .is_some_and(|s| !s.trim().is_empty() && !s.eq_ignore_ascii_case("none"))
+        {
+            let script = config.intro.script.as_deref().unwrap();
+            Some(LuaAnimationRuntime::start_intro(
+                script,
+                width,
+                height,
+                config.general.animation_fps,
+                config.intro.duration_ms,
+                theme.clone(),
+            ))
+        } else if !wait_init
             && !config.general.startup_animation.trim().is_empty()
             && !config
                 .general
@@ -230,12 +248,17 @@ impl App {
 
         let mut last_frame = Instant::now();
         let mut last_sys_refresh = Instant::now();
+        let mut next_tick = Instant::now();
 
         while !self.should_quit && !crate::terminal::termination_requested() {
             let now = Instant::now();
             let frame_budget = Duration::from_secs_f64(
                 1.0 / (self.config.general.animation_fps.clamp(1, 120) as f64),
             );
+            let tick_due = now >= next_tick;
+            if tick_due {
+                next_tick = now + frame_budget;
+            }
             let sys_interval = Duration::from_millis(self.config.general.refresh_rate_ms.max(100));
 
             if !self.startup_cursor.pending && now.duration_since(last_sys_refresh) >= sys_interval
@@ -353,12 +376,15 @@ impl App {
                 }
             })?;
 
-            let elapsed = Instant::now().duration_since(now);
-            let wait = frame_budget
-                .saturating_sub(elapsed)
+            let wait = next_tick
+                .saturating_duration_since(Instant::now())
                 .min(Duration::from_millis(50));
             if let Some(ev) = poll_event(wait)? {
                 self.handle_input_event(ev, &mut guard, &mut last_sys_refresh)?;
+                // Drain any immediately queued input events before instant redraw
+                while let Some(queued) = poll_event(Duration::ZERO)? {
+                    self.handle_input_event(queued, &mut guard, &mut last_sys_refresh)?;
+                }
             }
         }
 
@@ -399,6 +425,7 @@ impl App {
         if self.startup_cursor.pending {
             match ev {
                 InputEvent::Resize(w, h) => {
+                crate::lua::effects::reset_viewport_scroll();
                     self.effect.resize(w, h, &self.config.background);
                 }
                 InputEvent::Mouse(mouse) => match mouse.kind {
@@ -459,6 +486,7 @@ impl App {
                     .lua_anim
                     .as_ref()
                     .is_some_and(LuaAnimationRuntime::is_intro)
+                    && self.config.intro.skippable
                     && matches!(key.code, KeyCode::Esc | KeyCode::Enter | KeyCode::Char(' '))
                     && !self.command_line.active
                 {
@@ -490,6 +518,19 @@ impl App {
         _viewport: Rect,
         guard: &TerminalGuard,
     ) -> Result<()> {
+        if !self.customizer.open {
+            match mouse.kind {
+                MouseEventKind::ScrollUp => {
+                    crate::lua::effects::adjust_viewport_scroll(-1);
+                    return Ok(());
+                }
+                MouseEventKind::ScrollDown => {
+                    crate::lua::effects::adjust_viewport_scroll(1);
+                    return Ok(());
+                }
+                _ => {}
+            }
+        }
         if self.customizer.open {
             if let MouseEventKind::Down(MouseButton::Left) = mouse.kind {
                 let col = mouse.column;
@@ -950,6 +991,21 @@ impl App {
                 self.show_help = false;
                 self.customizer.open_tab(CustomizerTab::Themes);
             }
+            KeyCode::Up | KeyCode::Char('k') => {
+                crate::lua::effects::adjust_viewport_scroll(-1);
+            }
+            KeyCode::Down | KeyCode::Char('j') => {
+                crate::lua::effects::adjust_viewport_scroll(1);
+            }
+            KeyCode::PageUp => {
+                crate::lua::effects::adjust_viewport_scroll(-5);
+            }
+            KeyCode::PageDown => {
+                crate::lua::effects::adjust_viewport_scroll(5);
+            }
+            KeyCode::Home => {
+                crate::lua::effects::reset_viewport_scroll();
+            }
             KeyCode::Char('h') | KeyCode::Char('H') | KeyCode::Char('?') => {
                 self.show_help = !self.show_help;
             }
@@ -1018,8 +1074,9 @@ impl App {
                             "Installed configs: {summary} (use :config <name> or :configs off)"
                         ));
                     }
-                    Ok(_) => self
-                        .set_toast("No external configs installed (use `egotop install <config>`)"),
+                    Ok(_) => self.set_toast(
+                        "No external configs installed (use `egotop install <config>`)",
+                    ),
                     Err(err) => self.set_toast(format!("Config list error: {err}")),
                 }
             }
@@ -1061,7 +1118,10 @@ impl App {
                 let key = name.trim().to_ascii_lowercase();
                 if let Some(entry) = self.themes_map.get(&key).cloned() {
                     self.apply_theme_entry(&entry);
-                    self.set_toast(format!("Colorscheme '{}' applied", entry.name));
+                    self.set_toast(format!(
+                        "Colorscheme '{}' applied",
+                        entry.name
+                    ));
                 } else {
                     self.set_toast(format!(
                         "Colorscheme '{name}' not found in built-ins or ~/.config/egotop/themes/"
@@ -1652,6 +1712,7 @@ impl App {
         }
     }
 
+
     fn switch_runtime_config(&mut self, target: &str, width: u16, height: u16) {
         let pkg_paths = crate::packages::PackagePaths::default_paths();
         let prev_profile = crate::packages::resolve_active_profile(&pkg_paths);
@@ -1668,10 +1729,7 @@ impl App {
         match crate::packages::switch_runtime_profile(&pkg_paths, target, &mut state) {
             Ok(active) => {
                 self.apply_switched_profile(state, width, height);
-                self.set_toast(format!(
-                    "Activated configuration '{}'",
-                    active.display_label()
-                ));
+                self.set_toast(format!("Activated configuration '{}'", active.display_label()));
             }
             Err(err) => {
                 self.anim_store = state.anim_store;
@@ -1818,11 +1876,7 @@ impl App {
                     self.config.general.animation_fps,
                     self.theme.clone(),
                 ));
-                if self
-                    .lua_anim
-                    .as_ref()
-                    .is_some_and(LuaAnimationRuntime::is_intro)
-                {
+                if self.lua_anim.as_ref().is_some_and(LuaAnimationRuntime::is_intro) {
                     self.transition.stop();
                 }
             }
@@ -2360,8 +2414,10 @@ mod tests {
     #[test]
     fn newly_added_container_inherits_global_border_configuration() {
         let mut app = test_app();
-        app.config_path =
-            std::env::temp_dir().join(format!("egotop_border_add_test_{}.lua", std::process::id()));
+        app.config_path = std::env::temp_dir().join(format!(
+            "egotop_border_add_test_{}.lua",
+            std::process::id()
+        ));
         app.config.border.enabled = false;
 
         app.execute_container_command(ContainerCommand::Add {
@@ -2376,10 +2432,7 @@ mod tests {
             .iter()
             .find(|container| container.name == "border_inheritance_test")
             .expect("container command should add the requested container");
-        assert!(
-            added.border.is_none(),
-            "new containers must not pin a local border"
-        );
+        assert!(added.border.is_none(), "new containers must not pin a local border");
         assert_eq!(
             added.content.title.as_deref(),
             Some("border_inheritance_test")
@@ -2413,16 +2466,14 @@ mod tests {
         app.execute_border_command(BorderCommand::GlobalStyle(BorderStyle::Plain));
         assert_eq!(app.config.background.border, original_background_border);
         app.execute_border_command(BorderCommand::GlobalStyle(BorderStyle::Double));
-        assert!(
-            app.config
-                .ui
-                .containers
-                .iter()
-                .find(|c| c.name == "system")
-                .unwrap()
-                .border
-                .is_none()
-        );
+        assert!(app.config
+            .ui
+            .containers
+            .iter()
+            .find(|c| c.name == "system")
+            .unwrap()
+            .border
+            .is_none());
 
         // Per-canvas border style & background border style update only target canvas
         app.execute_border_command(BorderCommand::TargetStyle {

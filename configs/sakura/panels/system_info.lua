@@ -1,4 +1,9 @@
--- Comprehensive fastfetch-style System Information panel using generic ctx.sys telemetry.
+-- Responsive fastfetch-style System Information panel.
+-- Adaptive layout rules (zero data loss across terminal sizes):
+--   1. Redistribute horizontally into 2 balanced columns when content > height and width allows.
+--   2. Reflow vertically into 1 column when the container is narrow.
+--   3. Reduce spacing/separators gracefully when tight without sacrificing legibility.
+--   4. Activate viewport scrolling (Up/Down, j/k, mouse wheel) ONLY when content still overflows.
 
 local M = {}
 
@@ -25,9 +30,9 @@ local function fmt_uptime(secs)
     if days > 0 then
         return string.format("%dd %dh %dm", days, hours, mins)
     elseif hours > 0 then
-        return string.format("%d hours, %d mins", hours, mins)
+        return string.format("%dh %dm", hours, mins)
     else
-        return string.format("%d mins", mins)
+        return string.format("%dm", mins)
     end
 end
 
@@ -62,7 +67,7 @@ end
 function M.render(canvas, ctx)
     local w = canvas.width
     local h = canvas.height
-    if w < 18 or h < 4 then
+    if w < 16 or h < 3 then
         return
     end
 
@@ -172,19 +177,62 @@ function M.render(canvas, ctx)
         table.insert(rows, { label = "Locale", value = os_info.locale, color = muted })
     end
 
-    local label_w = 10
-    local val_x = label_w + 2
-    local val_w = math.max(4, w - val_x)
+    local total = #rows
 
-    for i = 1, #rows do
-        local y = i - 1
-        if y >= h then
+    -- Rule 1 & 2: Redistribute horizontally into 2 columns when rows overflow height AND width allows;
+    -- stay vertical (1 column) when tall enough or when narrow.
+    local use_two_cols = (total > h) and (w >= 54)
+    local num_cols = use_two_cols and 2 or 1
+    local visual_rows = use_two_cols and math.ceil(total / 2) or total
+
+    -- Rule 3: Adapt spacing smoothly when tight, preserving legibility
+    local col_gap = (w >= 72) and 3 or 2
+    local col_w = use_two_cols and math.floor((w - col_gap) / 2) or w
+    local compact = (col_w < 34)
+    local label_w = compact and 8 or 10
+    local sep = compact and ":" or "│"
+    local val_offset = compact and (label_w + 1) or (label_w + 2)
+    local val_w = math.max(4, col_w - val_offset)
+
+    -- Rule 4: Activate scroll ONLY when content truly cannot fit after horizontal reflow & compaction
+    local needs_scroll = visual_rows > h
+    local visible_h = needs_scroll and math.max(1, h - 1) or h
+    local max_scroll = math.max(0, visual_rows - visible_h)
+    local scroll = needs_scroll and math.min(ctx.scroll or 0, max_scroll) or 0
+
+    local function draw_item(x0, y, row)
+        canvas:text(x0, y, trunc(row.label, label_w), pink)
+        canvas:text(x0 + label_w, y, sep, "#6D4C6E")
+        canvas:text(x0 + val_offset, y, trunc(row.value, val_w), row.color)
+    end
+
+    for row_idx = 0, visible_h - 1 do
+        local vr = scroll + row_idx + 1
+        if vr > visual_rows then
             break
         end
-        local row = rows[i]
-        canvas:text(0, y, trunc(row.label, label_w), pink)
-        canvas:text(label_w, y, "│", "#6D4C6E")
-        canvas:text(val_x, y, trunc(row.value, val_w), row.color)
+        if num_cols == 2 then
+            local left_row = rows[vr]
+            local right_row = rows[vr + visual_rows]
+            if left_row then
+                draw_item(0, row_idx, left_row)
+            end
+            if right_row then
+                draw_item(col_w + col_gap, row_idx, right_row)
+            end
+        else
+            local item = rows[vr]
+            if item then
+                draw_item(0, row_idx, item)
+            end
+        end
+    end
+
+    if needs_scroll then
+        local first_vis = scroll + 1
+        local last_vis = math.min(visual_rows, scroll + visible_h)
+        local hint = string.format("↑/↓ scroll (%d-%d/%d)", first_vis, last_vis, visual_rows)
+        canvas:text(0, h - 1, trunc(hint, w), "#A989AA")
     end
 end
 

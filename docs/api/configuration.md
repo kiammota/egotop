@@ -174,3 +174,28 @@ Deserializes a Lua table into the native `Config` structure, validates it, then 
 **Signature:** `egotop.restore_config_json(json: string) -> nil`
 
 Performs the same validated restore from a JSON string. This form is retained because Lua tables cannot represent keys whose values are `nil`; the JSON path preserves explicit serialized `null` values for optional fields. Invalid JSON or an invalid restored configuration raises a Lua runtime error.
+
+
+---
+
+## `egotop.intro({ ... })` & Strict API Field Validation
+
+### Startup Intro (`egotop.intro`)
+Defines a one-shot startup animation with a predefined duration that runs before revealing the dashboard:
+
+```lua
+egotop.config({
+    name = "sakura",
+    fps = 24, -- controls terminal animation tick rate; keyboard/mouse input always redraws immediately
+})
+
+egotop.intro({
+    enabled = true,
+    script = "animations.sakura_intro",
+    duration_ms = 2400, -- or `duration = 2.4` (seconds)
+    skippable = true,   -- Esc / Enter / Space skips immediately when true
+})
+```
+
+### Strict Key Validation
+Every `egotop.*` configuration table (`config`, `intro`, `wait`, `theme`, `background`, `header`, `footer`, `layout`, `mosaic`, `container`, `text`, `animation`, and nested `border`/`layout` tables) validates all keys against its explicit schema. Unknown or misspelled fields fail immediately with an explicit `Unknown field(s) ... Valid fields: ...` error.

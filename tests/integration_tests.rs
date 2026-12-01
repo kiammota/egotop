@@ -2213,7 +2213,7 @@ fn real_notify_filesystem_watcher_detects_atomic_writes_and_edits() {
     std::fs::write(
         &paths.config_path,
         r#"egotop.config({ name = "egotop" })
-egotop.background({ base = { type = "particles" } })
+egotop.background({ color = "black", opacity = 1.0 })
 "#,
     )
     .unwrap();

@@ -394,3 +394,85 @@ fn text_rows_strip_background_ascii_glyphs_while_preserving_bg_color() {
     assert_eq!(dest[(4, 2)].symbol(), "*");
     assert_eq!(dest[(4, 2)].bg, bg_col);
 }
+
+#[test]
+fn strict_lua_api_rejects_unknown_fields_and_supports_intro_and_fps() {
+    use egotop::lua::load_lua_config_str;
+
+    // Valid egotop.config({ fps = ... }) and egotop.intro({ ... })
+    let ok_src = r#"
+egotop.config({ name = "ok", fps = 30 })
+egotop.intro({ enabled = true, script = "animations.sakura_intro", duration_ms = 2200, skippable = true })
+egotop.header({ enabled = true, align = "center" })
+egotop.footer({ enabled = false })
+"#;
+    let bundle = load_lua_config_str(ok_src, "strict_ok.lua", None).unwrap();
+    assert_eq!(bundle.config.general.animation_fps, 30);
+    assert!(bundle.config.intro.enabled);
+    assert_eq!(bundle.config.intro.script.as_deref(), Some("animations.sakura_intro"));
+    assert_eq!(bundle.config.intro.duration_ms, 2200);
+    assert!(bundle.config.intro.skippable);
+
+    // Unknown fields MUST fail loudly across all API entrypoints
+    let invalid_cases = [
+        r#"egotop.config({ name = "bad", non_existent_flag = true })"#,
+        r#"egotop.intro({ enabled = true, script = "x", fake_key = 123 })"#,
+        r##"egotop.background({ color = "#000000", unknown_bg_prop = 1 })"##,
+        r#"egotop.header({ enabled = true, bogus_header = "nope" })"#,
+        r#"egotop.footer({ enabled = true, bogus_footer = 42 })"#,
+        r##"egotop.theme({ primary = "#ffffff", nonexistent_color = "#123456" })"##,
+        r#"egotop.container({ title = "x", typo_field = true })"#,
+        r#"egotop.text({ content = "hi", invalid_text_key = 1 })"#,
+        r#"egotop.animation({ type = "spinner", invalid_anim_key = 1 })"#,
+    ];
+
+    for bad in invalid_cases {
+        let err = load_lua_config_str(bad, "strict_bad.lua", None).unwrap_err();
+        assert!(
+            err.contains("Unknown field"),
+            "expected 'Unknown field' error for `{bad}`, got: {err}"
+        );
+    }
+}
+
+#[test]
+fn sakura_intro_loads_renders_and_finishes_within_duration() {
+    use egotop::lua::LuaAnimationRuntime;
+    use ratatui::buffer::Buffer;
+
+    let root = sakura_root();
+    let prev_root = paths::active_resource_root_override();
+    paths::set_active_resource_root(Some(root));
+
+    let theme = Theme::from_config(&egotop::config::ThemeConfig::default());
+    let mut intro = LuaAnimationRuntime::start_intro(
+        "animations.sakura_intro",
+        100,
+        30,
+        24,
+        1200,
+        theme.clone(),
+    );
+    assert!(intro.is_intro());
+    assert!(!intro.is_finished());
+
+    // Advance mid-intro and render
+    for _ in 0..10 {
+        intro.update(0.05);
+    }
+    let mut buf = Buffer::empty(Rect::new(0, 0, 100, 30));
+    intro.compose_intro(&mut buf, Rect::new(0, 0, 100, 30), &theme);
+    let rendered: String = buf.content().iter().map(|c| c.symbol()).collect();
+    assert!(
+        rendered.contains("Egotop") || rendered.contains("SAKURA"),
+        "expected Sakura intro text to render"
+    );
+
+    // Advance past 1200ms -> intro finishes cleanly
+    for _ in 0..30 {
+        intro.update(0.05);
+    }
+    assert!(intro.is_finished(), "intro must finish after duration_ms elapses");
+
+    paths::set_active_resource_root(prev_root);
+}

@@ -51,6 +51,26 @@ impl Default for UiConfig {
     }
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(default)]
+pub struct IntroConfig {
+    pub enabled: bool,
+    pub script: Option<String>,
+    pub duration_ms: u64,
+    pub skippable: bool,
+}
+
+impl Default for IntroConfig {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            script: None,
+            duration_ms: 2400,
+            skippable: true,
+        }
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(default)]
 pub struct InitConfig {
@@ -100,6 +120,7 @@ impl Default for FooterConfig {
 pub struct Config {
     pub general: GeneralConfig,
     pub init: InitConfig,
+    pub intro: IntroConfig,
     pub startup: StartupConfig,
     pub theme: ThemeConfig,
     /// Default border configuration inherited by containers without a local override.
@@ -131,6 +152,7 @@ impl Config {
         Self {
             general: GeneralConfig::default(),
             init: InitConfig::default(),
+            intro: IntroConfig::default(),
             startup: StartupConfig::default(),
             theme: ThemeConfig::default(),
             border: ContainerBorderConfig::default(),
@@ -517,6 +539,7 @@ impl BackgroundConfig {
     }
 }
 
+
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Default)]
 #[serde(rename_all = "lowercase")]
 pub enum EffectKind {
@@ -763,10 +786,7 @@ impl Config {
             });
         }
         for container in &self.ui.containers {
-            if let Some(color) = container
-                .border
-                .as_ref()
-                .and_then(|border| border.color.as_ref())
+            if let Some(color) = container.border.as_ref().and_then(|border| border.color.as_ref())
                 && !is_valid_color_spec(color)
             {
                 return Err(ConfigError::Validation {

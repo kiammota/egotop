@@ -10,7 +10,7 @@ egotop.config({
     greeting = "Sakura Twilight",
     message = "Japanese landscape telemetry dashboard",
     refresh_rate_ms = 1000,
-    animation_fps = 24,
+    fps = 24,
     time_format = "%H:%M:%S",
     date_format = "%Y-%m-%d",
     view_mode = "dashboard",
@@ -24,6 +24,15 @@ egotop.config({
 })
 
 egotop.theme({ theme = sakura_theme.setup })
+
+-- Dedicated startup intro animation (runs once at launch for 2.4s, skippable with Esc/Enter/Space)
+egotop.intro({
+    enabled = true,
+    script = "animations.sakura_intro",
+    duration_ms = 2400,
+    skippable = true,
+})
+
 
 -- Dedicated animated background canvas: living Sakura landscape composed 100% in Lua
 egotop.background({

@@ -11,6 +11,31 @@ use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
 use std::sync::{Arc, Mutex};
 
+use std::sync::atomic::{AtomicUsize, Ordering};
+
+static VIEWPORT_SCROLL: AtomicUsize = AtomicUsize::new(0);
+
+/// Adjusts the generic dashboard viewport scroll offset by `delta` lines (clamped >= 0).
+pub fn adjust_viewport_scroll(delta: i32) {
+    let cur = VIEWPORT_SCROLL.load(Ordering::Relaxed);
+    let next = if delta < 0 {
+        cur.saturating_sub(delta.unsigned_abs() as usize)
+    } else {
+        cur.saturating_add(delta as usize)
+    };
+    VIEWPORT_SCROLL.store(next, Ordering::Relaxed);
+}
+
+/// Resets the generic dashboard viewport scroll offset to 0 (e.g. on terminal resize or Home key).
+pub fn reset_viewport_scroll() {
+    VIEWPORT_SCROLL.store(0, Ordering::Relaxed);
+}
+
+/// Returns the current generic dashboard viewport scroll offset.
+pub fn viewport_scroll() -> usize {
+    VIEWPORT_SCROLL.load(Ordering::Relaxed)
+}
+
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq)]
 pub struct LuaEffectSpec {
     pub name: String,
@@ -557,6 +582,7 @@ fn build_script_ctx(
     ctx.set("time", elapsed)?;
     ctx.set("elapsed", elapsed)?;
     ctx.set("fps", fps)?;
+    ctx.set("scroll", viewport_scroll())?;
     if let Some(st) = state_tbl {
         ctx.set("state", st)?;
     }
