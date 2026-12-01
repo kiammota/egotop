@@ -1,6 +1,7 @@
 use crate::config::paths;
 use crate::lua::load_lua_config_str;
 use crate::packages::archive::is_official_dependency_available;
+use crate::packages::security::audit_package_directory;
 use crate::packages::identity::{
     compute_file_hashes, compute_package_integrity_hash, normalize_metadata,
 };
@@ -226,6 +227,9 @@ pub fn verify_installed_directory(package_dir: &Path) -> Result<PackageManifest,
         }
     }
 
+    // Run strict security audit before activating or executing Lua code.
+    audit_package_directory(package_dir)?.into_result()?;
+
     // Verify Lua loads cleanly within this isolated package root.
     load_lua_config_str(&lua_src, "egotop.lua", Some(package_dir))
         .map_err(|e| format!("Lua configuration failed to load: {e}"))?;
@@ -267,8 +271,10 @@ pub fn activate_configuration(
     let package_dir = paths.configs_dir.join(&record.dir_name);
     verify_installed_directory(&package_dir)?;
 
-    let mut registry =
-        ConfigRegistry::rebuild_from_disk(&paths.configs_dir, Some(record.identity_hash.clone()))?;
+    let mut registry = ConfigRegistry::rebuild_from_disk(
+        &paths.configs_dir,
+        Some(record.identity_hash.clone()),
+    )?;
     registry.active_identity = Some(record.identity_hash.clone());
     registry.save(&paths.registry_path)?;
 
@@ -651,6 +657,19 @@ pub fn diagnose_configuration(paths: &PackagePaths, target: Option<&str>) -> Doc
                     }
                     Err(err) => checks.push(DoctorCheck {
                         label: "Package integrity".into(),
+                        status: DoctorStatus::Fail,
+                        detail: Some(err),
+                    }),
+                }
+
+                match audit_package_directory(&package_dir).and_then(|r| r.into_result()) {
+                    Ok(scanned) => checks.push(DoctorCheck {
+                        label: "Security audit".into(),
+                        status: DoctorStatus::Ok,
+                        detail: Some(format!("{scanned} file(s) clean")),
+                    }),
+                    Err(err) => checks.push(DoctorCheck {
+                        label: "Security audit".into(),
                         status: DoctorStatus::Fail,
                         detail: Some(err),
                     }),

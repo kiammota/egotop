@@ -6,6 +6,7 @@ use crate::packages::identity::{
     normalize_metadata, sha256_bytes,
 };
 use crate::packages::manager::PackagePaths;
+use crate::packages::security::{audit_lua_bytes, audit_package_directory};
 use crate::packages::manifest::{
     CURRENT_EGOTOP_VERSION, ConfigRegistry, DependenciesSection, IdentitySection,
     InstalledConfigRecord, IntegritySection, PackageManifest, UserPublisherManifest,
@@ -84,9 +85,7 @@ pub fn validate_archive_rel_path(raw: &str) -> Result<String, String> {
         match comp {
             Component::Normal(_) => {}
             Component::CurDir => {
-                return Err(format!(
-                    "Current-dir component forbidden in archive: '{raw}'"
-                ));
+                return Err(format!("Current-dir component forbidden in archive: '{raw}'"));
             }
             Component::ParentDir | Component::RootDir | Component::Prefix(_) => {
                 return Err(format!(
@@ -99,20 +98,13 @@ pub fn validate_archive_rel_path(raw: &str) -> Result<String, String> {
 }
 
 /// Lists all valid published ZIP archives found in `publishes_dir`.
-pub fn list_published_archives(
-    publishes_dir: &Path,
-) -> Result<Vec<PublishedPackageSummary>, String> {
+pub fn list_published_archives(publishes_dir: &Path) -> Result<Vec<PublishedPackageSummary>, String> {
     let mut results = Vec::new();
     if !publishes_dir.is_dir() {
         return Ok(results);
     }
     let mut entries: Vec<_> = fs::read_dir(publishes_dir)
-        .map_err(|e| {
-            format!(
-                "Cannot read publishes directory '{}': {e}",
-                publishes_dir.display()
-            )
-        })?
+        .map_err(|e| format!("Cannot read publishes directory '{}': {e}", publishes_dir.display()))?
         .flatten()
         .collect();
     entries.sort_by_key(|e| e.file_name());
@@ -136,12 +128,8 @@ pub fn list_published_archives(
 pub fn inspect_zip_manifest(zip_path: &Path) -> Result<PackageManifest, String> {
     let file = File::open(zip_path)
         .map_err(|e| format!("Cannot open ZIP '{}': {e}", zip_path.display()))?;
-    let mut archive = ZipArchive::new(file).map_err(|e| {
-        format!(
-            "Corrupted or invalid ZIP archive '{}': {e}",
-            zip_path.display()
-        )
-    })?;
+    let mut archive = ZipArchive::new(file)
+        .map_err(|e| format!("Corrupted or invalid ZIP archive '{}': {e}", zip_path.display()))?;
 
     for i in 0..archive.len() {
         let mut entry = archive
@@ -203,10 +191,7 @@ pub fn publish_configuration(
     load_lua_config_str(&lua_raw, "egotop.lua", Some(source_root))
         .map_err(|e| format!("Cannot publish invalid Lua configuration: {e}"))?;
 
-    progress.on_step(&format!(
-        "Collecting {} files",
-        discovered.local_files.len()
-    ));
+    progress.on_step(&format!("Collecting {} files", discovered.local_files.len()));
     let mut file_contents: BTreeMap<String, Vec<u8>> = BTreeMap::new();
     for rel in &discovered.local_files {
         let full = if rel == "egotop.lua" {
@@ -216,6 +201,18 @@ pub fn publish_configuration(
         };
         let bytes = fs::read(&full)
             .map_err(|e| format!("Missing required resource '{}': {e}", full.display()))?;
+        if rel.ends_with(".lua") {
+            let violations = audit_lua_bytes(rel, &bytes);
+            if !violations.is_empty() {
+                let msg = violations
+                    .iter()
+                    .take(5)
+                    .map(|v| format!("  - {v}"))
+                    .collect::<Vec<_>>()
+                    .join("\n");
+                return Err(format!("Security audit blocked publishing '{rel}':\n{msg}"));
+            }
+        }
         file_contents.insert(rel.clone(), bytes);
     }
 
@@ -317,12 +314,8 @@ pub fn publish_configuration(
     let verify_dir = std::env::temp_dir().join(format!("egotop-publish-verify-{suffix}"));
 
     let result = (|| -> Result<u64, String> {
-        let zip_file = File::create(&tmp_zip_path).map_err(|e| {
-            format!(
-                "Cannot create temporary ZIP '{}': {e}",
-                tmp_zip_path.display()
-            )
-        })?;
+        let zip_file = File::create(&tmp_zip_path)
+            .map_err(|e| format!("Cannot create temporary ZIP '{}': {e}", tmp_zip_path.display()))?;
         let mut writer = ZipWriter::new(zip_file);
         let opts = SimpleFileOptions::default().compression_method(CompressionMethod::Deflated);
         let root_prefix = manifest.package.name.trim();
@@ -396,6 +389,10 @@ pub fn install_configuration(
         return Err("Install target cannot be empty".into());
     }
 
+    if Path::new(trimmed).is_dir() && Path::new(trimmed).join("manifest.toml").is_file() {
+        return install_from_directory(paths, Path::new(trimmed));
+    }
+
     let zip_path = if trimmed.ends_with(".zip") && Path::new(trimmed).is_file() {
         PathBuf::from(trimmed)
     } else {
@@ -452,10 +449,7 @@ pub fn install_from_zip_path(
 
     let install_result = (|| -> Result<InstallOutcome, String> {
         let verified_manifest = extract_and_verify_zip(zip_path, &staging_dir)?;
-        check_egotop_compatibility(
-            &verified_manifest.egotop.min_version,
-            CURRENT_EGOTOP_VERSION,
-        )?;
+        check_egotop_compatibility(&verified_manifest.egotop.min_version, CURRENT_EGOTOP_VERSION)?;
 
         // Validate declared official dependencies exist in this Egotop build.
         for dep in &verified_manifest.dependencies.official {
@@ -466,6 +460,9 @@ pub fn install_from_zip_path(
                 ));
             }
         }
+
+        // Security audit: block shell execution, network/SSH, credentials, sandbox escapes, and binaries.
+        audit_package_directory(&staging_dir)?.into_result()?;
 
         // Validate Lua configuration loads cleanly within the isolated staging directory.
         let lua_path = staging_dir.join("egotop.lua");
@@ -532,23 +529,15 @@ pub fn extract_and_verify_zip(zip_path: &Path, dest_dir: &Path) -> Result<Packag
     if dest_dir.exists() {
         let _ = fs::remove_dir_all(dest_dir);
     }
-    fs::create_dir_all(dest_dir).map_err(|e| {
-        format!(
-            "Cannot create staging directory '{}': {e}",
-            dest_dir.display()
-        )
-    })?;
+    fs::create_dir_all(dest_dir)
+        .map_err(|e| format!("Cannot create staging directory '{}': {e}", dest_dir.display()))?;
     let canonical_dest = fs::canonicalize(dest_dir)
         .map_err(|e| format!("Cannot canonicalize staging directory: {e}"))?;
 
     let file = File::open(zip_path)
         .map_err(|e| format!("Cannot open ZIP '{}': {e}", zip_path.display()))?;
-    let mut archive = ZipArchive::new(file).map_err(|e| {
-        format!(
-            "Corrupted or invalid ZIP archive '{}': {e}",
-            zip_path.display()
-        )
-    })?;
+    let mut archive = ZipArchive::new(file)
+        .map_err(|e| format!("Corrupted or invalid ZIP archive '{}': {e}", zip_path.display()))?;
 
     let mut extracted_files: BTreeSet<String> = BTreeSet::new();
 
@@ -722,4 +711,115 @@ pub fn is_official_dependency_available(dep: &str) -> bool {
         });
     }
     false
+}
+
+/// Installs a configuration directly from a local package directory containing `manifest.toml`,
+/// running the same SHA-256 identity, integrity, security audit, and atomic installation pipeline.
+pub fn install_from_directory(
+    paths: &PackagePaths,
+    source_dir: &Path,
+) -> Result<InstallResolution, String> {
+    let manifest = PackageManifest::load_from_path(&source_dir.join("manifest.toml"))?;
+    check_egotop_compatibility(&manifest.egotop.min_version, CURRENT_EGOTOP_VERSION)?;
+    audit_package_directory(source_dir)?.into_result()?;
+
+    fs::create_dir_all(&paths.configs_dir).map_err(|e| {
+        format!(
+            "Cannot create configs directory '{}': {e}",
+            paths.configs_dir.display()
+        )
+    })?;
+
+    let dir_name = config_dir_name(&manifest.package.name, &manifest.identity.hash);
+    let final_dir = paths.configs_dir.join(&dir_name);
+    if final_dir.is_dir() {
+        return Ok(InstallResolution::AlreadyInstalled(InstalledConfigRecord {
+            name: manifest.package.name,
+            version: manifest.package.version,
+            author: manifest.package.author,
+            description: manifest.package.description,
+            license: manifest.package.license,
+            identity_hash: manifest.identity.hash,
+            integrity_hash: manifest.integrity.hash,
+            dir_name,
+        }));
+    }
+
+    let suffix = next_temp_suffix();
+    let staging_dir = paths.configs_dir.join(format!(".install-dir-tmp-{suffix}"));
+
+    let result = (|| -> Result<InstallOutcome, String> {
+        fs::create_dir_all(&staging_dir)
+            .map_err(|e| format!("Cannot create staging dir '{}': {e}", staging_dir.display()))?;
+
+        // Copy manifest.toml + every integrity-listed file preserving hierarchy
+        fs::copy(source_dir.join("manifest.toml"), staging_dir.join("manifest.toml"))
+            .map_err(|e| format!("Failed copying manifest.toml: {e}"))?;
+
+        let expected_paths: Vec<String> = manifest.integrity.files.keys().cloned().collect();
+        for rel in &expected_paths {
+            let clean = validate_archive_rel_path(rel)?;
+            let src = source_dir.join(&clean);
+            let dst = staging_dir.join(&clean);
+            if let Some(parent) = dst.parent() {
+                fs::create_dir_all(parent)
+                    .map_err(|e| format!("Cannot create parent for '{clean}': {e}"))?;
+            }
+            fs::copy(&src, &dst)
+                .map_err(|e| format!("Missing or unreadable file '{clean}': {e}"))?;
+        }
+
+        // Verify hashes, identity, security audit, dependencies, and Lua loading in staging
+        let actual_hashes = compute_file_hashes(&staging_dir, &expected_paths)?;
+        for (rel, expected_hash) in &manifest.integrity.files {
+            if actual_hashes.get(rel) != Some(expected_hash) {
+                return Err(format!("SHA-256 integrity mismatch for '{rel}'"));
+            }
+        }
+        let agg = compute_package_integrity_hash(&actual_hashes);
+        if !manifest.integrity.hash.is_empty() && agg != manifest.integrity.hash {
+            return Err("Package integrity hash mismatch".into());
+        }
+        let lua_src = fs::read_to_string(staging_dir.join("egotop.lua"))
+            .map_err(|e| format!("Missing egotop.lua: {e}"))?;
+        manifest.verify_identity_against_lua(&lua_src)?;
+        audit_package_directory(&staging_dir)?.into_result()?;
+        for dep in &manifest.dependencies.official {
+            if !is_official_dependency_available(dep) {
+                return Err(format!("Missing official dependency '{dep}'"));
+            }
+        }
+        load_lua_config_str(&lua_src, "egotop.lua", Some(&staging_dir))
+            .map_err(|e| format!("Package Lua validation failed: {e}"))?;
+
+        fs::rename(&staging_dir, &final_dir)
+            .map_err(|e| format!("Failed moving staged package to '{}': {e}", final_dir.display()))?;
+
+        let record = InstalledConfigRecord {
+            name: manifest.package.name.clone(),
+            version: manifest.package.version.clone(),
+            author: manifest.package.author.clone(),
+            description: manifest.package.description.clone(),
+            license: manifest.package.license.clone(),
+            identity_hash: manifest.identity.hash.clone(),
+            integrity_hash: manifest.integrity.hash.clone(),
+            dir_name,
+        };
+        let prev_active = ConfigRegistry::load_or_default(&paths.registry_path)
+            .ok()
+            .and_then(|r| r.active_identity);
+        let registry = ConfigRegistry::rebuild_from_disk(&paths.configs_dir, prev_active)?;
+        registry.save(&paths.registry_path)?;
+
+        Ok(InstallOutcome {
+            file_count: manifest.integrity.files.len() + 1,
+            record,
+            install_dir: final_dir.clone(),
+        })
+    })();
+
+    if result.is_err() {
+        let _ = fs::remove_dir_all(&staging_dir);
+    }
+    Ok(InstallResolution::Installed(result?))
 }

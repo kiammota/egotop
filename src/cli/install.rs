@@ -1,12 +1,18 @@
 use crate::cli::ui::CliLogger;
-use crate::packages::{InstallResolution, PackagePaths, install_configuration, short_identity};
+use crate::packages::{
+    InstallResolution, PackagePaths, activate_configuration, install_configuration, short_identity,
+};
 use anyhow::Result;
 use clap::Args;
 
 #[derive(Debug, Args)]
 pub struct InstallArgs {
-    /// Package name, name@version, SHA-256 identity hash, or local .zip path
+    /// Package name, name@version, SHA-256 identity hash, .zip path, or package directory
     pub target: String,
+
+    /// Install without automatically activating the configuration
+    #[arg(long)]
+    pub no_activate: bool,
 }
 
 pub fn handle(args: InstallArgs) -> Result<i32> {
@@ -19,8 +25,18 @@ pub fn handle(args: InstallArgs) -> Result<i32> {
     match install_configuration(&paths, &args.target) {
         Ok(InstallResolution::Installed(outcome)) => {
             ui.step_ok("Validated manifest and compatibility");
+            ui.step_ok("Passed security audit (0 threats detected)");
             ui.step_ok("Verified SHA-256 identity and file checksums");
-            ui.step_ok("Installed atomically into isolated configuration directory");
+            ui.step_ok("Installed atomically into ~/.config/egotop/configs/");
+            if !args.no_activate {
+                match activate_configuration(&paths, &outcome.record.identity_hash) {
+                    Ok(_) => ui.step_ok(&format!(
+                        "Activated configuration: {}@{}",
+                        outcome.record.name, outcome.record.version
+                    )),
+                    Err(err) => ui.step_warn(&format!("Installed, but activation skipped: {err}")),
+                }
+            }
             ui.success("Installed successfully!");
             ui.kv(
                 "Package:",
@@ -30,10 +46,7 @@ pub fn handle(args: InstallArgs) -> Result<i32> {
             ui.kv("Identity:", short_identity(&outcome.record.identity_hash));
             ui.kv("Files:", &outcome.file_count.to_string());
             println!("\n  Directory:\n  {}\n", outcome.install_dir.display());
-            ui.note(&format!(
-                "Activate with: egotop config {}",
-                outcome.record.name
-            ));
+            ui.note("Switch anytime with :config <name> or restore original with :configs off");
             Ok(0)
         }
         Ok(InstallResolution::AlreadyInstalled(rec)) => {
@@ -43,6 +56,11 @@ pub fn handle(args: InstallArgs) -> Result<i32> {
                 rec.version,
                 short_identity(&rec.identity_hash)
             ));
+            if !args.no_activate {
+                if let Ok(_) = activate_configuration(&paths, &rec.identity_hash) {
+                    ui.step_ok(&format!("Activated {}@{}", rec.name, rec.version));
+                }
+            }
             Ok(0)
         }
         Ok(InstallResolution::Ambiguous(candidates)) => {

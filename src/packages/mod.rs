@@ -1,14 +1,14 @@
 pub mod archive;
 pub mod discovery;
 pub mod identity;
-pub mod manager;
 pub mod manifest;
+pub mod manager;
 pub mod runtime_switch;
+pub mod security;
 
 pub use archive::{
     InstallOutcome, InstallResolution, PublishOutcome, PublishProgress, PublishedPackageSummary,
-    install_configuration, list_published_archives, publish_configuration,
-    validate_archive_rel_path,
+    install_configuration, list_published_archives, publish_configuration, validate_archive_rel_path,
 };
 pub use discovery::{DiscoveredResources, discover_configuration_resources};
 pub use identity::{
@@ -27,4 +27,8 @@ pub use manifest::{
 };
 pub use runtime_switch::{
     RuntimeProfileState, restore_original_runtime_profile, switch_runtime_profile,
+};
+pub use security::{
+    SecurityAuditReport, SecurityCategory, SecurityViolation, audit_lua_bytes,
+    audit_package_directory,
 };

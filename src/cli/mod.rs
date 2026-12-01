@@ -119,29 +119,52 @@ mod egotop_app_launch {
 
     pub fn launch_tui(cli: Cli) -> Result<i32> {
         let pkg_paths = PackagePaths::default_paths();
-        let active_profile = if cli.config.is_none() {
-            resolve_active_profile(&pkg_paths)
-        } else {
-            ActiveProfileContext::Original {
-                config_path: cli.config.clone().unwrap(),
-                resource_root: paths::original_root_path(),
+        let active_profile = if let Some(custom_cfg) = cli.config.clone() {
+            let custom_str = custom_cfg.to_string_lossy();
+            if !custom_cfg.is_file()
+                && !custom_str.ends_with(".lua")
+                && let Ok(crate::packages::ProfileResolution::Found(rec)) =
+                    crate::packages::resolve_installed_config(&pkg_paths, &custom_str)
+            {
+                let pkg_dir = pkg_paths.configs_dir.join(&rec.dir_name);
+                ActiveProfileContext::External {
+                    config_path: pkg_dir.join("egotop.lua"),
+                    package_dir: pkg_dir,
+                    record: rec,
+                }
+            } else {
+                let custom_root = custom_cfg
+                    .parent()
+                    .filter(|p| !p.as_os_str().is_empty())
+                    .map(std::path::Path::to_path_buf)
+                    .unwrap_or_else(paths::original_root_path);
+                ActiveProfileContext::Original {
+                    config_path: custom_cfg,
+                    resource_root: custom_root,
+                }
             }
+        } else {
+            resolve_active_profile(&pkg_paths)
         };
 
-        // Activate isolated resource root when launching an external configuration profile.
+        // Activate isolated resource root when launching an external or --config directory profile.
         match &active_profile {
             ActiveProfileContext::External { package_dir, .. } => {
                 paths::set_active_resource_root(Some(package_dir.clone()));
             }
-            ActiveProfileContext::Original { .. } => {
-                paths::set_active_resource_root(None);
+            ActiveProfileContext::Original { resource_root, .. } => {
+                if *resource_root != paths::original_root_path() {
+                    paths::set_active_resource_root(Some(resource_root.clone()));
+                } else {
+                    paths::set_active_resource_root(None);
+                }
             }
         }
 
-        let effective_path = cli.config.as_deref().or_else(|| match &active_profile {
+        let effective_path = match &active_profile {
             ActiveProfileContext::External { config_path, .. } => Some(config_path.as_path()),
-            ActiveProfileContext::Original { .. } => None,
-        });
+            ActiveProfileContext::Original { .. } => cli.config.as_deref(),
+        };
 
         let loaded = load_or_create(effective_path)?;
         let mut cfg = loaded.config;

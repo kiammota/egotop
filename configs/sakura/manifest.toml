@@ -1,0 +1,28 @@
+[package]
+name = "sakura"
+version = "1.0.0"
+author = "egotop"
+description = "Living Japanese Sakura twilight landscape with Mount Fuji, swaying blossoms, and real-time Arch Linux telemetry."
+license = "MIT"
+
+[egotop]
+min_version = "0.1.0"
+
+[identity]
+algorithm = "sha256"
+hash = "a38216bf327dcb1fd1228a55e734dde06551ba198c248b8845f326627fbb6fb3"
+
+[integrity]
+algorithm = "sha256"
+hash = "159bf093ed59c4194ccff54d2dcc83971026e65a0196cf194f6fc8e8334ebd89"
+
+[integrity.files]
+"effects/sakura_landscape.lua" = "23694f117cb0567b4f4accef3ca38056a09dabadc81ed52cd2d66c2d4571f4c8"
+"egotop.lua" = "d083146da84c69c62d506412a96789aca6be136ad98944ef21033a6e24bc029e"
+"panels/arch_identity.lua" = "0541c39506c351faf739b90728cb655fc8c351a2c4e9019e7bf465eafcd1b45f"
+"panels/live_telemetry.lua" = "93b511287a2d063bfe1e7aff06dd5b9ff161d24b174f9597fd98f94a4864ef22"
+"panels/system_info.lua" = "004082da10ba39a65780b0b9274c2bbaaa419e5144150111ed0b4008d6821316"
+"themes/sakura.lua" = "09be9dd6f71a784a25df40ff026fc92739edab1eea4c56e35592314e04ddef2c"
+
+[dependencies]
+official = []

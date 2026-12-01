@@ -671,9 +671,10 @@ impl BackgroundPipeline {
                 ));
             }
         }
-        // Public background API is color+opacity only: drop effect layers.
-        let _ = lua_specs;
-        layers.clear();
+        // Keep declared Lua background effects; solid color+opacity backgrounds stay layer-free.
+        if lua_specs.is_empty() {
+            layers.clear();
+        }
         let fill_color = theme_opt.map(|th| {
             match cfg
                 .base
@@ -903,7 +904,26 @@ impl BackgroundPipeline {
                 }
             }
         }
-        let _ = cfg;
+        if cfg.enabled && !self.layers.is_empty() {
+            let local = Rect::new(0, 0, area.width, area.height);
+            let mut layer_buf = Buffer::empty(local);
+            for (_, layer) in &self.layers {
+                layer.render(&mut layer_buf, local, cfg, theme, self.truecolor);
+            }
+            for dy in 0..area.height {
+                for dx in 0..area.width {
+                    let s = &layer_buf[(dx, dy)];
+                    if s.symbol() == " " && s.bg == Color::Reset {
+                        continue;
+                    }
+                    if let Some(d) = buf.cell_mut((area.x + dx, area.y + dy)) {
+                        let preserved_bg = if s.bg == Color::Reset { d.bg } else { s.bg };
+                        *d = s.clone();
+                        d.set_bg(preserved_bg);
+                    }
+                }
+            }
+        }
     }
 
     pub fn layer_count(&self) -> usize {

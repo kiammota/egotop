@@ -181,6 +181,26 @@ pub fn configure_lua_vm(lua: &Lua, extra_root: Option<&Path>) -> mlua::Result<()
     let next_idx = searchers.raw_len() + 1;
     searchers.set(next_idx, fallback)?;
 
+    // Harden Lua VM sandbox: remove dangerous stdlib I/O, shell, debug, native loader, and
+    // dynamic code-loading globals so even obfuscated Lua code cannot run commands or access files.
+    globals.set("io", Value::Nil)?;
+    globals.set("debug", Value::Nil)?;
+    globals.set("dofile", Value::Nil)?;
+    globals.set("loadfile", Value::Nil)?;
+    globals.set("load", Value::Nil)?;
+    globals.set("loadstring", Value::Nil)?;
+    let _ = package.set("loadlib", Value::Nil);
+    let _ = package.set("cpath", "");
+    if let Ok(os_tbl) = globals.get::<mlua::Table>("os") {
+        let safe_os = lua.create_table()?;
+        for safe_fn in ["time", "date", "clock", "difftime"] {
+            if let Ok(val) = os_tbl.get::<Value>(safe_fn) {
+                safe_os.set(safe_fn, val)?;
+            }
+        }
+        globals.set("os", safe_os)?;
+    }
+
     // Isolated canvas and animation VMs share the same read-only telemetry bridge.
     // The main configuration API replaces this metrics-only namespace when it registers.
     metrics::register_sys_globals(lua)?;
@@ -541,6 +561,8 @@ pub fn resolve_canvas_module_name(name: &str) -> Option<String> {
     if let Some((ns, stem)) = trimmed.split_once('.') {
         let dir = if ns == "animations" {
             paths::animations_path()
+        } else if ns == "panels" {
+            paths::root_path().join("panels")
         } else {
             paths::effects_path()
         };

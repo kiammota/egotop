@@ -1,4 +1,6 @@
-use crate::config::{Align, BorderStyle, GraphStyle, StartupTrigger, ThemeConfig, ViewMode};
+use crate::config::{
+    Align, BorderStyle, GraphStyle, StartupTrigger, ThemeConfig, ViewMode,
+};
 use crate::lua::LuaConfigBundle;
 use crate::ui::borders::parse_border_style;
 use crate::ui::canvas::{
@@ -30,11 +32,15 @@ impl LuaCanvasNode {
 
 impl UserData for LuaCanvasNode {
     fn add_fields<F: UserDataFields<Self>>(fields: &mut F) {
-        fields.add_field_method_get("node_type", |_, this| Ok(this.node.kind_name().to_string()));
+        fields.add_field_method_get("node_type", |_, this| {
+            Ok(this.node.kind_name().to_string())
+        });
     }
 
     fn add_methods<M: UserDataMethods<Self>>(methods: &mut M) {
-        methods.add_method("type", |_, this, ()| Ok(this.node.kind_name().to_string()));
+        methods.add_method("type", |_, this, ()| {
+            Ok(this.node.kind_name().to_string())
+        });
     }
 }
 
@@ -872,11 +878,51 @@ pub fn apply_theme_table(tbl: &Table, cfg: &mut ThemeConfig) {
     }
 }
 
+fn parse_lua_effect_entry(val: Value) -> Option<crate::lua::LuaEffectSpec> {
+    match val {
+        Value::String(s) => {
+            let name = s.to_str().ok()?.trim().to_string();
+            if name.is_empty() || name.eq_ignore_ascii_case("none") || name.eq_ignore_ascii_case("off") {
+                return None;
+            }
+            Some(crate::lua::LuaEffectSpec {
+                name,
+                fps: 24,
+                density: 0.7,
+                speed: 1.0,
+                color: None,
+                head_color: None,
+                charset: None,
+                spacing: None,
+                char_glyph: None,
+                count: None,
+            })
+        }
+        Value::Table(t) => {
+            let mut spec = crate::lua::LuaEffectSpec::from_lua_table(&t)?;
+            if spec.name == "none"
+                && let Ok(script) = t.get::<String>("script")
+            {
+                spec.name = script;
+            }
+            if let Ok(sp) = t.get::<f32>("speed") {
+                spec.speed = sp.clamp(0.05, 10.0);
+            }
+            if let Ok(den) = t.get::<f32>("density") {
+                spec.density = den.clamp(0.0, 1.0);
+            }
+            if spec.name.trim().is_empty() || spec.name.eq_ignore_ascii_case("none") {
+                None
+            } else {
+                Some(spec)
+            }
+        }
+        _ => None,
+    }
+}
+
 fn apply_background_config(tbl: &Table, bundle: &mut LuaConfigBundle) {
     let bg = &mut bundle.config.background;
-    // Simplified public API: only `color` and `opacity`.
-    // All legacy effect/preset/layer state is cleared so the background is a
-    // permanent solid fill controlled exclusively by those two fields.
     bg.enabled = true;
     bg.effect = crate::config::EffectKind::None;
     bg.preset = None;
@@ -884,11 +930,16 @@ fn apply_background_config(tbl: &Table, bundle: &mut LuaConfigBundle) {
     bg.lua_effects.clear();
     bundle.effect_specs.clear();
     bg.transparent = false;
-    bg.base.kind = crate::config::schema::BackgroundBaseType::Solid;
+    bg.base.kind = crate::config::schema::BackgroundBaseType::Theme;
     bg.base.gradient = None;
 
     if tbl.contains_key("color").unwrap_or(false) {
         match tbl.get::<Option<String>>("color") {
+            Ok(Some(c)) if c.trim().eq_ignore_ascii_case("transparent") => {
+                bg.transparent = true;
+                bg.base.color = None;
+                bg.base.kind = crate::config::schema::BackgroundBaseType::Transparent;
+            }
             Ok(Some(c)) if !c.trim().is_empty() => {
                 bg.base.color = Some(c);
                 bg.base.kind = crate::config::schema::BackgroundBaseType::Solid;
@@ -900,6 +951,14 @@ fn apply_background_config(tbl: &Table, bundle: &mut LuaConfigBundle) {
             Err(_) => {}
         }
     }
+
+    if let Ok(gtbl) = tbl.get::<Table>("gradient")
+        && let Some(grad) = parse_gradient_table(&gtbl)
+    {
+        bg.base.gradient = Some(grad);
+        bg.base.kind = crate::config::schema::BackgroundBaseType::Gradient;
+    }
+
     if let Ok(opacity) = tbl.get::<f32>("opacity") {
         bg.opacity = opacity.clamp(0.0, 1.0);
         bg.base.opacity = bg.opacity;
@@ -907,7 +966,26 @@ fn apply_background_config(tbl: &Table, bundle: &mut LuaConfigBundle) {
         bg.opacity = (opacity as f32).clamp(0.0, 1.0);
         bg.base.opacity = bg.opacity;
     }
+
+    // Native animated background canvas effects: `effect = "name" | { ... }` or `effects = { ... }`.
+    if let Ok(val) = tbl.get::<Value>("effect")
+        && !val.is_nil()
+        && let Some(spec) = parse_lua_effect_entry(val)
+    {
+        bg.lua_effects.push(spec.clone());
+        bundle.effect_specs.push(spec);
+    }
+    if let Ok(list) = tbl.get::<Table>("effects") {
+        for val in list.sequence_values::<Value>().flatten() {
+            if let Some(spec) = parse_lua_effect_entry(val) {
+                bg.lua_effects.push(spec.clone());
+                bundle.effect_specs.push(spec);
+            }
+        }
+    }
 }
+
+
 
 fn apply_header_config(tbl: &Table, bundle: &mut LuaConfigBundle) {
     let h = &mut bundle.config.header;
@@ -1043,7 +1121,9 @@ fn parse_gradient_table(tbl: &Table) -> Option<ContainerGradient> {
 }
 
 fn parse_border_table(tbl: &Table) -> mlua::Result<ContainerBorderConfig> {
-    let enabled = tbl.get::<Option<bool>>("enabled")?.unwrap_or(true);
+    let enabled = tbl
+        .get::<Option<bool>>("enabled")?
+        .unwrap_or(true);
     let style = match tbl.get::<Option<String>>("style")? {
         Some(raw) => Some(parse_border_style(&raw).map_err(mlua::Error::RuntimeError)?),
         None => None,
@@ -1065,7 +1145,9 @@ fn parse_border_table(tbl: &Table) -> mlua::Result<ContainerBorderConfig> {
     })
 }
 
-fn parse_container_style_table(tbl: &Table) -> mlua::Result<crate::ui::container::ContainerStyle> {
+fn parse_container_style_table(
+    tbl: &Table,
+) -> mlua::Result<crate::ui::container::ContainerStyle> {
     let mut style = crate::ui::container::ContainerStyle::default();
     if let Ok(bg) = tbl.get::<String>("background") {
         let low = bg.trim().to_ascii_lowercase();
@@ -1979,10 +2061,7 @@ mod tests {
         assert_eq!(bundle.config.footer.color.as_deref(), Some("#abcdef"));
         assert_eq!(bundle.config.footer.animation.as_deref(), Some("pulse"));
         assert_eq!(bundle.config.footer.text, "updated");
-        assert_eq!(
-            bundle.config.background.base.color.as_deref(),
-            Some("#112233")
-        );
+        assert_eq!(bundle.config.background.base.color.as_deref(), Some("#112233"));
         assert!((bundle.config.background.opacity - 0.75).abs() < f32::EPSILON);
     }
 
@@ -2022,7 +2101,7 @@ mod tests {
         );
     }
 
-    #[test]
+        #[test]
     fn background_color_and_opacity_reach_the_runtime_schema() {
         let bundle = crate::lua::load_lua_config_str(
             r##"
@@ -2047,14 +2126,11 @@ mod tests {
         assert!((bundle.config.background.opacity - 0.75).abs() < f32::EPSILON);
         assert!(bundle.config.background.layers.is_empty());
         assert!(bundle.config.background.preset.is_none());
-        assert_eq!(
-            bundle.config.background.effect,
-            crate::config::EffectKind::None
-        );
+        assert_eq!(bundle.config.background.effect, crate::config::EffectKind::None);
         assert!(bundle.config.background.enabled);
     }
 
-    #[test]
+#[test]
     fn changing_background_base_back_to_theme_clears_transparent_mode() {
         let bundle = crate::lua::load_lua_config_str(
             r##"
