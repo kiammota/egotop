@@ -2,8 +2,8 @@ use crate::animation::AnimationCatalog;
 use crate::cli::ui::CliLogger;
 use crate::config::{Config, default_config_path, load_all_themes, load_from_path, paths};
 use crate::packages::{
-    PackagePaths, activate_configuration, deactivate_to_original, list_installed_configs,
-    resolve_active_profile, short_identity,
+    PackagePaths, activate_configuration, deactivate_to_original, inspect_local_modifications,
+    list_installed_configs, resolve_active_profile, short_identity,
 };
 use crate::runtime::pipeline::builtin_themes_lookup;
 use crate::runtime::{
@@ -63,13 +63,23 @@ fn list_command() -> Result<i32> {
         Some(hash) => records
             .iter()
             .find(|r| r.identity_hash == *hash)
-            .map(|r| format!("{}@{} ({})", r.name, r.version, short_identity(hash)))
+            .map(|r| {
+                let pkg_dir = pkg_paths.configs_dir.join(&r.dir_name);
+                let edited = inspect_local_modifications(&pkg_dir, Some(r))
+                    .map(|s| s.is_edited)
+                    .unwrap_or(false);
+                if edited {
+                    format!("{}@{} [EDITED] ({})", r.name, r.version, short_identity(hash))
+                } else {
+                    format!("{}@{} ({})", r.name, r.version, short_identity(hash))
+                }
+            })
             .unwrap_or_else(|| "original".to_string()),
         None => "original".to_string(),
     };
 
     println!(
-        "  {:<14} {:<12} {:<10} {:<14} {}",
+        "  {:<22} {:<12} {:<10} {:<14} {}",
         "NAME", "AUTHOR", "VERSION", "IDENTITY", "STATUS"
     );
     let orig_status = if active_identity.is_none() {
@@ -78,7 +88,7 @@ fn list_command() -> Result<i32> {
         "original"
     };
     println!(
-        "  {:<14} {:<12} {:<10} {:<14} {}",
+        "  {:<22} {:<12} {:<10} {:<14} {}",
         "original",
         "-",
         env!("CARGO_PKG_VERSION"),
@@ -87,14 +97,25 @@ fn list_command() -> Result<i32> {
     );
 
     for rec in &records {
-        let status = if active_identity.as_deref() == Some(rec.identity_hash.as_str()) {
-            "active"
+        let pkg_dir = pkg_paths.configs_dir.join(&rec.dir_name);
+        let edited = inspect_local_modifications(&pkg_dir, Some(rec))
+            .map(|s| s.is_edited)
+            .unwrap_or(false);
+        let display_name = if edited {
+            format!("{} [EDITED]", rec.name)
         } else {
-            "installed"
+            rec.name.clone()
+        };
+        let is_active = active_identity.as_deref() == Some(rec.identity_hash.as_str());
+        let status = match (is_active, edited) {
+            (true, true) => "active (EDITED)",
+            (true, false) => "active",
+            (false, true) => "installed (EDITED)",
+            (false, false) => "installed",
         };
         println!(
-            "  {:<14} {:<12} {:<10} {:<14} {}",
-            rec.name,
+            "  {:<22} {:<12} {:<10} {:<14} {}",
+            display_name,
             rec.author,
             rec.version,
             short_identity(&rec.identity_hash),

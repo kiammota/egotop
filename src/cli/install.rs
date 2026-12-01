@@ -1,6 +1,7 @@
 use crate::cli::ui::CliLogger;
 use crate::packages::{
-    InstallResolution, PackagePaths, activate_configuration, install_configuration, short_identity,
+    InstallResolution, PackagePaths, activate_configuration, install_configuration,
+    short_identity, update_installed_configuration,
 };
 use anyhow::Result;
 use clap::Args;
@@ -13,6 +14,10 @@ pub struct InstallArgs {
     /// Install without automatically activating the configuration
     #[arg(long)]
     pub no_activate: bool,
+
+    /// Overwrite an existing locally EDITED configuration when updating
+    #[arg(long)]
+    pub force: bool,
 }
 
 pub fn handle(args: InstallArgs) -> Result<i32> {
@@ -22,10 +27,16 @@ pub fn handle(args: InstallArgs) -> Result<i32> {
     ui.header("egotop install");
     ui.subtitle(&format!("Installing {}", args.target));
 
-    match install_configuration(&paths, &args.target) {
+    let resolution = if args.force && std::path::Path::new(&args.target).exists() {
+        update_installed_configuration(&paths, std::path::Path::new(&args.target), true)
+            .map(InstallResolution::Installed)
+    } else {
+        install_configuration(&paths, &args.target)
+    };
+    match resolution {
         Ok(InstallResolution::Installed(outcome)) => {
             ui.step_ok("Validated manifest and compatibility");
-            ui.step_ok("Passed security audit (0 threats detected)");
+            ui.step_ok("Passed static security audit (0 violations; runtime Lua sandbox enforced)");
             ui.step_ok("Verified SHA-256 identity and file checksums");
             ui.step_ok("Installed atomically into ~/.config/egotop/configs/");
             if !args.no_activate {

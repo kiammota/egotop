@@ -1,5 +1,5 @@
 use egotop::animation::{
-    AnimationCatalog, BackgroundEffect, BackgroundPipeline, TransitionPlayer,
+    AnimationCatalog, BackgroundPipeline, TransitionPlayer,
 };
 use egotop::command::CommandLineState;
 use egotop::config::{ViewMode, paths};

@@ -181,6 +181,9 @@ pub fn configure_lua_vm(lua: &Lua, extra_root: Option<&Path>) -> mlua::Result<()
     let next_idx = searchers.raw_len() + 1;
     searchers.set(next_idx, fallback)?;
 
+    // Enforce hard Lua 5.4 VM memory limit (32 MiB) so untrusted configs cannot OOM Egotop.
+    let _ = lua.set_memory_limit(crate::packages::limits::DEFAULT_SECURITY_LIMITS.lua_memory_limit_bytes);
+
     // Harden Lua VM sandbox: remove dangerous stdlib I/O, shell, debug, native loader, and
     // dynamic code-loading globals so even obfuscated Lua code cannot run commands or access files.
     globals.set("io", Value::Nil)?;
@@ -257,6 +260,40 @@ pub fn load_lua_config_str(
     let state = Arc::new(Mutex::new(LuaConfigBundle::default()));
     api::register_egotop_api(&lua, Arc::clone(&state))
         .map_err(|e| format!("Failed to register egotop Lua API: {e}"))?;
+
+    // Enforce hard instruction & wall-clock execution limits during config evaluation
+    // so infinite loops or runaway recursion can never hang Egotop.
+    {
+        use std::sync::Arc;
+        use std::sync::atomic::{AtomicU64, Ordering};
+        use std::time::Instant;
+
+        let limits = crate::packages::limits::DEFAULT_SECURITY_LIMITS;
+        let step: u32 = 10_000;
+        let max_steps = (limits.lua_instruction_limit / step as u64).max(1);
+        let max_ms = limits.lua_execution_timeout_ms;
+        let counter = Arc::new(AtomicU64::new(0));
+        let started = Instant::now();
+        let _ = lua.set_hook(
+            mlua::HookTriggers::new().every_nth_instruction(step),
+            move |_lua, _debug| {
+                let n = counter.fetch_add(1, Ordering::Relaxed) + 1;
+                if n > max_steps {
+                    return Err(mlua::Error::RuntimeError(
+                        "[SECURITY] Execution aborted: Lua instruction limit exceeded (possible infinite loop)."
+                            .to_string(),
+                    ));
+                }
+                if started.elapsed().as_millis() as u64 > max_ms {
+                    return Err(mlua::Error::RuntimeError(
+                        "[SECURITY] Execution aborted: Lua execution time limit exceeded."
+                            .to_string(),
+                    ));
+                }
+                Ok(mlua::VmState::Continue)
+            },
+        );
+    }
 
     lua.load(code).set_name(chunk_name).exec().map_err(|e| {
         let message = e.to_string();

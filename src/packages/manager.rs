@@ -3,8 +3,9 @@ use crate::lua::load_lua_config_str;
 use crate::packages::archive::is_official_dependency_available;
 use crate::packages::security::audit_package_directory;
 use crate::packages::identity::{
-    compute_file_hashes, compute_package_integrity_hash, normalize_metadata,
+    compute_file_hashes, compute_package_integrity_hash, normalize_metadata, sha256_bytes,
 };
+use std::collections::BTreeMap;
 use crate::packages::manifest::{
     CURRENT_EGOTOP_VERSION, ConfigRegistry, InstalledConfigRecord, PackageManifest,
     check_egotop_compatibility,
@@ -84,10 +85,29 @@ impl ActiveProfileContext {
         matches!(self, Self::Original { .. })
     }
 
+    pub fn is_edited(&self) -> bool {
+        match self {
+            Self::Original { .. } => false,
+            Self::External {
+                record,
+                package_dir,
+                ..
+            } => inspect_local_modifications(package_dir, Some(record))
+                .map(|s| s.is_edited)
+                .unwrap_or(false),
+        }
+    }
+
     pub fn display_label(&self) -> String {
         match self {
             Self::Original { .. } => "original".to_string(),
-            Self::External { record, .. } => format!("{}@{}", record.name, record.version),
+            Self::External { record, .. } => {
+                if self.is_edited() {
+                    format!("{}@{} [EDITED]", record.name, record.version)
+                } else {
+                    format!("{}@{}", record.name, record.version)
+                }
+            }
         }
     }
 }
@@ -172,10 +192,128 @@ pub fn resolve_installed_config(
     }
 }
 
-/// Validates an installed package directory completely:
-/// manifest schema, directory-vs-identity match, compatibility, all file SHA-256 hashes,
-/// absence of unexpected files, official dependencies, and Lua loading.
-pub fn verify_installed_directory(package_dir: &Path) -> Result<PackageManifest, String> {
+/// Detailed local-modification status for an installed configuration directory.
+///
+/// Clearly separates:
+/// - `published_identity_hash`: deterministic identity hash from the original published package.
+/// - `installed_integrity_hash`: original baseline aggregate SHA-256 captured at install time.
+/// - `current_integrity_hash`: live aggregate SHA-256 computed from actual file contents on disk.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LocalEditStatus {
+    pub is_edited: bool,
+    pub published_identity_hash: String,
+    pub installed_integrity_hash: String,
+    pub current_integrity_hash: String,
+    pub modified_files: Vec<String>,
+    pub added_files: Vec<String>,
+    pub removed_files: Vec<String>,
+}
+
+fn collect_managed_file_hashes(
+    root: &Path,
+    current: &Path,
+    out: &mut BTreeMap<String, String>,
+) -> Result<(), String> {
+    let entries = fs::read_dir(current)
+        .map_err(|e| format!("Cannot read '{}': {e}", current.display()))?;
+    for entry in entries.flatten() {
+        let path = entry.path();
+        let name = entry.file_name().to_string_lossy().to_string();
+        if name.starts_with('.') {
+            continue;
+        }
+        let meta = fs::symlink_metadata(&path)
+            .map_err(|e| format!("Cannot stat '{}': {e}", path.display()))?;
+        if meta.file_type().is_symlink() {
+            continue;
+        }
+        if meta.is_dir() {
+            collect_managed_file_hashes(root, &path, out)?;
+            continue;
+        }
+        if !meta.file_type().is_file() {
+            continue;
+        }
+        let rel = path
+            .strip_prefix(root)
+            .unwrap_or(&path)
+            .to_string_lossy()
+            .replace('\\', "/");
+        if rel == "manifest.toml" {
+            continue;
+        }
+        let bytes = fs::read(&path)
+            .map_err(|e| format!("Cannot read '{}' for content hashing: {e}", path.display()))?;
+        out.insert(rel, sha256_bytes(&bytes));
+    }
+    Ok(())
+}
+
+/// Inspects an installed configuration directory by hashing actual file contents on disk
+/// and comparing them against the original installed baseline (never mtime-only).
+///
+/// - Modified, added, or removed managed files set `is_edited = true`.
+/// - Restoring the exact original bytes clears `is_edited` back to `false` automatically.
+/// - Never mutates `manifest.toml` or overwrites the baseline hashes.
+pub fn inspect_local_modifications(
+    package_dir: &Path,
+    baseline: Option<&InstalledConfigRecord>,
+) -> Result<LocalEditStatus, String> {
+    let manifest = PackageManifest::load_from_path(&package_dir.join("manifest.toml"))?;
+    let baseline_files: &BTreeMap<String, String> = match baseline {
+        Some(rec) if !rec.installed_files.is_empty() => &rec.installed_files,
+        _ => &manifest.integrity.files,
+    };
+    let installed_integrity_hash = match baseline {
+        Some(rec) if !rec.integrity_hash.is_empty() => rec.integrity_hash.clone(),
+        _ if !manifest.integrity.hash.is_empty() => manifest.integrity.hash.clone(),
+        _ => compute_package_integrity_hash(baseline_files),
+    };
+
+    let mut current_files = BTreeMap::new();
+    collect_managed_file_hashes(package_dir, package_dir, &mut current_files)?;
+    let current_integrity_hash = compute_package_integrity_hash(&current_files);
+
+    let mut modified_files = Vec::new();
+    let mut added_files = Vec::new();
+    let mut removed_files = Vec::new();
+
+    for (rel, orig_hash) in baseline_files {
+        match current_files.get(rel) {
+            None => removed_files.push(rel.clone()),
+            Some(cur_hash) if cur_hash != orig_hash => modified_files.push(rel.clone()),
+            Some(_) => {}
+        }
+    }
+    for rel in current_files.keys() {
+        if !baseline_files.contains_key(rel) {
+            added_files.push(rel.clone());
+        }
+    }
+
+    let is_edited =
+        !modified_files.is_empty() || !added_files.is_empty() || !removed_files.is_empty();
+
+    Ok(LocalEditStatus {
+        is_edited,
+        published_identity_hash: manifest.identity.hash,
+        installed_integrity_hash,
+        current_integrity_hash,
+        modified_files,
+        added_files,
+        removed_files,
+    })
+}
+
+/// Validates an installed package directory and returns both its manifest and `LocalEditStatus`.
+///
+/// Local modifications (`EDITED`) are allowed and preserved so users can customize installed
+/// configurations freely, while manifest validity, Egotop compatibility, dependencies, strict
+/// static security auditing, and sandboxed Lua loading are still enforced.
+pub fn verify_installed_directory_with_status(
+    package_dir: &Path,
+    baseline: Option<&InstalledConfigRecord>,
+) -> Result<(PackageManifest, LocalEditStatus), String> {
     if !package_dir.is_dir() {
         return Err(format!(
             "Installed configuration directory '{}' does not exist",
@@ -200,25 +338,9 @@ pub fn verify_installed_directory(package_dir: &Path) -> Result<PackageManifest,
     let lua_path = package_dir.join("egotop.lua");
     let lua_src = fs::read_to_string(&lua_path)
         .map_err(|e| format!("Missing or unreadable egotop.lua: {e}"))?;
-    manifest.verify_identity_against_lua(&lua_src)?;
 
-    // Verify all expected files and their SHA-256 hashes.
-    let expected_files: Vec<String> = manifest.integrity.files.keys().cloned().collect();
-    let actual_hashes = compute_file_hashes(package_dir, &expected_files)?;
-    for (rel, expected_hash) in &manifest.integrity.files {
-        let actual = actual_hashes
-            .get(rel)
-            .ok_or_else(|| format!("Missing file '{rel}' in installed package"))?;
-        if actual != expected_hash {
-            return Err(format!(
-                "Integrity verification failed for '{rel}': file was modified"
-            ));
-        }
-    }
-    let computed_integrity = compute_package_integrity_hash(&actual_hashes);
-    if !manifest.integrity.hash.is_empty() && computed_integrity != manifest.integrity.hash {
-        return Err("Package integrity hash mismatch".into());
-    }
+    // Compute live EDITED status against original installed baseline (never fails on local edits).
+    let edit_status = inspect_local_modifications(package_dir, baseline)?;
 
     // Check official dependencies.
     for dep in &manifest.dependencies.official {
@@ -227,13 +349,19 @@ pub fn verify_installed_directory(package_dir: &Path) -> Result<PackageManifest,
         }
     }
 
-    // Run strict security audit before activating or executing Lua code.
+    // Run strict security audit before activating or executing Lua code (even on EDITED configs).
     audit_package_directory(package_dir)?.into_result()?;
 
     // Verify Lua loads cleanly within this isolated package root.
     load_lua_config_str(&lua_src, "egotop.lua", Some(package_dir))
         .map_err(|e| format!("Lua configuration failed to load: {e}"))?;
 
+    Ok((manifest, edit_status))
+}
+
+/// Validates an installed package directory (allowing legitimate local `EDITED` modifications).
+pub fn verify_installed_directory(package_dir: &Path) -> Result<PackageManifest, String> {
+    let (manifest, _) = verify_installed_directory_with_status(package_dir, None)?;
     Ok(manifest)
 }
 
@@ -269,7 +397,7 @@ pub fn activate_configuration(
     };
 
     let package_dir = paths.configs_dir.join(&record.dir_name);
-    verify_installed_directory(&package_dir)?;
+    verify_installed_directory_with_status(&package_dir, Some(&record))?;
 
     let mut registry = ConfigRegistry::rebuild_from_disk(
         &paths.configs_dir,
@@ -600,12 +728,23 @@ pub fn diagnose_configuration(paths: &PackagePaths, target: Option<&str>) -> Doc
 
             let lua_src = fs::read_to_string(&config_path).ok();
             if let (Some(m), Some(src)) = (&manifest, &lua_src) {
+                let edit_status = inspect_local_modifications(&package_dir, Some(&record)).ok();
                 match m.verify_identity_against_lua(src) {
                     Ok(()) => checks.push(DoctorCheck {
                         label: "Identity verification".into(),
                         status: DoctorStatus::Ok,
                         detail: None,
                     }),
+                    Err(_) if edit_status.as_ref().is_some_and(|s| s.is_edited) => {
+                        checks.push(DoctorCheck {
+                            label: "Identity verification".into(),
+                            status: DoctorStatus::Warn,
+                            detail: Some(format!(
+                                "EDITED locally (original published identity: {})",
+                                &m.identity.hash[..m.identity.hash.len().min(12)]
+                            )),
+                        });
+                    }
                     Err(err) => checks.push(DoctorCheck {
                         label: "Identity verification".into(),
                         status: DoctorStatus::Fail,
@@ -626,40 +765,38 @@ pub fn diagnose_configuration(paths: &PackagePaths, target: Option<&str>) -> Doc
                     }),
                 }
 
-                let expected_files: Vec<String> = m.integrity.files.keys().cloned().collect();
-                match compute_file_hashes(&package_dir, &expected_files) {
-                    Ok(actual) => {
-                        let mismatch = m
-                            .integrity
-                            .files
-                            .iter()
-                            .find(|(k, v)| actual.get(*k) != Some(*v));
-                        let agg = compute_package_integrity_hash(&actual);
-                        if let Some((file, _)) = mismatch {
-                            checks.push(DoctorCheck {
-                                label: "Package integrity".into(),
-                                status: DoctorStatus::Fail,
-                                detail: Some(format!("Checksum mismatch for '{file}'")),
-                            });
-                        } else if !m.integrity.hash.is_empty() && agg != m.integrity.hash {
-                            checks.push(DoctorCheck {
-                                label: "Package integrity".into(),
-                                status: DoctorStatus::Fail,
-                                detail: Some("Aggregate integrity hash mismatch".into()),
-                            });
-                        } else {
-                            checks.push(DoctorCheck {
+                match &edit_status {
+                    Some(st) if !st.is_edited => checks.push(DoctorCheck {
+                        label: "Package integrity".into(),
+                        status: DoctorStatus::Ok,
+                        detail: Some("Matches original installed baseline".into()),
+                    }),
+                    Some(st) => checks.push(DoctorCheck {
+                        label: "Local modifications".into(),
+                        status: DoctorStatus::Warn,
+                        detail: Some(format!(
+                            "EDITED ({} modified, {} added, {} removed)",
+                            st.modified_files.len(),
+                            st.added_files.len(),
+                            st.removed_files.len()
+                        )),
+                    }),
+                    None => {
+                        let expected_files: Vec<String> =
+                            m.integrity.files.keys().cloned().collect();
+                        match compute_file_hashes(&package_dir, &expected_files) {
+                            Ok(_) => checks.push(DoctorCheck {
                                 label: "Package integrity".into(),
                                 status: DoctorStatus::Ok,
                                 detail: None,
-                            });
+                            }),
+                            Err(err) => checks.push(DoctorCheck {
+                                label: "Package integrity".into(),
+                                status: DoctorStatus::Fail,
+                                detail: Some(err),
+                            }),
                         }
                     }
-                    Err(err) => checks.push(DoctorCheck {
-                        label: "Package integrity".into(),
-                        status: DoctorStatus::Fail,
-                        detail: Some(err),
-                    }),
                 }
 
                 match audit_package_directory(&package_dir).and_then(|r| r.into_result()) {
