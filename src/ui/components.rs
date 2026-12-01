@@ -115,6 +115,17 @@ impl ComponentAnimationStore {
         self.states.get(name)
     }
 
+    /// Immediately re-renders active Lua component canvases after an interactive input event
+    /// (such as scroll, key press, or click) without advancing animation clocks or bypassing
+    /// per-component FPS throttling for `update()`.
+    pub fn refresh_interactive_canvases(&mut self) {
+        for state in self.states.values_mut() {
+            if let ComponentAnimState::LuaCanvas(lua_state) = state {
+                lua_state.instance.rerender_immediate();
+            }
+        }
+    }
+
     pub fn canvas_overlay(&self, name: &str) -> Option<&LuaCanvasState> {
         self.canvas_overlays.get(name)
     }

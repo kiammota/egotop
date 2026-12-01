@@ -19,7 +19,7 @@ use crate::runtime::{
 use crate::system::{SystemCollector, SystemSnapshot};
 use crate::terminal::TerminalGuard;
 use crate::terminal::diagnostics::TerminalDiagnostics;
-use crate::terminal::input::{InputEvent, poll_event};
+use crate::terminal::input::{InputEvent, InputRenderScheduler, poll_and_drain_events};
 use crate::terminal::renderer::{CursorStartupState, draw_frame_with_lua};
 use crate::ui::borders::parse_border_style;
 use crate::ui::customizer::{
@@ -245,19 +245,32 @@ impl App {
             la.resize(initial_size.width, initial_size.height);
         }
 
-        let mut last_frame = Instant::now();
-        let mut last_sys_refresh = Instant::now();
-        let mut next_tick = Instant::now();
+        let now0 = Instant::now();
+        let mut last_sys_refresh = now0;
+        let mut scheduler = InputRenderScheduler::new(now0, self.config.general.animation_fps);
+        let mut pending_events: Vec<InputEvent> = Vec::with_capacity(32);
+        let hot_reload_cap = Duration::from_millis(100);
 
         while !self.should_quit && !crate::terminal::termination_requested() {
-            let now = Instant::now();
-            let frame_budget = Duration::from_secs_f64(
-                1.0 / (self.config.general.animation_fps.clamp(1, 120) as f64),
-            );
-            let tick_due = now >= next_tick;
-            if tick_due {
-                next_tick = now + frame_budget;
+            // 1. Drain any immediately ready keyboard/mouse/resize events first (zero latency).
+            pending_events.clear();
+            let _ = poll_and_drain_events(Duration::ZERO, &mut pending_events)?;
+            let mut batch_changed = false;
+            for ev in pending_events.drain(..) {
+                if self.handle_input_event(ev, &mut guard, &mut last_sys_refresh)? {
+                    batch_changed = true;
+                }
+                if self.should_quit {
+                    return Ok(());
+                }
             }
+            if batch_changed {
+                self.anim_store.refresh_interactive_canvases();
+                scheduler.mark_ui_dirty();
+            }
+
+            let now = Instant::now();
+            scheduler.sync_fps(now, self.config.general.animation_fps);
             let sys_interval = Duration::from_millis(self.config.general.refresh_rate_ms.max(100));
 
             if !self.startup_cursor.pending && now.duration_since(last_sys_refresh) >= sys_interval
@@ -266,123 +279,141 @@ impl App {
                 self.snapshot = self.collector.collect(sz.width, sz.height);
                 crate::lua::metrics::publish(&self.snapshot);
                 last_sys_refresh = now;
+                scheduler.mark_ui_dirty();
             }
 
             if let Some((_, expires_at)) = &self.status_toast
                 && now >= *expires_at
             {
                 self.status_toast = None;
+                scheduler.mark_ui_dirty();
             }
-
-            let dt = now
-                .duration_since(last_frame)
-                .as_secs_f32()
-                .clamp(0.001, 0.25);
-            let dt_ms = now.duration_since(last_frame).as_millis() as u64;
-            last_frame = now;
-            self.fps = (self.fps * 0.85) + ((1.0 / dt) * 0.15);
 
             if let Some(commit) = self.runtime.poll() {
                 self.apply_runtime_commit(&commit, &guard)?;
+                scheduler.sync_fps(now, self.config.general.animation_fps);
+                scheduler.mark_ui_dirty();
             }
 
-            if self.startup_cursor.pending {
-                self.startup_cursor.update_blink(
-                    dt_ms,
-                    self.config.startup.cursor.blink,
-                    self.config.startup.cursor.blink_interval,
-                );
-            } else if !self.paused {
-                let sz = guard.terminal.size()?;
-                let vp = Rect::new(0, 0, sz.width, sz.height);
-                let layout = compute_dashboard_layout(vp, &self.config, self.view_mode);
-                self.effect.update(dt, &self.config.background);
-                self.anim_store
-                    .update_all(dt, &layout, &self.config, &self.animations);
-                self.transition.update(dt);
-                if let Some(la) = &mut self.lua_anim {
-                    la.update(dt);
-                    self.reveal.progress = la.reveal_progress();
-                    if la.is_finished() {
-                        self.transition.stop();
-                        self.reveal = RevealState::complete();
-                        self.lua_anim = None;
-                    }
-                } else {
-                    self.reveal.advance(dt);
-                }
-            }
+            // 2. Step visual animations strictly on the Lua-configured FPS schedule.
+            if scheduler.should_step_animations(now) {
+                let (dt, dt_ms) = scheduler.consume_animation_tick(now);
+                self.fps = (self.fps * 0.85) + ((1.0 / dt) * 0.15);
 
-            let toast_text = self.status_toast.as_ref().map(|(s, _)| s.as_str());
-            let transparent_bg = self.config.background.transparent
-                || self.theme.background == ratatui::style::Color::Reset;
-            let ctx = RenderContext {
-                config: &self.config,
-                theme: &self.theme,
-                snapshot: &self.snapshot,
-                reveal: &self.reveal,
-                view_mode: self.view_mode,
-                paused: self.paused,
-                show_help: self.show_help,
-                fps: self.fps,
-                status_toast: toast_text,
-                transparent_bg,
-                config_error_count: self.runtime.diagnostics().error_count(),
-            };
-
-            let config_ref = &self.config;
-            let effect_ref: &dyn BackgroundEffect = &self.effect;
-            let transition_ref = &self.transition;
-            let lua_anim_ref = self.lua_anim.as_ref();
-            let anim_store_ref = &self.anim_store;
-            let customizer_ref = &mut self.customizer;
-            let diagnostics_ui_ref = &mut self.diagnostics_ui;
-            let diagnostics_ref = self.runtime.diagnostics();
-            let cmd_ref = &self.command_line;
-            let startup_ref = &self.startup_cursor;
-            let themes_ref = &self.theme_list;
-            let anim_ref = &self.animations;
-
-            guard.terminal.draw(|frame| {
-                draw_frame_with_lua(
-                    frame,
-                    config_ref,
-                    effect_ref,
-                    transition_ref,
-                    lua_anim_ref,
-                    anim_store_ref,
-                    customizer_ref,
-                    cmd_ref,
-                    startup_ref,
-                    themes_ref,
-                    anim_ref,
-                    &ctx,
-                );
-                if diagnostics_ui_ref.open {
-                    render_diagnostics_overlay(
-                        frame,
-                        frame.area(),
-                        diagnostics_ui_ref,
-                        diagnostics_ref,
-                        ctx.theme,
+                if self.startup_cursor.pending {
+                    self.startup_cursor.update_blink(
+                        dt_ms,
+                        self.config.startup.cursor.blink,
+                        self.config.startup.cursor.blink_interval,
                     );
+                } else if !self.paused {
+                    let sz = guard.terminal.size()?;
+                    let vp = Rect::new(0, 0, sz.width, sz.height);
+                    let layout = compute_dashboard_layout(vp, &self.config, self.view_mode);
+                    self.effect.update(dt, &self.config.background);
+                    self.anim_store
+                        .update_all(dt, &layout, &self.config, &self.animations);
+                    self.transition.update(dt);
+                    if let Some(la) = &mut self.lua_anim {
+                        la.update(dt);
+                        self.reveal.progress = la.reveal_progress();
+                        if la.is_finished() {
+                            self.transition.stop();
+                            self.reveal = RevealState::complete();
+                            self.lua_anim = None;
+                        }
+                    } else {
+                        self.reveal.advance(dt);
+                    }
                 }
-                if let Some(intro) =
-                    lua_anim_ref.filter(|anim| anim.is_intro() && !anim.is_finished())
-                {
-                    let area = frame.area();
-                    intro.compose_intro(frame.buffer_mut(), area, ctx.theme);
-                }
-            })?;
+                scheduler.mark_ui_dirty();
+            }
 
-            let wait = next_tick
-                .saturating_duration_since(Instant::now())
-                .min(Duration::from_millis(50));
-            if let Some(ev) = poll_event(wait)? {
-                self.handle_input_event(ev, &mut guard, &mut last_sys_refresh)?;
-                // Drain any immediately queued input events before instant redraw
-                while let Some(queued) = poll_event(Duration::ZERO)? {
-                    self.handle_input_event(queued, &mut guard, &mut last_sys_refresh)?;
+            // 3. Draw only when an FPS tick occurred OR an input event mutated UI state.
+            if scheduler.should_draw(now) {
+                let toast_text = self.status_toast.as_ref().map(|(s, _)| s.as_str());
+                let transparent_bg = self.config.background.transparent
+                    || self.theme.background == ratatui::style::Color::Reset;
+                let ctx = RenderContext {
+                    config: &self.config,
+                    theme: &self.theme,
+                    snapshot: &self.snapshot,
+                    reveal: &self.reveal,
+                    view_mode: self.view_mode,
+                    paused: self.paused,
+                    show_help: self.show_help,
+                    fps: self.fps,
+                    status_toast: toast_text,
+                    transparent_bg,
+                    config_error_count: self.runtime.diagnostics().error_count(),
+                };
+
+                let config_ref = &self.config;
+                let effect_ref: &dyn BackgroundEffect = &self.effect;
+                let transition_ref = &self.transition;
+                let lua_anim_ref = self.lua_anim.as_ref();
+                let anim_store_ref = &self.anim_store;
+                let customizer_ref = &mut self.customizer;
+                let diagnostics_ui_ref = &mut self.diagnostics_ui;
+                let diagnostics_ref = self.runtime.diagnostics();
+                let cmd_ref = &self.command_line;
+                let startup_ref = &self.startup_cursor;
+                let themes_ref = &self.theme_list;
+                let anim_ref = &self.animations;
+
+                guard.terminal.draw(|frame| {
+                    draw_frame_with_lua(
+                        frame,
+                        config_ref,
+                        effect_ref,
+                        transition_ref,
+                        lua_anim_ref,
+                        anim_store_ref,
+                        customizer_ref,
+                        cmd_ref,
+                        startup_ref,
+                        themes_ref,
+                        anim_ref,
+                        &ctx,
+                    );
+                    if diagnostics_ui_ref.open {
+                        render_diagnostics_overlay(
+                            frame,
+                            frame.area(),
+                            diagnostics_ui_ref,
+                            diagnostics_ref,
+                            ctx.theme,
+                        );
+                    }
+                    if let Some(intro) =
+                        lua_anim_ref.filter(|anim| anim.is_intro() && !anim.is_finished())
+                    {
+                        let area = frame.area();
+                        intro.compose_intro(frame.buffer_mut(), area, ctx.theme);
+                    }
+                })?;
+                scheduler.mark_drawn();
+            }
+
+            // 4. Sleep in OS poll(2) until earliest deadline OR instant wake on keyboard/mouse input.
+            let after_draw = Instant::now();
+            let wait =
+                scheduler.poll_timeout(after_draw, last_sys_refresh + sys_interval, hot_reload_cap);
+            pending_events.clear();
+            let count = poll_and_drain_events(wait, &mut pending_events)?;
+            if count > 0 {
+                let mut wake_changed = false;
+                for ev in pending_events.drain(..) {
+                    if self.handle_input_event(ev, &mut guard, &mut last_sys_refresh)? {
+                        wake_changed = true;
+                    }
+                    if self.should_quit {
+                        return Ok(());
+                    }
+                }
+                if wake_changed {
+                    self.anim_store.refresh_interactive_canvases();
+                    scheduler.mark_ui_dirty();
                 }
             }
         }
@@ -412,12 +443,15 @@ impl App {
         self.reveal = RevealState::new(0.65);
     }
 
+    /// Processes a single input event immediately. Returns `Ok(true)` if visible UI state
+    /// changed and requires an immediate redraw, or `Ok(false)` for no-op events (e.g. mouse move
+    /// while no interactive overlay is open).
     fn handle_input_event(
         &mut self,
         ev: InputEvent,
         guard: &mut TerminalGuard,
         last_sys_refresh: &mut Instant,
-    ) -> Result<()> {
+    ) -> Result<bool> {
         let sz = guard.terminal.size()?;
         let viewport = Rect::new(0, 0, sz.width, sz.height);
 
@@ -451,7 +485,7 @@ impl App {
                         )
                     {
                         self.should_quit = true;
-                        return Ok(());
+                        return Ok(true);
                     }
                     if self.config.init.wait_for_input
                         || matches!(key.code, KeyCode::Enter | KeyCode::Char(' '))
@@ -461,11 +495,12 @@ impl App {
                     }
                 }
             }
-            return Ok(());
+            return Ok(true);
         }
 
-        match ev {
+        let changed = match ev {
             InputEvent::Resize(w, h) => {
+                crate::lua::effects::reset_viewport_scroll();
                 self.effect.resize(w, h, &self.config.background);
                 if let Some(la) = &mut self.lua_anim {
                     la.resize(w, h);
@@ -476,10 +511,9 @@ impl App {
                     compute_dashboard_layout(Rect::new(0, 0, w, h), &self.config, self.view_mode);
                 self.anim_store
                     .update_all(0.0, &layout, &self.config, &self.animations);
+                true
             }
-            InputEvent::Mouse(mouse) => {
-                self.handle_mouse(mouse, viewport, guard)?;
-            }
+            InputEvent::Mouse(mouse) => self.handle_mouse(mouse, viewport, guard)?,
             InputEvent::Key(key) => {
                 if self
                     .lua_anim
@@ -495,7 +529,7 @@ impl App {
                     self.lua_anim = None;
                     self.reveal = RevealState::complete();
                     self.set_toast("Intro skipped");
-                    return Ok(());
+                    return Ok(true);
                 }
                 if self.command_line.active {
                     self.handle_command_key(key, guard, viewport)?;
@@ -506,9 +540,10 @@ impl App {
                 } else {
                     self.handle_normal_key(key, guard, viewport, last_sys_refresh)?;
                 }
+                true
             }
-        }
-        Ok(())
+        };
+        Ok(changed)
     }
 
     fn handle_mouse(
@@ -516,16 +551,16 @@ impl App {
         mouse: MouseEvent,
         _viewport: Rect,
         guard: &TerminalGuard,
-    ) -> Result<()> {
+    ) -> Result<bool> {
         if !self.customizer.open {
             match mouse.kind {
                 MouseEventKind::ScrollUp => {
                     crate::lua::effects::adjust_viewport_scroll(-1);
-                    return Ok(());
+                    return Ok(true);
                 }
                 MouseEventKind::ScrollDown => {
                     crate::lua::effects::adjust_viewport_scroll(1);
-                    return Ok(());
+                    return Ok(true);
                 }
                 _ => {}
             }
@@ -537,13 +572,13 @@ impl App {
                 let m = self.customizer.modal_rect;
                 if col < m.x || col >= m.right() || row < m.y || row >= m.bottom() {
                     self.customizer.close();
-                    return Ok(());
+                    return Ok(true);
                 }
                 for (idx, tr) in self.customizer.tab_rects.iter().enumerate() {
                     if col >= tr.x && col < tr.right() && row == tr.y {
                         self.customizer.tab = CustomizerTab::all()[idx];
                         self.customizer.selected = 0;
-                        return Ok(());
+                        return Ok(true);
                     }
                 }
                 let cr = self.customizer.content_rect;
@@ -553,11 +588,12 @@ impl App {
                     if clicked_idx < len {
                         self.customizer.selected = clicked_idx;
                         self.activate_customizer_selection(false, guard)?;
+                        return Ok(true);
                     }
                 }
             }
         }
-        Ok(())
+        Ok(false)
     }
 
     fn handle_command_key(

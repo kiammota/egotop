@@ -353,6 +353,61 @@ impl LuaCanvasInstance {
         }
     }
 
+    /// Re-executes only the Lua `render(canvas, ctx)` callback immediately without advancing
+    /// animation time (`elapsed`), resetting `accum_dt`, or invoking `update(dt, t, ctx)`.
+    ///
+    /// Used when an interactive input event (such as scroll, key press, or click) mutates
+    /// UI state so components reflect the interaction immediately even at low FPS (e.g. 1–2 FPS).
+    pub fn rerender_immediate(&mut self) {
+        let Some(inner) = self.inner.as_mut() else {
+            return;
+        };
+        let Ok(fx) = inner.lua.registry_value::<Table>(&inner.module_key) else {
+            return;
+        };
+        let Ok(st) = inner.lua.registry_value::<Table>(&inner.state_key) else {
+            return;
+        };
+        let Ok(ctx) = build_script_ctx(
+            &self.owner_name,
+            &self.owner_description,
+            &self.theme_snapshot,
+            &inner.lua,
+            inner.width,
+            inner.height,
+            0.0,
+            inner.elapsed,
+            inner.fps,
+            Some(st),
+        ) else {
+            return;
+        };
+
+        if !inner.init_called {
+            inner.init_called = true;
+            if let Ok(Value::Function(init_fn)) = fx.get::<Value>("init")
+                && let Err(e) = init_fn.call::<()>(ctx.clone())
+            {
+                inner.last_error = Some(e.to_string());
+                return;
+            }
+        }
+
+        {
+            let mut guard = self.canvas_buf.lock().unwrap();
+            guard.resize(inner.width, inner.height);
+            guard.begin_frame();
+        }
+        let canvas_handle =
+            LuaCanvasHandle::new(Arc::clone(&self.canvas_buf), self.theme_snapshot.clone());
+
+        if let Ok(Value::Function(render_fn)) = fx.get::<Value>("render")
+            && let Err(e) = render_fn.call::<()>((canvas_handle, ctx))
+        {
+            inner.last_error = Some(e.to_string());
+        }
+    }
+
     pub fn render(&self, buf: &mut Buffer, area: Rect, theme: &Theme) {
         if area.width == 0 || area.height == 0 {
             return;
