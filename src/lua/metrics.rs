@@ -32,8 +32,39 @@ pub fn snapshot_to_lua(lua: &Lua, snap: &SystemSnapshot) -> mlua::Result<Table> 
     os.set("arch", snap.os.arch.clone())?;
     os.set("hostname", snap.os.hostname.clone())?;
     os.set("host_model", snap.os.host_model.clone())?;
+    os.set("username", snap.os.username.clone())?;
     os.set("shell", snap.os.shell.clone())?;
     os.set("terminal", snap.os.terminal.clone())?;
+    os.set("terminal_font", snap.os.terminal_font.clone())?;
+    os.set("locale", snap.os.locale.clone())?;
+    os.set("gtk_theme", snap.os.gtk_theme.clone())?;
+    os.set("icons", snap.os.icons.clone())?;
+    os.set("ui_font", snap.os.ui_font.clone())?;
+    os.set("cursor_theme", snap.os.cursor_theme.clone())?;
+    let pkgs = lua.create_table()?;
+    let mut pkg_parts = Vec::new();
+    for (i, (mgr, count)) in snap.os.packages.iter().enumerate() {
+        let pt = lua.create_table()?;
+        pt.set("manager", mgr.clone())?;
+        pt.set("count", *count)?;
+        pkgs.set(i + 1, pt)?;
+        pkg_parts.push(format!("{count} ({mgr})"));
+    }
+    os.set("packages", pkgs)?;
+    if !pkg_parts.is_empty() {
+        os.set("packages_human", pkg_parts.join(", "))?;
+    }
+    let displays = lua.create_table()?;
+    for (i, d) in snap.os.displays.iter().enumerate() {
+        let dt = lua.create_table()?;
+        dt.set("name", d.name.clone())?;
+        dt.set("resolution", d.resolution.clone())?;
+        dt.set("refresh_hz", d.refresh_hz)?;
+        dt.set("size_inches", d.size_inches)?;
+        dt.set("internal", d.is_internal)?;
+        displays.set(i + 1, dt)?;
+    }
+    os.set("displays", displays)?;
     root.set("os", os)?;
 
     // CPU
