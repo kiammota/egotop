@@ -4,18 +4,6 @@ use crate::packages::{
     PackagePaths, ProfileResolution, remove_configuration, resolve_installed_config, short_identity,
 };
 use anyhow::Result;
-use clap::Args;
-
-#[derive(Debug, Args)]
-pub struct RemoveArgs {
-    /// Installed configuration name, name@version, or SHA-256 identity hash
-    pub target: String,
-}
-
-pub fn handle(args: RemoveArgs) -> Result<i32> {
-    let ui = CliLogger::detect();
-    remove_command(&ui, &[args.target])
-}
 
 pub fn remove_command(ui: &CliLogger, targets: &[String]) -> Result<i32> {
     let paths = PackagePaths::default_paths();

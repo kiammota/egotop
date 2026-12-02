@@ -5,23 +5,7 @@ use crate::packages::{
     resolve_installed_config, short_identity,
 };
 use anyhow::Result;
-use clap::Args;
-use std::path::{Path, PathBuf};
-
-#[derive(Debug, Args)]
-pub struct DoctorArgs {
-    /// Optional installed configuration name or identity hash to diagnose
-    #[arg(value_name = "CONFIG")]
-    pub target: Option<String>,
-}
-
-pub fn handle(args: DoctorArgs, config_override: Option<&Path>) -> Result<i32> {
-    let ui = CliLogger::detect();
-    let cfg_str = config_override
-        .map(|p| p.to_string_lossy().into_owned())
-        .or(args.target);
-    run_doctor(&ui, cfg_str.as_deref())
-}
+use std::path::PathBuf;
 
 pub fn run_doctor(ui: &CliLogger, config_arg: Option<&str>) -> Result<i32> {
     let mut paths = PackagePaths::default_paths();

@@ -6,27 +6,7 @@ use crate::packages::{
     short_identity, update_installed_configuration,
 };
 use anyhow::Result;
-use clap::Args;
 use std::path::Path;
-
-#[derive(Debug, Args)]
-pub struct InstallArgs {
-    /// Package name, name@version, SHA-256 identity hash, .zip path, or package directory
-    pub target: String,
-
-    /// Install without automatically activating the configuration
-    #[arg(long)]
-    pub no_activate: bool,
-
-    /// Overwrite an existing locally EDITED configuration when updating
-    #[arg(long)]
-    pub force: bool,
-}
-
-pub fn handle(args: InstallArgs) -> Result<i32> {
-    let ui = CliLogger::detect();
-    install_command(&ui, &[args.target], args.force, args.no_activate)
-}
 
 fn match_published_archives(
     candidates: &[PublishedPackageSummary],

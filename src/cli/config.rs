@@ -1,6 +1,6 @@
 use crate::animation::AnimationCatalog;
 use crate::cli::target::{config_not_found_message, resolve_config_source};
-use crate::cli::ui::{CliLogger, writeln_stderr, writeln_stdout, write_stdout};
+use crate::cli::ui::{CliLogger, write_stdout, writeln_stderr, writeln_stdout};
 use crate::config::{Config, load_all_themes, load_from_path, paths};
 use crate::packages::{
     ActiveProfileContext, PackagePaths, ProfileResolution, activate_configuration,
@@ -13,41 +13,9 @@ use crate::runtime::{
     parse_resource, validate_schema, validate_semantics,
 };
 use anyhow::{Context, Result};
-use clap::Args;
 use std::fs;
 use std::io::IsTerminal;
 use std::path::{Path, PathBuf};
-
-#[derive(Debug, Args)]
-pub struct ConfigArgs {
-    /// Configuration name/identity to activate, or built-in action: show | path | validate | off
-    pub target: Option<String>,
-}
-
-pub fn resolve_config_path(override_path: Option<&Path>) -> PathBuf {
-    let pkg_paths = PackagePaths::default_paths();
-    let active = resolve_config_source(
-        &pkg_paths,
-        override_path.map(|p| p.to_string_lossy().into_owned()).as_deref(),
-    );
-    match active {
-        Ok(ctx) => ctx.config_path().to_path_buf(),
-        Err(_) => override_path.map(Path::to_path_buf).unwrap_or_else(paths::main_lua_path),
-    }
-}
-
-pub fn handle(args: ConfigArgs, config_override: Option<&Path>) -> Result<i32> {
-    let ui = CliLogger::detect();
-    let cfg_str = config_override.map(|p| p.to_string_lossy().into_owned());
-    match args.target.as_deref() {
-        None => list_command(&ui),
-        Some("show") => show_command(&ui, cfg_str.as_deref()),
-        Some("path") => path_command(&ui, cfg_str.as_deref()),
-        Some("validate") => validate_command_with(&ui, cfg_str.as_deref()),
-        Some("off") | Some("original") => activate_command(&ui, "original"),
-        Some(target) => activate_command(&ui, target),
-    }
-}
 
 /// Lists installed configurations:
 /// - With `-q`: one configuration name per line (both TTY and non-TTY).
@@ -288,12 +256,6 @@ pub fn path_command(ui: &CliLogger, config_arg: Option<&str>) -> Result<i32> {
     };
     let _ = writeln_stdout(&profile.config_path().display().to_string())?;
     Ok(0)
-}
-
-pub fn validate_command(config_override: Option<&Path>) -> Result<i32> {
-    let ui = CliLogger::detect();
-    let cfg_str = config_override.map(|p| p.to_string_lossy().into_owned());
-    validate_command_with(&ui, cfg_str.as_deref())
 }
 
 pub fn validate_command_with(ui: &CliLogger, config_arg: Option<&str>) -> Result<i32> {

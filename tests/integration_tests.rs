@@ -2254,50 +2254,42 @@ egotop.background({ color = "black", opacity = 1.0 })
 
 #[test]
 fn cli_commands_parse_and_execute_with_appropriate_exit_codes() {
-    use clap::Parser;
-    use egotop::cli::{Cli, Commands};
+    use egotop::cli::{CliOperation, parse_from};
     use std::process::Command;
 
-    // 1. Clap derive parsing covers all required administrative subcommands
-    assert!(Cli::try_parse_from(["egotop"]).unwrap().command.is_none());
-    assert!(matches!(
-        Cli::try_parse_from(["egotop", "config"]).unwrap().command,
-        Some(Commands::Config(_))
-    ));
-    assert!(matches!(
-        Cli::try_parse_from(["egotop", "config", "show"])
-            .unwrap()
-            .command,
-        Some(Commands::Config(_))
-    ));
-    assert!(matches!(
-        Cli::try_parse_from(["egotop", "config", "path"])
-            .unwrap()
-            .command,
-        Some(Commands::Config(_))
-    ));
-    assert!(matches!(
-        Cli::try_parse_from(["egotop", "config", "validate"])
-            .unwrap()
-            .command,
-        Some(Commands::Config(_))
-    ));
-    assert!(matches!(
-        Cli::try_parse_from(["egotop", "fonts", "list"])
-            .unwrap()
-            .command,
-        Some(Commands::Fonts(_))
-    ));
-    assert!(matches!(
-        Cli::try_parse_from(["egotop", "context", "list"])
-            .unwrap()
-            .command,
-        Some(Commands::Context(_))
-    ));
-    assert!(matches!(
-        Cli::try_parse_from(["egotop", "doctor"]).unwrap().command,
-        Some(Commands::Doctor(_))
-    ));
+    // 1. Flat Unix-style CLI parsing covers all operations and rejects legacy subcommands
+    assert_eq!(
+        parse_from(["egotop"]).unwrap().operation(),
+        CliOperation::Dashboard
+    );
+    assert_eq!(
+        parse_from(["egotop", "-l"]).unwrap().operation(),
+        CliOperation::List
+    );
+    assert_eq!(
+        parse_from(["egotop", "--show-config"]).unwrap().operation(),
+        CliOperation::ShowConfig
+    );
+    assert_eq!(
+        parse_from(["egotop", "--config-path"]).unwrap().operation(),
+        CliOperation::ConfigPath
+    );
+    assert_eq!(
+        parse_from(["egotop", "--check-config"]).unwrap().operation(),
+        CliOperation::CheckConfig
+    );
+    assert_eq!(
+        parse_from(["egotop", "--list-fonts"]).unwrap().operation(),
+        CliOperation::ListFonts
+    );
+    assert_eq!(
+        parse_from(["egotop", "--list-contexts"]).unwrap().operation(),
+        CliOperation::ListContexts
+    );
+    assert_eq!(
+        parse_from(["egotop", "-d"]).unwrap().operation(),
+        CliOperation::Doctor
+    );
 
     // 2. End-to-end subprocess checks against compiled binary
     let bin = env!("CARGO_BIN_EXE_egotop");
@@ -2305,10 +2297,10 @@ fn cli_commands_parse_and_execute_with_appropriate_exit_codes() {
     let help_out = Command::new(bin).arg("--help").output().unwrap();
     assert!(help_out.status.success());
     let help_str = String::from_utf8_lossy(&help_out.stdout);
-    assert!(help_str.contains("config"));
-    assert!(help_str.contains("fonts"));
-    assert!(help_str.contains("context"));
-    assert!(help_str.contains("doctor"));
+    assert!(help_str.contains("--list"));
+    assert!(help_str.contains("--doctor"));
+    assert!(help_str.contains("--install"));
+    assert!(help_str.contains("--remove"));
 
     let ver_out = Command::new(bin).arg("--version").output().unwrap();
     assert!(ver_out.status.success());
@@ -2321,22 +2313,18 @@ fn cli_commands_parse_and_execute_with_appropriate_exit_codes() {
     )
     .unwrap();
 
-    let summary_out = Command::new(bin)
-        .args(["config", "--config", cfg_path.to_str().unwrap()])
-        .output()
-        .unwrap();
+    let summary_out = Command::new(bin).args(["-l"]).output().unwrap();
     assert!(summary_out.status.success());
-    assert!(String::from_utf8_lossy(&summary_out.stdout).contains("EGOTOP CONFIGURATIONS"));
 
     let show_out = Command::new(bin)
-        .args(["--config", cfg_path.to_str().unwrap(), "config", "show"])
+        .args(["-c", cfg_path.to_str().unwrap(), "--show-config"])
         .output()
         .unwrap();
     assert!(show_out.status.success());
     assert!(String::from_utf8_lossy(&show_out.stdout).contains("egotop.restore_config"));
 
     let path_out = Command::new(bin)
-        .args(["--config", cfg_path.to_str().unwrap(), "config", "path"])
+        .args(["--config", cfg_path.to_str().unwrap(), "--config-path"])
         .output()
         .unwrap();
     assert!(path_out.status.success());
@@ -2346,13 +2334,13 @@ fn cli_commands_parse_and_execute_with_appropriate_exit_codes() {
     );
 
     let val_ok = Command::new(bin)
-        .args(["--config", cfg_path.to_str().unwrap(), "config", "validate"])
+        .args(["--config", cfg_path.to_str().unwrap(), "--check-config"])
         .output()
         .unwrap();
     assert!(val_ok.status.success());
     assert!(String::from_utf8_lossy(&val_ok.stdout).contains("Configuration OK"));
 
-    // Invalid config must return non-zero exit code and structured diagnostics
+    // Invalid config must return exit code 1 and structured diagnostics on stderr
     let bad_cfg_path = temp_config_path("cli_bad");
     std::fs::write(
         &bad_cfg_path,
@@ -2360,39 +2348,26 @@ fn cli_commands_parse_and_execute_with_appropriate_exit_codes() {
     )
     .unwrap();
     let val_bad = Command::new(bin)
-        .args([
-            "--config",
-            bad_cfg_path.to_str().unwrap(),
-            "config",
-            "validate",
-        ])
+        .args(["--config", bad_cfg_path.to_str().unwrap(), "--check-config"])
         .output()
         .unwrap();
-    assert!(!val_bad.status.success());
+    assert_eq!(val_bad.status.code(), Some(1));
     assert!(String::from_utf8_lossy(&val_bad.stderr).contains("E1004"));
 
-    // Missing config file must return non-zero exit code cleanly
+    // Missing config file must return exit code 1 cleanly
     let missing_cfg = temp_config_path("cli_missing_file");
     let _ = std::fs::remove_file(&missing_cfg);
     let val_missing = Command::new(bin)
-        .args([
-            "--config",
-            missing_cfg.to_str().unwrap(),
-            "config",
-            "validate",
-        ])
+        .args(["--config", missing_cfg.to_str().unwrap(), "--check-config"])
         .output()
         .unwrap();
-    assert!(!val_missing.status.success());
+    assert_eq!(val_missing.status.code(), Some(1));
 
-    let fonts_out = Command::new(bin).args(["fonts", "list"]).output().unwrap();
+    let fonts_out = Command::new(bin).args(["--list-fonts"]).output().unwrap();
     assert!(fonts_out.status.success());
     assert!(String::from_utf8_lossy(&fonts_out.stdout).contains("ANSI Shadow"));
 
-    let ctx_out = Command::new(bin)
-        .args(["context", "list"])
-        .output()
-        .unwrap();
+    let ctx_out = Command::new(bin).args(["--list-contexts"]).output().unwrap();
     assert!(ctx_out.status.success());
     assert!(
         String::from_utf8_lossy(&ctx_out.stdout)
@@ -2401,18 +2376,19 @@ fn cli_commands_parse_and_execute_with_appropriate_exit_codes() {
     );
 
     let doc_ok = Command::new(bin)
-        .args(["--config", cfg_path.to_str().unwrap(), "doctor"])
+        .args(["-d", "-c", cfg_path.to_str().unwrap()])
         .output()
         .unwrap();
     assert!(doc_ok.status.success());
-    assert!(String::from_utf8_lossy(&doc_ok.stdout).contains("egotop doctor"));
+    assert!(String::from_utf8_lossy(&doc_ok.stdout).contains("EGOTOP DOCTOR"));
 
     let doc_bad = Command::new(bin)
-        .args(["--config", bad_cfg_path.to_str().unwrap(), "doctor"])
+        .args(["-dc", bad_cfg_path.to_str().unwrap()])
         .output()
         .unwrap();
-    assert!(!doc_bad.status.success());
-    assert!(String::from_utf8_lossy(&doc_bad.stdout).contains("[FAIL]"));
+    assert_eq!(doc_bad.status.code(), Some(1));
+    assert!(String::from_utf8_lossy(&doc_bad.stderr).contains("[FAIL]"));
+    assert!(String::from_utf8_lossy(&doc_bad.stderr).contains("egotop: "));
 
     let _ = std::fs::remove_file(&cfg_path);
     let _ = std::fs::remove_file(&bad_cfg_path);

@@ -6,22 +6,7 @@ use crate::packages::{
     short_identity, validate_package_name,
 };
 use anyhow::Result;
-use clap::Args;
 use std::io;
-use std::path::Path;
-
-#[derive(Debug, Args)]
-pub struct PublishArgs {
-    /// Fail instead of launching the interactive wizard when manifest metadata is incomplete
-    #[arg(long)]
-    pub non_interactive: bool,
-}
-
-pub fn handle(args: PublishArgs, config_override: Option<&Path>) -> Result<i32> {
-    let mut ui = CliLogger::detect();
-    let cfg_str = config_override.map(|p| p.to_string_lossy().into_owned());
-    publish_command(&mut ui, None, cfg_str.as_deref(), args.non_interactive)
-}
 
 pub fn publish_command(
     ui: &mut CliLogger,
