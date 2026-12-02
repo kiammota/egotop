@@ -13,7 +13,7 @@ pub struct DisplayInfo {
     pub is_internal: bool,
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Default)]
 pub struct OsInfo {
     pub distro_name: Option<String>,
     pub distro_id: Option<String>,

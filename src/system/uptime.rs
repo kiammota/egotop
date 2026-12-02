@@ -1,8 +1,12 @@
-use chrono::{DateTime, Duration, Local};
+#[cfg(target_os = "linux")]
+use chrono::Duration;
+use chrono::{DateTime, Local};
+#[cfg(target_os = "linux")]
 use procfs::{Current, CurrentSI, KernelStats, LoadAverage, Uptime};
+#[cfg(target_os = "linux")]
 use std::fs;
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Default)]
 pub struct ActivityInfo {
     pub uptime_secs: Option<u64>,
     pub boot_time: Option<DateTime<Local>>,
@@ -14,6 +18,7 @@ pub struct ActivityInfo {
     pub runnable_threads: Option<u32>,
 }
 
+#[cfg(target_os = "linux")]
 pub fn collect_activity_info() -> ActivityInfo {
     let uptime_secs = Uptime::current().ok().map(|u| u.uptime.max(0.0) as u64);
 
@@ -49,6 +54,7 @@ pub fn collect_activity_info() -> ActivityInfo {
     }
 }
 
+#[cfg(target_os = "linux")]
 fn count_proc_pids() -> Option<usize> {
     let entries = fs::read_dir("/proc").ok()?;
     let count = entries

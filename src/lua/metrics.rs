@@ -79,6 +79,29 @@ pub fn snapshot_to_lua(lua: &Lua, snap: &SystemSnapshot) -> mlua::Result<Table> 
         per_core.set(i + 1, *v)?;
     }
     cpu.set("per_core", per_core)?;
+    cpu.set(
+        "usage_status",
+        snap.hardware.cpu.usage_status.status_label(),
+    )?;
+    cpu.set("temp_status", snap.hardware.cpu.temp_status.status_label())?;
+    cpu.set("freq_status", snap.hardware.cpu.freq_status.status_label())?;
+    let topo = lua.create_table()?;
+    topo.set(
+        "architecture",
+        snap.hardware.cpu.topology.architecture.as_str(),
+    )?;
+    topo.set("vendor", snap.hardware.cpu.topology.vendor.as_str())?;
+    topo.set("physical_cores", snap.hardware.cpu.topology.physical_cores)?;
+    topo.set("logical_cores", snap.hardware.cpu.topology.logical_cores)?;
+    topo.set(
+        "performance_cores",
+        snap.hardware.cpu.topology.performance_cores,
+    )?;
+    topo.set(
+        "efficiency_cores",
+        snap.hardware.cpu.topology.efficiency_cores,
+    )?;
+    cpu.set("topology", topo)?;
     root.set("cpu", cpu)?;
 
     // Memory
@@ -94,6 +117,10 @@ pub fn snapshot_to_lua(lua: &Lua, snap: &SystemSnapshot) -> mlua::Result<Table> 
     }
     if let Some(u) = snap.hardware.memory.used_bytes {
         mem.set("used_human", format_bytes(u))?;
+    }
+    mem.set("compressed", snap.hardware.memory.compressed_bytes)?;
+    if let Some(c) = snap.hardware.memory.compressed_bytes {
+        mem.set("compressed_human", format_bytes(c))?;
     }
     root.set("memory", mem)?;
     root.set("mem", root.get::<Table>("memory")?)?;
@@ -175,6 +202,55 @@ pub fn snapshot_to_lua(lua: &Lua, snap: &SystemSnapshot) -> mlua::Result<Table> 
     }
     net.set("interfaces", ifaces)?;
     root.set("network", net)?;
+
+    // Normalized sensors (thermals, fans, battery) with explicit availability status
+    let sensors = lua.create_table()?;
+    sensors.set(
+        "cpu_temp_status",
+        snap.hardware.sensors.cpu_temp.status_label(),
+    )?;
+    if let Some(reason) = snap.hardware.sensors.cpu_temp.reason() {
+        sensors.set("cpu_temp_reason", reason)?;
+    }
+    let thermals = lua.create_table()?;
+    for (i, th) in snap.hardware.sensors.thermals.iter().enumerate() {
+        let t = lua.create_table()?;
+        t.set("label", th.label.clone())?;
+        t.set("temp", th.temp_celsius.as_option().copied())?;
+        t.set("status", th.temp_celsius.status_label())?;
+        thermals.set(i + 1, t)?;
+    }
+    sensors.set("thermals", thermals)?;
+    let fans = lua.create_table()?;
+    for (i, f) in snap.hardware.sensors.fans.iter().enumerate() {
+        let t = lua.create_table()?;
+        t.set("label", f.label.clone())?;
+        t.set("rpm", f.rpm.as_option().copied())?;
+        t.set("status", f.rpm.status_label())?;
+        fans.set(i + 1, t)?;
+    }
+    sensors.set("fans", fans)?;
+    if let Some(batt) = &snap.hardware.sensors.battery {
+        let bt = lua.create_table()?;
+        bt.set("percent", batt.percent.as_option().copied())?;
+        bt.set("percent_status", batt.percent.status_label())?;
+        bt.set("charging", batt.charging.as_option().copied())?;
+        bt.set("power_watts", batt.power_watts.as_option().copied())?;
+        bt.set("health_percent", batt.health_percent.as_option().copied())?;
+        sensors.set("battery", bt)?;
+    }
+    root.set("sensors", sensors)?;
+
+    // Normalized disk I/O throughput
+    let disk_io = lua.create_table()?;
+    disk_io.set("status", snap.hardware.disk_io.status_label())?;
+    if let Some(dio) = snap.hardware.disk_io.as_option() {
+        disk_io.set("read_bytes", dio.read_bytes)?;
+        disk_io.set("write_bytes", dio.write_bytes)?;
+        disk_io.set("read_bps", dio.read_bps)?;
+        disk_io.set("write_bps", dio.write_bps)?;
+    }
+    root.set("disk_io", disk_io)?;
 
     // Histories (for graphs)
     let cpu_hist = lua.create_table()?;
