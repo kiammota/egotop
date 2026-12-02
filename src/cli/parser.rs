@@ -1,8 +1,5 @@
 use crate::config::StartupMode;
-use clap::{
-    ArgAction, CommandFactory, FromArgMatches, Parser, ValueEnum,
-    error::ErrorKind,
-};
+use clap::{ArgAction, CommandFactory, FromArgMatches, Parser, ValueEnum, error::ErrorKind};
 use std::ffi::OsString;
 use std::io::IsTerminal;
 
@@ -116,11 +113,7 @@ pub struct Cli {
     pub activate: bool,
 
     /// List available Lua and built-in FIGlet fonts
-    #[arg(
-        long = "list-fonts",
-        group = "operation",
-        help_heading = "Operations"
-    )]
+    #[arg(long = "list-fonts", group = "operation", help_heading = "Operations")]
     pub list_fonts: bool,
 
     /// List declared runtime contexts
@@ -132,19 +125,11 @@ pub struct Cli {
     pub list_contexts: bool,
 
     /// Print the resolved configuration serialized as Lua
-    #[arg(
-        long = "show-config",
-        group = "operation",
-        help_heading = "Operations"
-    )]
+    #[arg(long = "show-config", group = "operation", help_heading = "Operations")]
     pub show_config: bool,
 
     /// Print the resolved configuration file path
-    #[arg(
-        long = "config-path",
-        group = "operation",
-        help_heading = "Operations"
-    )]
+    #[arg(long = "config-path", group = "operation", help_heading = "Operations")]
     pub config_path: bool,
 
     /// Validate the resolved configuration file and exit
@@ -221,11 +206,7 @@ pub struct Cli {
     pub force: bool,
 
     /// Install package(s) without automatically activating them
-    #[arg(
-        long = "no-activate",
-        requires = "install",
-        help_heading = "Modifiers"
-    )]
+    #[arg(long = "no-activate", requires = "install", help_heading = "Modifiers")]
     pub no_activate: bool,
 
     /// Fail instead of prompting interactively when publisher metadata is incomplete
@@ -419,8 +400,38 @@ where
     let mut cmd = Cli::command().color(color_choice);
     let matches = cmd.try_get_matches_from_mut(args)?;
     let cli = Cli::from_arg_matches(&matches)?;
+    validate_modifiers(&cli, &mut cmd)?;
     validate_targets(&cli, &mut cmd)?;
     Ok(cli)
+}
+
+fn validate_modifiers(cli: &Cli, cmd: &mut clap::Command) -> std::result::Result<(), clap::Error> {
+    let op = cli.operation();
+    if cli.force && op != CliOperation::Install {
+        return Err(cmd.error(
+            ErrorKind::MissingRequiredArgument,
+            "the following required arguments were not provided:\n  --install",
+        ));
+    }
+    if cli.no_activate && op != CliOperation::Install {
+        return Err(cmd.error(
+            ErrorKind::MissingRequiredArgument,
+            "the following required arguments were not provided:\n  --install",
+        ));
+    }
+    if cli.non_interactive && op != CliOperation::Publish {
+        return Err(cmd.error(
+            ErrorKind::MissingRequiredArgument,
+            "the following required arguments were not provided:\n  --publish",
+        ));
+    }
+    if cli.quiet && op == CliOperation::Dashboard {
+        return Err(cmd.error(
+            ErrorKind::MissingRequiredArgument,
+            "the following required arguments were not provided:\n  <operation>",
+        ));
+    }
+    Ok(())
 }
 
 pub fn parse_env() -> Cli {
