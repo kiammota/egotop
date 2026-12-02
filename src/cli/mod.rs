@@ -3,8 +3,10 @@ pub mod context;
 pub mod doctor;
 pub mod fonts;
 pub mod install;
+pub mod parser;
 pub mod publish;
 pub mod remove;
+pub mod target;
 pub mod ui;
 
 use anyhow::Result;
