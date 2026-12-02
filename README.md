@@ -7,8 +7,13 @@
 
 **Terminal dashboard engine with Lua configuration.**
 
+# Demonstrations: 
+
+## Sakura
 ![Egotop Sakura Configuration](assets/sakura.png)
 
+## Focus
+![Egotop Focus Configuration](assets/focus.png)
 
 egotop is a system telemetry and dashboard engine written in Rust with an embedded Lua 5.4 runtime. It provides rendering, layout, input handling, and system monitoring infrastructure so that dashboards can be defined entirely in Lua without recompiling the engine.
 
