@@ -76,7 +76,7 @@ fn handle_resolution(
             } else {
                 ui.step_ok("Verified SHA-256 package tree identity");
             }
-            ui.step_ok("Installed atomically into ~/.config/egotop/configs/");
+            ui.step_ok("Installed atomically into ~/.config/egotop/packages/");
             if !no_activate {
                 match activate_configuration(paths, &outcome.record.package_hash) {
                     Ok(_) => ui.step_ok(&format!(
@@ -342,6 +342,7 @@ pub fn install_command(
                         version_pin: VersionPin::Latest,
                         resolved_commit: None,
                         upstream_package_hash: None,
+                        fork: None,
                     };
                     if path.join("manifest.toml").is_file() {
                         let has_hash = path.join("hash.egotop").is_file();
@@ -393,6 +394,7 @@ pub fn install_command(
                         version_pin: VersionPin::Latest,
                         resolved_commit: None,
                         upstream_package_hash: None,
+                        fork: None,
                     };
                     let res = if force {
                         update_installed_configuration(&paths, path, true)
@@ -427,6 +429,7 @@ pub fn install_command(
                             version_pin: VersionPin::Latest,
                             resolved_commit: None,
                             upstream_package_hash: None,
+                        fork: None,
                         };
                         if force {
                             update_installed_configuration(&paths, archive, true)

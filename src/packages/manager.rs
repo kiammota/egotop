@@ -2,13 +2,13 @@ use crate::config::paths;
 use crate::lua::load_lua_config_str;
 use crate::packages::archive::is_official_dependency_available;
 use crate::packages::identity::{
-    compute_package_hash_dir, extract_hash_from_dir_name, normalize_metadata,
-    read_and_parse_hash_file,
+    FORK_DIR_PREFIX, compute_package_hash_dir, extract_hash_from_dir_name,
+    extract_hash_from_fork_dir_name, normalize_metadata, read_and_parse_hash_file,
 };
 use crate::packages::limits::HASH_FILE_NAME;
 use crate::packages::manifest::{
-    CURRENT_EGOTOP_VERSION, ConfigRegistry, InstalledConfigRecord, PackageManifest,
-    check_egotop_compatibility, is_valid_sha256_hex,
+    CURRENT_EGOTOP_VERSION, ConfigRegistry, InstalledConfigRecord, PackageManifest, PackageOrigin,
+    check_egotop_compatibility, is_valid_sha256_hex, load_origin_metadata,
 };
 use crate::packages::security::audit_package_directory;
 use std::fs;
@@ -20,7 +20,7 @@ use std::path::{Path, PathBuf};
 #[derive(Debug, Clone)]
 pub struct PackagePaths {
     pub root_dir: PathBuf,
-    pub configs_dir: PathBuf,
+    pub packages_dir: PathBuf,
     pub publishes_dir: PathBuf,
     pub original_config_path: PathBuf,
     pub user_manifest_path: PathBuf,
@@ -31,7 +31,7 @@ impl PackagePaths {
     pub fn default_paths() -> Self {
         let root_dir = paths::original_root_path();
         Self {
-            configs_dir: paths::installed_configs_path(),
+            packages_dir: paths::installed_packages_path(),
             publishes_dir: paths::publishes_path(),
             original_config_path: root_dir.join("egotop.lua"),
             user_manifest_path: paths::user_manifest_path(),
@@ -42,7 +42,7 @@ impl PackagePaths {
 
     pub fn from_roots(root_dir: PathBuf, publishes_dir: PathBuf) -> Self {
         Self {
-            configs_dir: root_dir.join("configs"),
+            packages_dir: root_dir.join("packages"),
             original_config_path: root_dir.join("egotop.lua"),
             user_manifest_path: root_dir.join("manifest.toml"),
             registry_path: root_dir.join("registry.toml"),
@@ -130,7 +130,7 @@ pub fn list_installed_configs(
     let prev_active = ConfigRegistry::load_or_default(&paths.registry_path)
         .ok()
         .and_then(|r| r.active_package);
-    let registry = ConfigRegistry::rebuild_from_disk(&paths.configs_dir, prev_active)?;
+    let registry = ConfigRegistry::rebuild_from_disk(&paths.packages_dir, prev_active)?;
     if paths.root_dir.is_dir()
         && (!paths.registry_path.exists()
             || ConfigRegistry::load_strict(&paths.registry_path).is_ok())
@@ -153,7 +153,30 @@ pub fn resolve_installed_config(
 
     let (records, _) = list_installed_configs(paths)?;
 
-    // 1. Exact or prefix match on package hash (minimum 6 hex chars).
+    // 1. Exact or prefix match on `forked-<hash>` fork identifiers or exact dir_name.
+    if q.starts_with(FORK_DIR_PREFIX) {
+        let fork_matches: Vec<_> = records
+            .iter()
+            .filter(|r| {
+                r.is_fork()
+                    && (r.dir_name.eq_ignore_ascii_case(&q)
+                        || r.fork_id().is_some_and(|id| {
+                            id.eq_ignore_ascii_case(&q)
+                                || (q.len() >= FORK_DIR_PREFIX.len() + 6
+                                    && id.to_ascii_lowercase().starts_with(&q))
+                        }))
+            })
+            .cloned()
+            .collect();
+        if fork_matches.len() == 1 {
+            return Ok(ProfileResolution::Found(fork_matches[0].clone()));
+        }
+        if fork_matches.len() > 1 {
+            return Ok(ProfileResolution::Ambiguous(fork_matches));
+        }
+    }
+
+    // 2. Exact or prefix match on package hash (minimum 6 hex chars).
     if q.len() >= 6 {
         let hash_matches: Vec<_> = records
             .iter()
@@ -168,7 +191,7 @@ pub fn resolve_installed_config(
         }
     }
 
-    // 2. Match `name@version`.
+    // 3. Match `name@version` (preferring non-fork package over fork clones when both exist).
     if let Some((name_part, ver_part)) = q.split_once('@') {
         let matches: Vec<_> = records
             .iter()
@@ -178,44 +201,68 @@ pub fn resolve_installed_config(
             })
             .cloned()
             .collect();
-        return match matches.len() {
+        let non_forks: Vec<_> = matches.iter().filter(|r| !r.is_fork()).cloned().collect();
+        let resolved = if !non_forks.is_empty() {
+            non_forks
+        } else {
+            matches
+        };
+        return match resolved.len() {
             0 => Ok(ProfileResolution::NotFound(query.to_string())),
-            1 => Ok(ProfileResolution::Found(matches[0].clone())),
-            _ => Ok(ProfileResolution::Ambiguous(matches)),
+            1 => Ok(ProfileResolution::Found(resolved[0].clone())),
+            _ => Ok(ProfileResolution::Ambiguous(resolved)),
         };
     }
 
-    // 3. Match exact package name or dir_name.
+    // 4. Match exact package name or dir_name (preferring non-fork package over local forks when
+    // querying the package name, while forks remain individually addressable via `forked-<hash>`).
     let matches: Vec<_> = records
         .iter()
         .filter(|r| normalize_metadata(&r.name) == q || r.dir_name.eq_ignore_ascii_case(&q))
         .cloned()
         .collect();
-    match matches.len() {
-        1 => return Ok(ProfileResolution::Found(matches[0].clone())),
-        n if n > 1 => return Ok(ProfileResolution::Ambiguous(matches)),
+    if matches.iter().any(|r| r.dir_name.eq_ignore_ascii_case(&q)) {
+        let dir_matches: Vec<_> = matches
+            .iter()
+            .filter(|r| r.dir_name.eq_ignore_ascii_case(&q))
+            .cloned()
+            .collect();
+        if dir_matches.len() == 1 {
+            return Ok(ProfileResolution::Found(dir_matches[0].clone()));
+        }
+    }
+    let non_forks: Vec<_> = matches.iter().filter(|r| !r.is_fork()).cloned().collect();
+    let resolved = if !non_forks.is_empty() {
+        non_forks
+    } else {
+        matches
+    };
+    match resolved.len() {
+        1 => return Ok(ProfileResolution::Found(resolved[0].clone())),
+        n if n > 1 => return Ok(ProfileResolution::Ambiguous(resolved)),
         _ => {}
     }
 
-    // 4. Match exact normalized origin source_url or repository (useful when two origins host configs).
+    // 5. Match exact normalized origin source_url or repository (skipping local forks).
     let norm_query = q.trim_end_matches('/').trim_end_matches(".git");
     let origin_matches: Vec<_> = records
         .iter()
         .filter(|r| {
-            r.origin.as_ref().is_some_and(|orig| {
-                let s = orig
-                    .source_url
-                    .trim_end_matches('/')
-                    .trim_end_matches(".git");
-                let repo = orig
-                    .repository
-                    .as_deref()
-                    .unwrap_or("")
-                    .trim_end_matches('/')
-                    .trim_end_matches(".git");
-                s.eq_ignore_ascii_case(norm_query)
-                    || (!repo.is_empty() && repo.eq_ignore_ascii_case(norm_query))
-            })
+            !r.is_fork()
+                && r.origin.as_ref().is_some_and(|orig| {
+                    let s = orig
+                        .source_url
+                        .trim_end_matches('/')
+                        .trim_end_matches(".git");
+                    let repo = orig
+                        .repository
+                        .as_deref()
+                        .unwrap_or("")
+                        .trim_end_matches('/')
+                        .trim_end_matches(".git");
+                    s.eq_ignore_ascii_case(norm_query)
+                        || (!repo.is_empty() && repo.eq_ignore_ascii_case(norm_query))
+                })
         })
         .cloned()
         .collect();
@@ -257,8 +304,16 @@ pub fn inspect_local_modifications(
         .and_then(|s| s.to_str())
         .ok_or_else(|| "Invalid configuration directory name".to_string())?;
 
+    let is_fork = baseline.is_some_and(InstalledConfigRecord::is_fork)
+        || load_origin_metadata(package_dir)
+            .as_ref()
+            .is_some_and(PackageOrigin::is_fork);
+
     let baseline_hash = match baseline {
         Some(rec) if is_valid_sha256_hex(&rec.package_hash) => rec.package_hash.clone(),
+        _ if is_fork => extract_hash_from_fork_dir_name(dir_name).ok_or_else(|| {
+            format!("Cannot determine baseline fork hash from directory name '{dir_name}'")
+        })?,
         _ => extract_hash_from_dir_name(dir_name, &manifest.package.name).ok_or_else(|| {
             format!("Cannot determine baseline package hash from directory name '{dir_name}'")
         })?,
@@ -313,18 +368,39 @@ pub fn verify_installed_directory_with_status(
     let manifest = PackageManifest::load_from_path(&package_dir.join("manifest.toml"))?;
     check_egotop_compatibility(&manifest.egotop.min_version, CURRENT_EGOTOP_VERSION)?;
 
+    let is_fork = baseline.is_some_and(InstalledConfigRecord::is_fork)
+        || load_origin_metadata(package_dir)
+            .as_ref()
+            .is_some_and(PackageOrigin::is_fork);
+
     let baseline_hash = match baseline {
         Some(rec) if is_valid_sha256_hex(&rec.package_hash) => rec.package_hash.clone(),
+        _ if is_fork => extract_hash_from_fork_dir_name(dir_name).ok_or_else(|| {
+            format!("Fork directory name '{dir_name}' does not match forked-<64-hex> format")
+        })?,
         _ => extract_hash_from_dir_name(dir_name, &manifest.package.name).ok_or_else(|| {
             format!("Directory name '{dir_name}' does not match <name>-<64-hex> format")
         })?,
     };
 
-    let expected_dir = manifest.expected_dir_name(&baseline_hash);
-    if expected_dir != dir_name {
-        return Err(format!(
-            "Directory name '{dir_name}' does not match expected '{expected_dir}'"
-        ));
+    if is_fork {
+        let Some(extracted) = extract_hash_from_fork_dir_name(dir_name) else {
+            return Err(format!(
+                "Fork directory name '{dir_name}' does not match forked-<64-hex> format"
+            ));
+        };
+        if extracted != baseline_hash {
+            return Err(format!(
+                "Fork directory name '{dir_name}' does not match expected hash '{baseline_hash}'"
+            ));
+        }
+    } else {
+        let expected_dir = manifest.expected_dir_name(&baseline_hash);
+        if expected_dir != dir_name {
+            return Err(format!(
+                "Directory name '{dir_name}' does not match expected '{expected_dir}'"
+            ));
+        }
     }
 
     let lua_path = package_dir.join("egotop.lua");
@@ -394,11 +470,11 @@ pub fn activate_configuration(
         }
     };
 
-    let package_dir = paths.configs_dir.join(&record.dir_name);
+    let package_dir = paths.packages_dir.join(&record.dir_name);
     verify_installed_directory_with_status(&package_dir, Some(&record))?;
 
     let mut registry =
-        ConfigRegistry::rebuild_from_disk(&paths.configs_dir, Some(record.package_hash.clone()))?;
+        ConfigRegistry::rebuild_from_disk(&paths.packages_dir, Some(record.package_hash.clone()))?;
     registry.active_package = Some(record.package_hash.clone());
     registry.save(&paths.registry_path)?;
 
@@ -412,7 +488,7 @@ pub fn activate_configuration(
 /// Deactivates any external configuration and restores the original user configuration context
 /// without deleting or modifying any installed packages.
 pub fn deactivate_to_original(paths: &PackagePaths) -> Result<ActiveProfileContext, String> {
-    let mut registry = ConfigRegistry::rebuild_from_disk(&paths.configs_dir, None)?;
+    let mut registry = ConfigRegistry::rebuild_from_disk(&paths.packages_dir, None)?;
     registry.active_package = None;
     if paths.root_dir.is_dir() {
         registry.save(&paths.registry_path)?;
@@ -429,13 +505,13 @@ pub fn resolve_active_profile(paths: &PackagePaths) -> ActiveProfileContext {
     if let Ok(reg) = ConfigRegistry::load_or_default(&paths.registry_path)
         && let Some(active_hash) = reg.active_package
         && let Ok(rebuilt) =
-            ConfigRegistry::rebuild_from_disk(&paths.configs_dir, Some(active_hash.clone()))
+            ConfigRegistry::rebuild_from_disk(&paths.packages_dir, Some(active_hash.clone()))
         && let Some(record) = rebuilt
             .configs
             .into_iter()
             .find(|r| r.package_hash == active_hash)
     {
-        let package_dir = paths.configs_dir.join(&record.dir_name);
+        let package_dir = paths.packages_dir.join(&record.dir_name);
         if package_dir.join("egotop.lua").is_file() {
             return ActiveProfileContext::External {
                 config_path: package_dir.join("egotop.lua"),
@@ -504,7 +580,7 @@ pub fn remove_configuration(
         deactivate_to_original(paths)?;
     }
 
-    let target_dir = paths.configs_dir.join(&record.dir_name);
+    let target_dir = paths.packages_dir.join(&record.dir_name);
     if target_dir.is_dir() {
         fs::remove_dir_all(&target_dir).map_err(|e| {
             format!(
@@ -519,7 +595,7 @@ pub fn remove_configuration(
     } else {
         current_reg.active_package
     };
-    let rebuilt = ConfigRegistry::rebuild_from_disk(&paths.configs_dir, keep_active)?;
+    let rebuilt = ConfigRegistry::rebuild_from_disk(&paths.packages_dir, keep_active)?;
     rebuilt.save(&paths.registry_path)?;
 
     Ok((record, was_active))
@@ -575,7 +651,7 @@ pub fn diagnose_configuration(paths: &PackagePaths, target: Option<&str>) -> Doc
     let reg_result = ConfigRegistry::load_or_default(&paths.registry_path);
     match &reg_result {
         Ok(reg) => {
-            let issues = reg.verify_consistency(&paths.configs_dir);
+            let issues = reg.verify_consistency(&paths.packages_dir);
             if issues.is_empty() {
                 checks.push(DoctorCheck {
                     label: "Registry consistency".into(),
@@ -602,7 +678,7 @@ pub fn diagnose_configuration(paths: &PackagePaths, target: Option<&str>) -> Doc
     let profile = if let Some(q) = target {
         match resolve_installed_config(paths, q) {
             Ok(ProfileResolution::Found(rec)) => {
-                let package_dir = paths.configs_dir.join(&rec.dir_name);
+                let package_dir = paths.packages_dir.join(&rec.dir_name);
                 ActiveProfileContext::External {
                     config_path: package_dir.join("egotop.lua"),
                     package_dir,

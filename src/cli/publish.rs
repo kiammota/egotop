@@ -2,8 +2,8 @@ use crate::cli::target::resolve_config_source;
 use crate::cli::ui::{CliLogger, writeln_stdout};
 use crate::config::paths;
 use crate::packages::{
-    ActiveProfileContext, PackagePaths, UserPublisherManifest, publish_configuration,
-    short_identity, validate_package_name,
+    ActiveProfileContext, PackagePaths, UserPublisherManifest, ensure_not_publishing_fork,
+    publish_configuration, short_identity, validate_package_name,
 };
 use anyhow::Result;
 use std::io;
@@ -54,6 +54,10 @@ pub fn publish_command(
                 "configuration file '{}' not found.",
                 egotop_lua_path.display()
             ));
+            return Ok(1);
+        }
+        if let Err(err) = ensure_not_publishing_fork(&paths, &source_root, &egotop_lua_path) {
+            ui.error(&err);
             return Ok(1);
         }
 

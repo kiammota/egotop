@@ -257,8 +257,58 @@ pub fn inspect_zip_manifest_and_hash_with_limits(
     Ok((m, package_hash))
 }
 
+pub fn ensure_not_publishing_fork(
+    paths: &PackagePaths,
+    source_root: &Path,
+    egotop_lua_path: &Path,
+) -> Result<(), String> {
+    let check_dir = |dir: &Path| -> Result<(), String> {
+        if load_origin_metadata(dir)
+            .as_ref()
+            .is_some_and(crate::packages::manifest::PackageOrigin::is_fork)
+        {
+            return Err(
+                "Cannot publish a locally forked package directly. Local forks are independent user snapshots and cannot be published as original or official packages. Create a standalone configuration directory with your own package name and authors to publish it."
+                    .to_string(),
+            );
+        }
+        if dir
+            .file_name()
+            .and_then(|s| s.to_str())
+            .is_some_and(|n| n.starts_with(crate::packages::identity::FORK_DIR_PREFIX))
+        {
+            return Err(
+                "Cannot publish from a local fork directory ('forked-*'). Create a standalone configuration directory with your own package name and authors to publish it."
+                    .to_string(),
+            );
+        }
+        if let (Ok(canon_dir), Ok(canon_pkgs)) =
+            (dir.canonicalize(), paths.packages_dir.canonicalize())
+            && let Ok(rel) = canon_dir.strip_prefix(&canon_pkgs)
+            && let Some(first) = rel.components().next()
+            && first
+                .as_os_str()
+                .to_str()
+                .is_some_and(|n| n.starts_with(crate::packages::identity::FORK_DIR_PREFIX))
+        {
+            return Err(
+                "Cannot publish files belonging to a local fork ('forked-*'). Create a standalone configuration directory with your own package name and authors to publish it."
+                    .to_string(),
+            );
+        }
+        Ok(())
+    };
+
+    check_dir(source_root)?;
+    if let Some(parent) = egotop_lua_path.parent() {
+        check_dir(parent)?;
+    }
+    Ok(())
+}
+
 /// Full publish workflow:
-/// 1. Discover dependencies & local files.
+/// 1. Reject local forks (`forked-*` / `OriginKind::LocalFork`).
+/// 2. Discover dependencies & local files.
 /// 2. Collect required files and audit Lua sources.
 /// 3. Validate metadata & serialize `manifest.toml`.
 /// 4. Compute canonical package SHA-256 hash using `compute_package_hash_memory`.
@@ -273,6 +323,7 @@ pub fn publish_configuration(
     publisher_meta: &UserPublisherManifest,
     progress: &mut dyn PublishProgress,
 ) -> Result<PublishOutcome, String> {
+    ensure_not_publishing_fork(paths, source_root, egotop_lua_path)?;
     progress.on_step("Reading manifest");
     let (pkg_section, egotop_section) = publisher_meta.into_package_sections()?;
 
@@ -509,7 +560,7 @@ pub fn install_configuration(
 /// 4. `hash.egotop` presence, strict syntax, and quarantine hash comparison (ZERO Lua executed)
 /// 5. Static security audit (ZERO Lua executed)
 /// 6. Sandboxed Lua 5.4 VM validation
-/// 7. Atomic rename into `configs/<name>-<package_hash>/` + `registry.toml` update
+/// 7. Atomic rename into `packages/<name>-<package_hash>/` + `registry.toml` update
 /// 8. Complete quarantine cleanup on any error
 pub fn install_from_zip_path(
     paths: &PackagePaths,
@@ -527,15 +578,15 @@ pub fn install_from_zip_path_with_origin(
     let pre_manifest = inspect_zip_manifest(zip_path)?;
     check_egotop_compatibility(&pre_manifest.egotop.min_version, CURRENT_EGOTOP_VERSION)?;
 
-    fs::create_dir_all(&paths.configs_dir).map_err(|e| {
+    fs::create_dir_all(&paths.packages_dir).map_err(|e| {
         format!(
-            "Cannot create configs directory '{}': {e}",
-            paths.configs_dir.display()
+            "Cannot create packages directory '{}': {e}",
+            paths.packages_dir.display()
         )
     })?;
 
     let suffix = next_temp_suffix();
-    let staging_dir = paths.configs_dir.join(format!(".install-tmp-{suffix}"));
+    let staging_dir = paths.packages_dir.join(format!(".install-tmp-{suffix}"));
 
     let install_result = (|| -> Result<InstallResolution, String> {
         // Steps 3 & 4: Extract into quarantine and verify `hash.egotop` + computed package hash
@@ -548,7 +599,7 @@ pub fn install_from_zip_path_with_origin(
         )?;
 
         let dir_name = config_dir_name(&verified_manifest.package.name, &package_hash);
-        let final_dir = paths.configs_dir.join(&dir_name);
+        let final_dir = paths.packages_dir.join(&dir_name);
         if final_dir.is_dir() {
             let existing_manifest =
                 PackageManifest::load_from_path(&final_dir.join("manifest.toml"))
@@ -562,7 +613,7 @@ pub fn install_from_zip_path_with_origin(
                 let prev_active = ConfigRegistry::load_or_default(&paths.registry_path)
                     .ok()
                     .and_then(|r| r.active_package);
-                let registry = ConfigRegistry::rebuild_from_disk(&paths.configs_dir, prev_active)?;
+                let registry = ConfigRegistry::rebuild_from_disk(&paths.packages_dir, prev_active)?;
                 registry.save(&paths.registry_path)?;
             }
             return Ok(InstallResolution::AlreadyInstalled(InstalledConfigRecord {
@@ -630,7 +681,7 @@ pub fn install_from_zip_path_with_origin(
         let prev_active = ConfigRegistry::load_or_default(&paths.registry_path)
             .ok()
             .and_then(|r| r.active_package);
-        let registry = ConfigRegistry::rebuild_from_disk(&paths.configs_dir, prev_active)?;
+        let registry = ConfigRegistry::rebuild_from_disk(&paths.packages_dir, prev_active)?;
         registry.save(&paths.registry_path)?;
 
         Ok(InstallResolution::Installed(InstallOutcome {
@@ -1104,7 +1155,7 @@ pub(crate) fn count_regular_files(root: &Path) -> usize {
 
 /// Installs a configuration directly from a local package directory containing `manifest.toml`.
 /// When `hash.egotop` is present at the root, it is verified strictly; when absent (such as
-/// unbundled source trees in `configs/`), the baseline hash is computed directly from the
+/// unbundled source trees in `packages/`), the baseline hash is computed directly from the
 /// staged directory without requiring a generated `hash.egotop`.
 pub fn install_from_directory(
     paths: &PackagePaths,
@@ -1123,15 +1174,17 @@ pub fn install_from_directory_with_origin(
     let manifest = PackageManifest::load_from_path(&source_dir.join("manifest.toml"))?;
     check_egotop_compatibility(&manifest.egotop.min_version, CURRENT_EGOTOP_VERSION)?;
 
-    fs::create_dir_all(&paths.configs_dir).map_err(|e| {
+    fs::create_dir_all(&paths.packages_dir).map_err(|e| {
         format!(
-            "Cannot create configs directory '{}': {e}",
-            paths.configs_dir.display()
+            "Cannot create packages directory '{}': {e}",
+            paths.packages_dir.display()
         )
     })?;
 
     let suffix = next_temp_suffix();
-    let staging_dir = paths.configs_dir.join(format!(".install-dir-tmp-{suffix}"));
+    let staging_dir = paths
+        .packages_dir
+        .join(format!(".install-dir-tmp-{suffix}"));
 
     let result = (|| -> Result<InstallResolution, String> {
         fs::create_dir_all(&staging_dir)
@@ -1158,7 +1211,7 @@ pub fn install_from_directory_with_origin(
         }
 
         let dir_name = config_dir_name(&manifest.package.name, &package_hash);
-        let final_dir = paths.configs_dir.join(&dir_name);
+        let final_dir = paths.packages_dir.join(&dir_name);
         if final_dir.is_dir() {
             let mut resolved_origin = load_origin_metadata(&final_dir);
             if resolved_origin.is_none()
@@ -1169,7 +1222,7 @@ pub fn install_from_directory_with_origin(
                 let prev_active = ConfigRegistry::load_or_default(&paths.registry_path)
                     .ok()
                     .and_then(|r| r.active_package);
-                let registry = ConfigRegistry::rebuild_from_disk(&paths.configs_dir, prev_active)?;
+                let registry = ConfigRegistry::rebuild_from_disk(&paths.packages_dir, prev_active)?;
                 registry.save(&paths.registry_path)?;
             }
             return Ok(InstallResolution::AlreadyInstalled(InstalledConfigRecord {
@@ -1223,7 +1276,7 @@ pub fn install_from_directory_with_origin(
         let prev_active = ConfigRegistry::load_or_default(&paths.registry_path)
             .ok()
             .and_then(|r| r.active_package);
-        let registry = ConfigRegistry::rebuild_from_disk(&paths.configs_dir, prev_active)?;
+        let registry = ConfigRegistry::rebuild_from_disk(&paths.packages_dir, prev_active)?;
         registry.save(&paths.registry_path)?;
 
         Ok(InstallResolution::Installed(InstallOutcome {
@@ -1265,7 +1318,7 @@ pub fn update_installed_configuration(
     });
 
     if let Some(rec) = existing_same {
-        let existing_dir = paths.configs_dir.join(&rec.dir_name);
+        let existing_dir = paths.packages_dir.join(&rec.dir_name);
         if existing_dir.is_dir() {
             let edit_status = inspect_local_modifications(&existing_dir, Some(rec))?;
             if edit_status.is_edited && !force {
@@ -1277,10 +1330,10 @@ pub fn update_installed_configuration(
         }
     }
 
-    fs::create_dir_all(&paths.configs_dir)
-        .map_err(|e| format!("Cannot create configs directory: {e}"))?;
+    fs::create_dir_all(&paths.packages_dir)
+        .map_err(|e| format!("Cannot create packages directory: {e}"))?;
     let suffix = next_temp_suffix();
-    let staging_dir = paths.configs_dir.join(format!(".update-tmp-{suffix}"));
+    let staging_dir = paths.packages_dir.join(format!(".update-tmp-{suffix}"));
 
     let staged = (|| -> Result<(PackageManifest, String, PathBuf, usize), String> {
         let (verified, package_hash) = if source.is_dir() {
@@ -1313,7 +1366,7 @@ pub fn update_installed_configuration(
             .map_err(|e| format!("Package Lua validation failed: {e}"))?;
 
         let final_dir = paths
-            .configs_dir
+            .packages_dir
             .join(verified.expected_dir_name(&package_hash));
         let file_count = count_regular_files(&staging_dir);
         Ok((verified, package_hash, final_dir, file_count))
@@ -1327,7 +1380,7 @@ pub fn update_installed_configuration(
         }
     };
 
-    let backup_dir = paths.configs_dir.join(format!(".update-bak-{suffix}"));
+    let backup_dir = paths.packages_dir.join(format!(".update-bak-{suffix}"));
     let had_existing = final_dir.is_dir();
     if had_existing {
         fs::rename(&final_dir, &backup_dir)
@@ -1354,7 +1407,7 @@ pub fn update_installed_configuration(
         dir_name: verified.expected_dir_name(&package_hash),
         origin: load_origin_metadata(&final_dir),
     };
-    let registry = ConfigRegistry::rebuild_from_disk(&paths.configs_dir, prev_active)?;
+    let registry = ConfigRegistry::rebuild_from_disk(&paths.packages_dir, prev_active)?;
     registry.save(&paths.registry_path)?;
 
     Ok(InstallOutcome {

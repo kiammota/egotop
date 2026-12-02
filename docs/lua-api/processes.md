@@ -89,6 +89,6 @@ end
 return M
 ```
 
-## Example in `configs/sakura`
+## Example in `packages/sakura`
 
-`configs/sakura/panels/processes.lua` demonstrates a full, scrollable process table built exclusively on `egotop.processes(...)` with adaptive columns (`PID`, `PROCESS`, `CPU`, `MEMORY`, `STATUS`), truncation for long names, `"--"` during initial CPU sampling, and immediate viewport scrolling via `ctx.scroll` / `ctx.set_scroll_max`.
+`packages/sakura/panels/processes.lua` demonstrates a full, scrollable process table built exclusively on `egotop.processes(...)` with adaptive columns (`PID`, `PROCESS`, `CPU`, `MEMORY`, `STATUS`), truncation for long names, `"--"` during initial CPU sampling, and immediate viewport scrolling via `ctx.scroll` / `ctx.set_scroll_max`.

@@ -368,7 +368,7 @@ fn target_classification_is_purely_lexical_without_filesystem_fallback() {
 
     assert_eq!(classify_install_target("sakura"), TargetKind::Name);
     assert_eq!(classify_install_target("sakura@1.0.0"), TargetKind::Name);
-    assert_eq!(classify_install_target("configs/sakura"), TargetKind::Path);
+    assert_eq!(classify_install_target("packages/sakura"), TargetKind::Path);
     assert_eq!(classify_install_target("./pkg"), TargetKind::Path);
     assert_eq!(classify_install_target("pkg.zip"), TargetKind::Path);
 
@@ -593,7 +593,7 @@ fn list_format_streams_quiet_doctor_edited_and_epipe() {
     let (records, _) = egotop::packages::list_installed_configs(&paths).unwrap();
     let alpha_rec = records.iter().find(|r| r.name == "alpha").unwrap();
     let alpha_lua = paths
-        .configs_dir
+        .packages_dir
         .join(&alpha_rec.dir_name)
         .join("egotop.lua");
     let orig_alpha = fs::read_to_string(&alpha_lua).unwrap();
@@ -922,7 +922,7 @@ fn documentation_and_repo_contain_no_legacy_cli_forms() {
             files_to_scan.push(p);
         }
     }
-    for dir_name in ["docs", ".github", "docker", "configs", "lua", "src"] {
+    for dir_name in ["docs", ".github", "docker", "packages", "lua", "src"] {
         collect_text_files(&repo_root.join(dir_name), &mut files_to_scan);
     }
 

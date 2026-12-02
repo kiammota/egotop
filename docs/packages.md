@@ -9,7 +9,7 @@ Egotop operates as a modular, shareable, and versionable configuration core. Use
 ├── egotop.lua                          # Original user configuration (never overwritten)
 ├── manifest.toml                       # Reusable user publisher metadata
 ├── registry.toml                       # Reconstructible TOML registry (active_package + package_hash baselines)
-├── configs/
+├── packages/
 │   ├── matrix-<package-hash>/          # Isolated installed configuration package
 │   │   ├── egotop.lua
 │   │   ├── manifest.toml
@@ -26,11 +26,11 @@ Egotop operates as a modular, shareable, and versionable configuration core. Use
 └── bamboo-2.0.0.zip
 ```
 
-Installed external configurations live strictly inside `~/.config/egotop/configs/<name>-<package-hash>/`. Egotop never copies external resources into official directories or modifies the user's original `egotop.lua`.
+Installed external configurations live strictly inside `~/.config/egotop/packages/<name>-<package-hash>/`. Egotop never copies external resources into official directories or modifies the user's original `egotop.lua`.
 
 ## Package Integrity (`hash.egotop`)
 
-Every published `.zip` archive includes a root `hash.egotop` file generated exclusively by `egotop --publish <name>` (not tracked in Git under `configs/<name>/`, listed in `.gitignore`):
+Every published `.zip` archive includes a root `hash.egotop` file generated exclusively by `egotop --publish <name>` (not tracked in Git under `packages/<name>/`, listed in `.gitignore`):
 
 ```text
 sha256:<64-lowercase-hex-chars>\n
@@ -63,7 +63,7 @@ User publishing defaults live separately in `~/.config/egotop/manifest.toml`. Ru
 ## Packaging & Security Boundaries
 
 - **Dependency discovery** (`src/packages/discovery.rs`): Analyzes `egotop.lua` and transitive `require(...)` calls to include only referenced local themes, animations, effects, and fonts, while declaring unmodified built-in assets under `[dependencies].official` instead of duplicating them. Caches, logs, temporary files, and `.DS_Store` are excluded.
-- **ZIP Slip, quarantine & atomic staging** (`src/packages/archive.rs`): Rejects path traversal (`..`), absolute paths, backslashes, non-ASCII paths, symlinks, forbidden extensions, and any `.egotop` file other than root `hash.egotop`. Publish computes `hash.egotop`, extracts the archive to verify the hash, and commits atomically; install extracts in quarantine, verifies `hash.egotop` before static auditing or Lua evaluation, and commits atomically to `configs/<name>-<package-hash>/`.
+- **ZIP Slip, quarantine & atomic staging** (`src/packages/archive.rs`): Rejects path traversal (`..`), absolute paths, backslashes, non-ASCII paths, symlinks, forbidden extensions, and any `.egotop` file other than root `hash.egotop`. Publish computes `hash.egotop`, extracts the archive to verify the hash, and commits atomically; install extracts in quarantine, verifies `hash.egotop` before static auditing or Lua evaluation, and commits atomically to `packages/<name>-<package-hash>/`.
 - **Trust note**: Lua configurations are executable third-party code. Static analysis and sandbox execution mitigate unsafe capabilities, while `hash.egotop` verifies structural integrity and local edit status (`EDITED`).
 
 ## CLI commands

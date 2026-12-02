@@ -4,7 +4,7 @@
 
 ## Startup Intro Modules (`egotop.intro`)
 
-An intro script (e.g., `configs/sakura/animations/sakura_intro.lua`) runs once at startup inside a dedicated `LuaAnimationRuntime` VM.
+An intro script (e.g., `packages/sakura/animations/sakura_intro.lua`) runs once at startup inside a dedicated `LuaAnimationRuntime` VM.
 
 ### Intro Context (`ctx`) Extras
 In addition to standard Canvas `ctx` fields, intro callbacks receive:

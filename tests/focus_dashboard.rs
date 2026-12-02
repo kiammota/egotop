@@ -18,7 +18,7 @@ use ratatui::layout::Rect;
 use std::path::PathBuf;
 
 fn focus_root() -> PathBuf {
-    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("configs/focus")
+    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("packages/focus")
 }
 
 #[test]
@@ -33,7 +33,7 @@ fn focus_manifest_and_security_audit_verify_cleanly() {
     let report = audit_package_directory(&root).unwrap();
     assert!(
         report.is_clean(),
-        "configs/focus must pass security audit cleanly, got: {:?}",
+        "packages/focus must pass security audit cleanly, got: {:?}",
         report.violations
     );
 }
@@ -45,7 +45,7 @@ fn focus_intro_and_dashboard_render_across_terminal_sizes() {
     paths::set_active_resource_root(Some(root.clone()));
 
     let bundle = load_lua_config_from_path(&root.join("egotop.lua"))
-        .expect("configs/focus/egotop.lua must load cleanly");
+        .expect("packages/focus/egotop.lua must load cleanly");
     let cfg = bundle.config;
     assert_eq!(cfg.general.name, "focus");
     assert!(cfg.intro.enabled);

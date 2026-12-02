@@ -317,7 +317,14 @@ fn resolve_font_resource(
 pub fn is_excluded_rel_path(rel: &str) -> bool {
     let low = rel.replace('\\', "/").to_ascii_lowercase();
     let excluded_prefixes = [
-        ".git/", "target/", "cache/", "logs/", "configs/", "tmp/", ".cache/",
+        ".git/",
+        "target/",
+        "cache/",
+        "logs/",
+        "configs/",
+        "packages/",
+        "tmp/",
+        ".cache/",
     ];
     if excluded_prefixes.iter().any(|p| low.starts_with(p)) {
         return true;

@@ -35,9 +35,9 @@ pub fn root_path() -> PathBuf {
     active_resource_root_override().unwrap_or_else(original_root_path)
 }
 
-/// Directory storing installed external configurations (`~/.config/egotop/configs`).
-pub fn installed_configs_path() -> PathBuf {
-    original_root_path().join("configs")
+/// Directory storing installed external packages (`~/.config/egotop/packages`).
+pub fn installed_packages_path() -> PathBuf {
+    original_root_path().join("packages")
 }
 
 /// Directory storing locally published ZIP archives (`~/.config/egotop-publishes`).

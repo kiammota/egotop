@@ -215,7 +215,7 @@ egotop.theme({ theme = my_theme.setup })
 
 ## 9. Organizing Larger Configurations
 
-Split complex dashboards into a self-contained package directory (modeled on `configs/sakura/`):
+Split complex dashboards into a self-contained package directory (modeled on `packages/sakura/`):
 
 ```text
 my-dashboard/

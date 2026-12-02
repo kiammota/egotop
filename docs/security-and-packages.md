@@ -24,7 +24,7 @@ Egotop strictly separates **integrity/edit detection** from **security**:
 ### File Format & Placement
 - Located exclusively at the package root: `hash.egotop` (`<= 128` bytes, regular file, not a symlink or directory).
 - Any other `.egotop` file or a `hash.egotop` inside a subdirectory is rejected.
-- Generated **only** by `egotop --publish` inside the distributable `.zip` archive; never committed under `configs/<package>/` (listed in `.gitignore`).
+- Generated **only** by `egotop --publish` inside the distributable `.zip` archive; never committed under `packages/<package>/` (listed in `.gitignore`).
 - Exact syntax: `sha256:<64-lowercase-hex-chars>\n` (strict reader allows an omitted trailing `\n`, and rejects uppercase hex, CRLF, whitespace, multiple lines, trailing garbage, empty input, or >128 bytes). Future algorithm/construction changes require a new algorithm prefix.
 
 ### Deterministic Hash Algorithm (`compute_package_hash`)
@@ -129,7 +129,7 @@ Only plain-text assets (`.lua`, `.toml`, `.flf`, `.txt`) and root `hash.egotop` 
 4. **Package integrity check (`hash.egotop`)**: Verify `hash.egotop` is present at root and strictly well-formed, recompute `compute_package_hash` over quarantine, and reject any mismatch **with zero Lua audit/execution**.
 5. **Static security audit**: Run lexical/token analysis across all extracted files (**still zero Lua executed**).
 6. **Sandboxed Lua 5.4 validation**: Evaluate `egotop.lua` under memory, instruction, and timeout limits.
-7. **Atomic commit**: Move verified quarantine directory to `~/.config/egotop/configs/<name>-<package_hash>/` and persist `registry.toml` (`package_hash`).
+7. **Atomic commit**: Move verified quarantine directory to `~/.config/egotop/packages/<name>-<package_hash>/` and persist `registry.toml` (`package_hash`).
 8. **Fail-closed cleanup**: On any failure in Steps 1–7, remove the entire quarantine directory leaving zero partial state.
 
 ---

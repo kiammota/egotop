@@ -497,7 +497,7 @@ fn t16_through_t27_install_coexist_switch_rollback_remove_and_rebuild() {
 
     // 27. Delete registry.toml and verify reconstruction from individual manifests on disk.
     fs::remove_file(&pkg_paths.registry_path).unwrap();
-    let rebuilt = ConfigRegistry::rebuild_from_disk(&pkg_paths.configs_dir, None).unwrap();
+    let rebuilt = ConfigRegistry::rebuild_from_disk(&pkg_paths.packages_dir, None).unwrap();
     assert_eq!(rebuilt.configs.len(), 2);
 
     // 22. Remove an inactive configuration.

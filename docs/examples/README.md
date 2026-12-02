@@ -14,4 +14,4 @@ Learn Egotop step by step through 9 runnable examples in [Progressive Examples (
 8. [Creating & Applying a Custom Theme](progressive-examples.md#8-creating-themes)
 9. [Organizing a Modular Dashboard Package](progressive-examples.md#9-organizing-larger-configurations)
 
-For full real-world repositories inside this codebase, inspect `lua/egotop.lua` (default Matrix dashboard) and `configs/sakura/egotop.lua` (Sakura Twilight dashboard).
+For full real-world repositories inside this codebase, inspect `lua/egotop.lua` (default Matrix dashboard) and `packages/sakura/egotop.lua` (Sakura Twilight dashboard).

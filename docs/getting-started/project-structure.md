@@ -14,15 +14,15 @@ On first run, Egotop initializes `~/.config/egotop/` with built-in Lua modules:
 ├── effects/            # Procedural background & canvas effect scripts
 ├── panels/             # Custom Lua telemetry / UI panel modules
 ├── fonts/              # Lua bitmap / FIGlet font modules
-└── configs/            # Installed configuration packages (managed by CLI)
+└── packages/            # Installed configuration packages (managed by CLI)
 ```
 
-## Configuration Package Layout (e.g., `configs/sakura/`)
+## Configuration Package Layout (e.g., `packages/sakura/`)
 
 A self-contained, shareable Egotop package bundles its own `manifest.toml`, `egotop.lua`, and local modules:
 
 ```text
-configs/sakura/
+packages/sakura/
 ├── manifest.toml                 # Package metadata & entrypoint
 ├── egotop.lua                    # Dashboard entrypoint
 ├── themes/

@@ -495,7 +495,7 @@ fn golden_vector_hash_file_strictness_invariance_sensitivity_and_pipeline_order(
     // at Step 4 (hash mismatch) BEFORE static audit (Step 5) or Lua sandbox (Step 6),
     // and leave zero quarantine directories in `configs/`.
     let paths = PackagePaths::from_roots(tmp.join("pipe_root"), tmp.join("pipe_pub"));
-    fs::create_dir_all(&paths.configs_dir).unwrap();
+    fs::create_dir_all(&paths.packages_dir).unwrap();
     let evil_mismatch_zip = tmp.join("evil_mismatch.zip");
     {
         let f = File::create(&evil_mismatch_zip).unwrap();
@@ -516,7 +516,7 @@ fn golden_vector_hash_file_strictness_invariance_sensitivity_and_pipeline_order(
         "Step 4 must reject before Step 5 static audit, got: {pipe_err}"
     );
     assert!(!pipe_err.contains("[SECURITY]"), "must not reach Step 5");
-    assert!(fs::read_dir(&paths.configs_dir).unwrap().next().is_none());
+    assert!(fs::read_dir(&paths.packages_dir).unwrap().next().is_none());
 
     // 7. Legacy registry.toml is ignored conservatively (warning on stderr, NOT deleted!)
     let legacy_reg_path = tmp.join("legacy_registry.toml");
@@ -557,7 +557,7 @@ fn documentation_contains_no_removed_hash_or_manifest_terms() {
             files.push(p);
         }
     }
-    for dir in ["docs", ".github", "docker", "configs", "lua"] {
+    for dir in ["docs", ".github", "docker", "packages", "lua"] {
         collect_files_rec(&repo_root.join(dir), &mut files);
     }
     let mut hits = Vec::new();
@@ -688,7 +688,7 @@ fn archive_security_blocks_zip_bomb_oversized_paths_symlinks_duplicates_and_exec
 
     // G. Atomic rollback: failed install leaves zero partial files in configs/
     let paths = PackagePaths::from_roots(tmp.join("atomic_egotop"), tmp.join("atomic_pub"));
-    fs::create_dir_all(&paths.configs_dir).unwrap();
+    fs::create_dir_all(&paths.packages_dir).unwrap();
     let bad_lua_zip = tmp.join("malicious_install.zip");
     build_valid_package_zip(
         &bad_lua_zip,
@@ -701,7 +701,7 @@ fn archive_security_blocks_zip_bomb_oversized_paths_symlinks_duplicates_and_exec
         )],
     );
     assert!(install_from_zip_path(&paths, &bad_lua_zip).is_err());
-    let leftovers: Vec<_> = fs::read_dir(&paths.configs_dir)
+    let leftovers: Vec<_> = fs::read_dir(&paths.packages_dir)
         .unwrap()
         .flatten()
         .collect();
@@ -846,11 +846,11 @@ egotop.config({ name = "sandbox_verified" })
 
 #[test]
 fn sakura_package_passes_security_audit_and_installs_into_configs_with_sha256_dir() {
-    let sakura_src = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("configs/sakura");
+    let sakura_src = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("packages/sakura");
     let report = audit_package_directory(&sakura_src).unwrap();
     assert!(
         report.is_clean(),
-        "configs/sakura must pass security audit cleanly, got: {:?}",
+        "packages/sakura must pass security audit cleanly, got: {:?}",
         report.violations
     );
 
@@ -864,7 +864,7 @@ fn sakura_package_passes_security_audit_and_installs_into_configs_with_sha256_di
         panic!("expected sakura to install cleanly from directory");
     };
 
-    assert!(outcome.install_dir.starts_with(&paths.configs_dir));
+    assert!(outcome.install_dir.starts_with(&paths.packages_dir));
     assert!(
         outcome.record.dir_name.starts_with("sakura-"),
         "installed dir must follow <name>-<sha256> format"

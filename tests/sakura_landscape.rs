@@ -17,7 +17,7 @@ use ratatui::layout::Rect;
 use std::path::PathBuf;
 
 fn sakura_root() -> PathBuf {
-    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("configs/sakura")
+    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("packages/sakura")
 }
 
 #[test]

@@ -368,7 +368,7 @@ fn git_repo_discovery_branches_tags_commits_and_duplicate_name_coexistence() {
 
     // Deleting registry.toml rebuilds both records including `.egotop-origin.toml` intact.
     fs::remove_file(&sb.paths.registry_path).unwrap();
-    let rebuilt = ConfigRegistry::rebuild_from_disk(&sb.paths.configs_dir, None).unwrap();
+    let rebuilt = ConfigRegistry::rebuild_from_disk(&sb.paths.packages_dir, None).unwrap();
     assert_eq!(rebuilt.configs.len(), 2);
     assert!(rebuilt.configs.iter().all(|c| c.origin.is_some()));
 
@@ -667,7 +667,7 @@ fn http_direct_zip_hosted_dir_and_malicious_package_rejection() {
     );
     assert!(
         sb.paths
-            .configs_dir
+            .packages_dir
             .join(&dawn_rec.dir_name)
             .join("themes/dawn.lua")
             .is_file()
@@ -696,7 +696,7 @@ fn http_direct_zip_hosted_dir_and_malicious_package_rejection() {
         egotop::packages::ProfileResolution::Found(r) => r,
         other => panic!("expected ocean, got {other:?}"),
     };
-    let ocean_dir = sb.paths.configs_dir.join(&ocean_rec.dir_name);
+    let ocean_dir = sb.paths.packages_dir.join(&ocean_rec.dir_name);
     let mut upd_origin = ocean_rec.origin.clone().unwrap();
     upd_origin.source_url = format!("{}/ocean.zip", server2.addr);
     egotop::packages::save_origin_metadata(&ocean_dir, &upd_origin).unwrap();
@@ -784,7 +784,7 @@ egotop.config({ name = theme.title .. ':' .. accent })
     assert_eq!(active_before.as_deref(), Some(rec_v1.package_hash.as_str()));
 
     // User locally customizes line 2 of egotop.lua (far from line 20+) -> marks EDITED
-    let v1_installed_dir = sb.paths.configs_dir.join(&rec_v1.dir_name);
+    let v1_installed_dir = sb.paths.packages_dir.join(&rec_v1.dir_name);
     let local_edited_lua = v1_lua.replace("local accent = '#ff0000'", "local accent = '#00ffaa'");
     fs::write(v1_installed_dir.join("egotop.lua"), &local_edited_lua).unwrap();
     assert!(
@@ -846,7 +846,7 @@ egotop.config({ name = theme.title .. ':' .. accent })
         "old dir must be swapped out cleanly"
     );
 
-    let v2_installed_dir = sb.paths.configs_dir.join(&rec_v2.dir_name);
+    let v2_installed_dir = sb.paths.packages_dir.join(&rec_v2.dir_name);
     let merged_lua = fs::read_to_string(v2_installed_dir.join("egotop.lua")).unwrap();
     assert!(merged_lua.contains("local accent = '#00ffaa'"));
     assert!(merged_lua.contains("-- upstream addition v1.1.0"));
@@ -932,7 +932,7 @@ egotop.config({ name = theme.title .. ':' .. accent })
             .config_path()
             .parent()
             .unwrap(),
-        sb.paths.configs_dir.join(&pinned_rec.dir_name)
+        sb.paths.packages_dir.join(&pinned_rec.dir_name)
     );
 }
 

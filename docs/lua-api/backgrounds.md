@@ -32,4 +32,4 @@ egotop.background({
 
 ## Writing a Custom Background Effect Module
 
-Place a Lua module in `effects/<name>.lua` returning a table with optional `init(ctx)`, `update(dt, elapsed, ctx)`, `render(canvas, ctx)`, and `resize(w, h, ctx)`. See `configs/sakura/effects/sakura_landscape.lua` for a complete procedural landscape built using `gradient_fill`, `radial_field`, `heightfield`, `tapered_segment`, `shaded_ellipsoid`, `wave_band`, and `particle_field`.
+Place a Lua module in `effects/<name>.lua` returning a table with optional `init(ctx)`, `update(dt, elapsed, ctx)`, `render(canvas, ctx)`, and `resize(w, h, ctx)`. See `packages/sakura/effects/sakura_landscape.lua` for a complete procedural landscape built using `gradient_fill`, `radial_field`, `heightfield`, `tapered_segment`, `shaded_ellipsoid`, `wave_band`, and `particle_field`.

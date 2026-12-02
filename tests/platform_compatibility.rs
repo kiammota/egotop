@@ -428,8 +428,8 @@ fn sakura_and_builtin_telemetry_panels_render_cleanly_across_linux_and_macos_sna
         let sys_tbl = snapshot_to_lua(&lua, &snap).expect("snapshot_to_lua");
 
         for panel_path in [
-            "configs/sakura/panels/live_telemetry.lua",
-            "configs/sakura/panels/system_info.lua",
+            "packages/sakura/panels/live_telemetry.lua",
+            "packages/sakura/panels/system_info.lua",
             "lua/panels/telemetry.lua",
         ] {
             let src = std::fs::read_to_string(panel_path)

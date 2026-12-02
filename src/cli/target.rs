@@ -61,7 +61,7 @@ pub fn resolve_config_source(
         }
         TargetKind::Name => match resolve_installed_config(pkg_paths, raw)? {
             ProfileResolution::Found(rec) => {
-                let package_dir = pkg_paths.configs_dir.join(&rec.dir_name);
+                let package_dir = pkg_paths.packages_dir.join(&rec.dir_name);
                 Ok(ActiveProfileContext::External {
                     config_path: package_dir.join("egotop.lua"),
                     package_dir,

@@ -851,6 +851,7 @@ fn fetch_github_release(
                     version_pin: pin,
                     resolved_commit: None,
                     upstream_package_hash: None,
+                    fork: None,
                 },
                 FetchedPayload::ZipArchive { zip_path },
             ));
@@ -886,6 +887,7 @@ fn fetch_github_release(
             version_pin: pin,
             resolved_commit: Some(resolved_commit),
             upstream_package_hash: None,
+            fork: None,
         },
         FetchedPayload::Directory {
             root_dir: clone_dir,
@@ -1018,6 +1020,7 @@ fn fetch_hosted_directory(
             version_pin: VersionPin::Latest,
             resolved_commit: None,
             upstream_package_hash: None,
+            fork: None,
         },
         FetchedPayload::Directory {
             root_dir: pkg_dir,
@@ -1073,6 +1076,7 @@ pub fn fetch_remote_source(
                     version_pin: pin,
                     resolved_commit: Some(resolved_commit),
                     upstream_package_hash: None,
+                    fork: None,
                 },
                 payload: FetchedPayload::Directory {
                     root_dir: clone_dir,
@@ -1121,6 +1125,7 @@ pub fn fetch_remote_source(
                     version_pin: VersionPin::Latest,
                     resolved_commit: None,
                     upstream_package_hash: None,
+                    fork: None,
                 },
                 payload: FetchedPayload::ZipArchive { zip_path },
             })
@@ -1147,6 +1152,7 @@ pub fn fetch_remote_source(
                         version_pin: pin,
                         resolved_commit: Some(resolved_commit),
                         upstream_package_hash: None,
+                        fork: None,
                     },
                     payload: FetchedPayload::Directory {
                         root_dir: clone_dir,
@@ -1193,6 +1199,7 @@ pub fn fetch_remote_source(
                         version_pin: VersionPin::Latest,
                         resolved_commit: None,
                         upstream_package_hash: None,
+                        fork: None,
                     },
                     payload: FetchedPayload::ZipArchive { zip_path: dl_path },
                 });
@@ -1216,6 +1223,7 @@ pub fn fetch_remote_source(
                         version_pin: pin,
                         resolved_commit: Some(resolved_commit),
                         upstream_package_hash: None,
+                        fork: None,
                     },
                     payload: FetchedPayload::Directory {
                         root_dir: clone_dir,

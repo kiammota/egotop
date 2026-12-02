@@ -1291,14 +1291,14 @@ fn sakura_processes_page_stack_two_level_ppid_filter_selection_scroll_and_termin
         processes: procs.clone(),
     }));
 
-    let src = std::fs::read_to_string("configs/sakura/panels/processes.lua")
-        .expect("configs/sakura/panels/processes.lua must exist");
+    let src = std::fs::read_to_string("packages/sakura/panels/processes.lua")
+        .expect("packages/sakura/panels/processes.lua must exist");
     let theme = Theme::from_config(&egotop::config::ThemeConfig::default());
     let mut inst = LuaCanvasInstance::from_module_source_named(
         "processes",
         "Sakura Processes",
         &src,
-        Some("configs/sakura/?.lua"),
+        Some("packages/sakura/?.lua"),
         64,
         10,
         10,
@@ -1536,16 +1536,16 @@ fn sakura_pagoda_landscape_and_upgraded_intro_render_cleanly() {
     for (name, path) in [
         (
             "sakura_landscape",
-            "configs/sakura/effects/sakura_landscape.lua",
+            "packages/sakura/effects/sakura_landscape.lua",
         ),
-        ("sakura_intro", "configs/sakura/animations/sakura_intro.lua"),
+        ("sakura_intro", "packages/sakura/animations/sakura_intro.lua"),
     ] {
         let src = std::fs::read_to_string(path).unwrap_or_else(|e| panic!("read {path}: {e}"));
         let mut inst = LuaCanvasInstance::from_module_source_named(
             name,
             name,
             &src,
-            Some("configs/sakura/?.lua"),
+            Some("packages/sakura/?.lua"),
             80,
             26,
             24,

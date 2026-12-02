@@ -21,4 +21,4 @@ end
 
 ## Using Histories & Formatting Helpers
 
-Use `ctx.sys.format_bytes(bytes)` and `ctx.sys.format_uptime(secs)` instead of reimplementing unit conversions, and render `cpu_history`, `mem_history`, `net_rx_history`, and `net_tx_history` with Unicode block characters (`▁▂▃▄▅▆▇█`). See `configs/sakura/panels/live_telemetry.lua` for a production reference.
+Use `ctx.sys.format_bytes(bytes)` and `ctx.sys.format_uptime(secs)` instead of reimplementing unit conversions, and render `cpu_history`, `mem_history`, `net_rx_history`, and `net_tx_history` with Unicode block characters (`▁▂▃▄▅▆▇█`). See `packages/sakura/panels/live_telemetry.lua` for a production reference.

@@ -47,7 +47,7 @@ pub fn run_doctor(ui: &CliLogger, config_arg: Option<&str>) -> Result<i32> {
                 paths.original_config_path = custom.clone();
                 if let Some(parent) = custom.parent().filter(|p| !p.as_os_str().is_empty()) {
                     paths.root_dir = parent.to_path_buf();
-                    paths.configs_dir = parent.join("configs");
+                    paths.packages_dir = parent.join("packages");
                 }
                 // Force diagnose_configuration to evaluate this explicit path rather than
                 // an unrelated registry.toml sitting in the same directory.

@@ -7,7 +7,7 @@ const EXAMPLES_LONG_HELP: &str = "\
 Examples:
   egotop                        Launch interactive dashboard (requires TTY)
   egotop -l                     List installed configurations
-  egotop -i configs/sakura      Install configuration package from local path
+  egotop -i packages/sakura     Install configuration package from local path
   egotop -i https://github.com/user/repo
                                 Install package(s) from GitHub or direct URL
   egotop -i https://github.com/user/repo@v1.2.0

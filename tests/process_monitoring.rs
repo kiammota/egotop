@@ -445,10 +445,10 @@ fn sakura_processes_panel_renders_cleanly_across_resolutions_and_states() {
     let lua = make_lua_with_monitor(Arc::clone(&mon));
     let pkg: Table = lua.globals().get("package").unwrap();
     let cur_p: String = pkg.get("path").unwrap_or_default();
-    pkg.set("path", format!("configs/sakura/?.lua;{cur_p}"))
+    pkg.set("path", format!("packages/sakura/?.lua;{cur_p}"))
         .unwrap();
-    let src = std::fs::read_to_string("configs/sakura/panels/processes.lua")
-        .expect("configs/sakura/panels/processes.lua must exist");
+    let src = std::fs::read_to_string("packages/sakura/panels/processes.lua")
+        .expect("packages/sakura/panels/processes.lua must exist");
     let module: Table = lua.load(&src).eval().expect("eval sakura processes.lua");
     let init: mlua::Function = module.get("init").unwrap();
     let render: mlua::Function = module.get("render").unwrap();
@@ -504,9 +504,9 @@ fn sakura_processes_filter_cursor_mid_text_has_no_phantom_space() {
     egotop::lua::editor::register_interaction_helpers(&lua, &egotop_tbl).unwrap();
     let pkg: Table = lua.globals().get("package").unwrap();
     let cur_p: String = pkg.get("path").unwrap_or_default();
-    pkg.set("path", format!("configs/sakura/?.lua;{cur_p}"))
+    pkg.set("path", format!("packages/sakura/?.lua;{cur_p}"))
         .unwrap();
-    let src = std::fs::read_to_string("configs/sakura/panels/processes.lua").unwrap();
+    let src = std::fs::read_to_string("packages/sakura/panels/processes.lua").unwrap();
     let module: Table = lua.load(&src).eval().unwrap();
     let init: mlua::Function = module.get("init").unwrap();
     let on_event: mlua::Function = module.get("on_event").unwrap();

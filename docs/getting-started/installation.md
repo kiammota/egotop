@@ -31,10 +31,10 @@ egotop -d
 
 ## Installing a Bundled Configuration Package
 
-Egotop ships with the `configs/sakura` showcase package:
+Egotop ships with the `packages/sakura` showcase package:
 
 ```bash
-egotop -i configs/sakura
+egotop -i packages/sakura
 egotop
 ```
 
@@ -43,7 +43,7 @@ egotop
 | Command | Description |
 | :--- | :--- |
 | `egotop` | Launch the interactive terminal dashboard (requires TTY stdin & stdout). |
-| `egotop -i <target>...` | Validate, audit, and install local, published, Git/GitHub, or remote URL configuration package(s) into `~/.config/egotop/configs/`. |
+| `egotop -i <target>...` | Validate, audit, and install local, published, Git/GitHub, or remote URL configuration package(s) into `~/.config/egotop/packages/`. |
 | `egotop -u [target]...` | Update installed remote/Git configuration package(s) cleanly with isolated 3-way merge. |
 | `egotop --publish <name>` | Package the active or `-c` configuration into a distributable `.zip` with manifest & checksums. |
 | `egotop -l` | List installed packages (human table in TTY; `NAME VERSION` lines outside TTY; `-lq` for names only). |

@@ -64,7 +64,7 @@ pub fn list_command(ui: &CliLogger) -> Result<i32> {
             .iter()
             .find(|r| r.package_hash == *hash)
             .map(|r| {
-                let pkg_dir = pkg_paths.configs_dir.join(&r.dir_name);
+                let pkg_dir = pkg_paths.packages_dir.join(&r.dir_name);
                 let edited = inspect_local_modifications(&pkg_dir, Some(r))
                     .map(|s| s.is_edited)
                     .unwrap_or(false);
@@ -84,7 +84,7 @@ pub fn list_command(ui: &CliLogger) -> Result<i32> {
     };
 
     if !writeln_stdout(&format!(
-        "  {:<22} {:<16} {:<10} {:<14} STATUS",
+        "  {:<26} {:<16} {:<10} {:<20} STATUS",
         "NAME", "AUTHORS", "VERSION", "HASH"
     ))? {
         return Ok(0);
@@ -95,7 +95,7 @@ pub fn list_command(ui: &CliLogger) -> Result<i32> {
         "original"
     };
     if !writeln_stdout(&format!(
-        "  {:<22} {:<16} {:<10} {:<14} {}",
+        "  {:<26} {:<16} {:<10} {:<20} {}",
         "original",
         "-",
         env!("CARGO_PKG_VERSION"),
@@ -106,28 +106,49 @@ pub fn list_command(ui: &CliLogger) -> Result<i32> {
     }
 
     for rec in &records {
-        let pkg_dir = pkg_paths.configs_dir.join(&rec.dir_name);
+        let pkg_dir = pkg_paths.packages_dir.join(&rec.dir_name);
         let edited = inspect_local_modifications(&pkg_dir, Some(rec))
             .map(|s| s.is_edited)
             .unwrap_or(false);
-        let display_name = if edited {
+        let display_name = if rec.is_fork() {
+            if edited {
+                format!("{} [FORK] [EDITED]", rec.name)
+            } else {
+                format!("{} [FORK]", rec.name)
+            }
+        } else if edited {
             format!("{} [EDITED]", rec.name)
         } else {
             rec.name.clone()
         };
         let is_active = active_identity.as_deref() == Some(rec.package_hash.as_str());
-        let status = match (is_active, edited) {
-            (true, true) => "active (EDITED)",
-            (true, false) => "active",
-            (false, true) => "installed (EDITED)",
-            (false, false) => "installed",
+        let fork_note = rec
+            .origin
+            .as_ref()
+            .and_then(|o| o.fork.as_ref())
+            .map(|f| format!("FORK of {}@{}", f.parent_name, f.parent_version));
+        let status = match (is_active, edited, fork_note) {
+            (true, true, Some(f)) => format!("active ({f}, EDITED)"),
+            (true, false, Some(f)) => format!("active ({f})"),
+            (false, true, Some(f)) => format!("installed ({f}, EDITED)"),
+            (false, false, Some(f)) => format!("installed ({f})"),
+            (true, true, None) => "active (EDITED)".to_string(),
+            (true, false, None) => "active".to_string(),
+            (false, true, None) => "installed (EDITED)".to_string(),
+            (false, false, None) => "installed".to_string(),
+        };
+        let id_col = if rec.is_fork() {
+            let short_len = ("forked-".len() + 12).min(rec.dir_name.len());
+            rec.dir_name[..short_len].to_string()
+        } else {
+            short_identity(&rec.package_hash).to_string()
         };
         if !writeln_stdout(&format!(
-            "  {:<22} {:<16} {:<10} {:<14} {}",
+            "  {:<26} {:<16} {:<10} {:<20} {}",
             display_name,
             rec.authors_display(),
             rec.version,
-            short_identity(&rec.package_hash),
+            id_col,
             status
         ))? {
             return Ok(0);

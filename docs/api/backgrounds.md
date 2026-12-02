@@ -27,4 +27,4 @@ egotop.background({
 - Background effects run on the dedicated background `CanvasBuffer` behind every container.
 - Containers with `transparent = true` and `effects = "allow"` let the animated background shine through without allowing the background to overwrite container foreground text or borders.
 - Lua background effect modules are resolved from the active configuration's isolated `effects/` directory first, falling back to built-in `lua/effects/`.
-- See `configs/sakura/` for a complete example combining an animated Japanese Sakura landscape (`effects/sakura_landscape.lua`) with a 3-panel translucent telemetry dashboard.
+- See `packages/sakura/` for a complete example combining an animated Japanese Sakura landscape (`effects/sakura_landscape.lua`) with a 3-panel translucent telemetry dashboard.

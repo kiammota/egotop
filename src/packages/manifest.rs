@@ -1,4 +1,7 @@
-use crate::packages::identity::{config_dir_name, extract_hash_from_dir_name, normalize_metadata};
+use crate::packages::identity::{
+    config_dir_name, extract_hash_from_dir_name, extract_hash_from_fork_dir_name,
+    normalize_metadata,
+};
 use crate::packages::limits::{DEFAULT_SECURITY_LIMITS, PackageSecurityLimits, security_reject};
 use serde::{Deserialize, Serialize};
 use std::fs;
@@ -449,6 +452,24 @@ pub enum OriginKind {
     Git,
     DirectZip,
     DirectHosted,
+    LocalFork,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct ForkMetadata {
+    pub fork_id: String,
+    pub parent_name: String,
+    pub parent_version: String,
+    pub parent_package_hash: String,
+    pub parent_dir_name: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub parent_origin_url: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub parent_version_pin: Option<VersionPin>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub parent_commit: Option<String>,
+    pub created_at_secs: u64,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -471,7 +492,7 @@ impl VersionPin {
     }
 }
 
-/// Persistent installation origin metadata saved inside `<configs_dir>/<dir>/.egotop-origin.toml`
+/// Persistent installation origin metadata saved inside `<packages_dir>/<dir>/.egotop-origin.toml`
 /// and mirrored in `registry.toml`. Because `.egotop-origin.toml` starts with a dot, package hash
 /// computation and local modification inspection treat it as hidden metadata.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -490,18 +511,28 @@ pub struct PackageOrigin {
     pub resolved_commit: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub upstream_package_hash: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fork: Option<ForkMetadata>,
 }
 
 impl PackageOrigin {
     pub fn short_origin(&self) -> &str {
+        if let Some(fork) = &self.fork {
+            return &fork.fork_id;
+        }
         self.repository.as_deref().unwrap_or(&self.source_url)
     }
 
+    pub fn is_fork(&self) -> bool {
+        self.kind == OriginKind::LocalFork || self.fork.is_some()
+    }
+
     pub fn is_remote_updatable(&self) -> bool {
-        matches!(
-            self.kind,
-            OriginKind::Git | OriginKind::DirectZip | OriginKind::DirectHosted
-        )
+        !self.is_fork()
+            && matches!(
+                self.kind,
+                OriginKind::Git | OriginKind::DirectZip | OriginKind::DirectHosted
+            )
     }
 }
 
@@ -544,6 +575,17 @@ pub struct InstalledConfigRecord {
 impl InstalledConfigRecord {
     pub fn authors_display(&self) -> String {
         format_authors(&self.authors)
+    }
+
+    pub fn is_fork(&self) -> bool {
+        self.origin.as_ref().is_some_and(PackageOrigin::is_fork)
+    }
+
+    pub fn fork_id(&self) -> Option<&str> {
+        self.origin
+            .as_ref()
+            .and_then(|o| o.fork.as_ref())
+            .map(|f| f.fork_id.as_str())
     }
 }
 
@@ -606,15 +648,15 @@ impl ConfigRegistry {
     }
 
     /// Reconstructs the registry authoritatively from individual `manifest.toml` files
-    /// on disk inside `configs_dir`, validating each directory name matches `<name>-<64-hex>`.
+    /// on disk inside `packages_dir`, validating each directory name matches `<name>-<64-hex>`.
     pub fn rebuild_from_disk(
-        configs_dir: &Path,
+        packages_dir: &Path,
         preserve_active: Option<String>,
     ) -> Result<Self, String> {
         let mut records = Vec::new();
-        if configs_dir.is_dir() {
-            let mut dir_entries: Vec<_> = fs::read_dir(configs_dir)
-                .map_err(|e| format!("Cannot read '{}': {e}", configs_dir.display()))?
+        if packages_dir.is_dir() {
+            let mut dir_entries: Vec<_> = fs::read_dir(packages_dir)
+                .map_err(|e| format!("Cannot read '{}': {e}", packages_dir.display()))?
                 .flatten()
                 .collect();
             dir_entries.sort_by_key(|e| e.file_name());
@@ -635,12 +677,15 @@ impl ConfigRegistry {
                 let Ok(manifest) = PackageManifest::load_from_path(&manifest_path) else {
                     continue;
                 };
-                let Some(package_hash) =
+                let origin = load_origin_metadata(&path);
+                let is_fork = origin.as_ref().is_some_and(PackageOrigin::is_fork);
+                let Some(package_hash) = (if is_fork {
+                    extract_hash_from_fork_dir_name(&dir_name)
+                } else {
                     extract_hash_from_dir_name(&dir_name, &manifest.package.name)
-                else {
+                }) else {
                     continue;
                 };
-                let origin = load_origin_metadata(&path);
                 records.push(InstalledConfigRecord {
                     name: manifest.package.name,
                     version: manifest.package.version,
@@ -671,9 +716,9 @@ impl ConfigRegistry {
     }
 
     /// Detects any inconsistencies between this registry and the real directories on disk.
-    pub fn verify_consistency(&self, configs_dir: &Path) -> Vec<String> {
+    pub fn verify_consistency(&self, packages_dir: &Path) -> Vec<String> {
         let mut issues = Vec::new();
-        let rebuilt = match Self::rebuild_from_disk(configs_dir, self.active_package.clone()) {
+        let rebuilt = match Self::rebuild_from_disk(packages_dir, self.active_package.clone()) {
             Ok(r) => r,
             Err(err) => {
                 issues.push(err);
@@ -682,7 +727,7 @@ impl ConfigRegistry {
         };
 
         for rec in &self.configs {
-            let dir = configs_dir.join(&rec.dir_name);
+            let dir = packages_dir.join(&rec.dir_name);
             if !dir.is_dir() {
                 issues.push(format!(
                     "Registry references missing directory '{}'",

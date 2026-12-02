@@ -328,8 +328,45 @@ pub fn short_identity(hash: &str) -> &str {
     &hash[..end]
 }
 
+/// Prefix used for independent local fork directory names (`forked-<package-hash>`).
+pub const FORK_DIR_PREFIX: &str = "forked-";
+
 /// Sanitizes a package name and builds its deterministic installation directory name:
 /// `<config-name>-<package-hash>`.
 pub fn config_dir_name(package_name: &str, package_hash: &str) -> String {
     format!("{}-{package_hash}", sanitize_package_slug(package_name))
+}
+
+/// Builds the deterministic fork identifier / directory name: `forked-<package-hash>`.
+pub fn fork_dir_name(package_hash: &str) -> String {
+    format!("{FORK_DIR_PREFIX}{package_hash}")
+}
+
+/// Extracts the 64-char SHA-256 package hash from a `forked-<64-hex>` (or collision-disambiguated
+/// `forked-<64-hex>-<seq>`) fork directory name.
+pub fn extract_hash_from_fork_dir_name(dir_name: &str) -> Option<String> {
+    let rest = dir_name.strip_prefix(FORK_DIR_PREFIX)?;
+    if rest.len() < 64 {
+        return None;
+    }
+    let (hash_part, tail) = rest.split_at(64);
+    if !hash_part
+        .bytes()
+        .all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
+    {
+        return None;
+    }
+    if tail.is_empty() {
+        return Some(hash_part.to_string());
+    }
+    let seq = tail.strip_prefix('-')?;
+    if !seq.is_empty() && seq.bytes().all(|b| b.is_ascii_digit()) {
+        Some(hash_part.to_string())
+    } else {
+        None
+    }
+}
+
+pub fn is_fork_dir_name(dir_name: &str) -> bool {
+    extract_hash_from_fork_dir_name(dir_name).is_some()
 }

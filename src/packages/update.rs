@@ -407,12 +407,12 @@ fn validate_and_swap_staged_update(
 
     let file_count = count_regular_files(staging_dir);
     let new_dir_name = config_dir_name(&manifest.package.name, upstream_hash);
-    let new_final_dir = paths.configs_dir.join(&new_dir_name);
-    let old_dir = paths.configs_dir.join(&old_record.dir_name);
+    let new_final_dir = paths.packages_dir.join(&new_dir_name);
+    let old_dir = paths.packages_dir.join(&old_record.dir_name);
 
     let suffix = next_temp_suffix();
-    let backup_new = paths.configs_dir.join(format!(".update-newbak-{suffix}"));
-    let backup_old = paths.configs_dir.join(format!(".update-oldbak-{suffix}"));
+    let backup_new = paths.packages_dir.join(format!(".update-newbak-{suffix}"));
+    let backup_old = paths.packages_dir.join(format!(".update-oldbak-{suffix}"));
 
     // Move aside any pre-existing directory at new_final_dir OR old_dir cleanly with rollback.
     let had_old = old_dir.is_dir();
@@ -468,7 +468,7 @@ fn validate_and_swap_staged_update(
         Some(active) if active == old_record.package_hash => Some(upstream_hash.to_string()),
         other => other,
     };
-    let registry = ConfigRegistry::rebuild_from_disk(&paths.configs_dir, next_active)?;
+    let registry = ConfigRegistry::rebuild_from_disk(&paths.packages_dir, next_active)?;
     registry.save(&paths.registry_path)?;
 
     let updated_record = InstalledConfigRecord {
@@ -535,7 +535,7 @@ where
         };
     }
 
-    let installed_dir = paths.configs_dir.join(&record.dir_name);
+    let installed_dir = paths.packages_dir.join(&record.dir_name);
     let edit_status = inspect_local_modifications(&installed_dir, Some(record))?;
 
     match origin.kind {
@@ -672,7 +672,7 @@ where
     };
 
     let install_staging = paths
-        .configs_dir
+        .packages_dir
         .join(format!(".update-tmp-{}", next_temp_suffix()));
     let result = (|| -> Result<UpdateResult, String> {
         let mut preserved_local_edits = false;
@@ -717,6 +717,7 @@ where
             version_pin: new_pin,
             resolved_commit: Some(new_commit),
             upstream_package_hash: Some(upstream_hash.clone()),
+            fork: None,
         };
 
         validate_and_swap_staged_update(
@@ -750,7 +751,7 @@ where
 {
     let fetched = fetch_remote_source(&origin.source_url, None)?;
     let install_staging = paths
-        .configs_dir
+        .packages_dir
         .join(format!(".update-tmp-{}", next_temp_suffix()));
 
     let result = (|| -> Result<UpdateResult, String> {
@@ -833,6 +834,7 @@ where
             version_pin: origin.version_pin.clone(),
             resolved_commit: None,
             upstream_package_hash: Some(upstream_hash.clone()),
+            fork: None,
         };
 
         validate_and_swap_staged_update(

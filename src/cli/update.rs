@@ -138,7 +138,7 @@ pub fn update_command(
                 ui.step_ok(
                     "Passed static security audit (0 violations; runtime Lua sandbox enforced)",
                 );
-                ui.step_ok("Installed atomically into ~/.config/egotop/configs/");
+                ui.step_ok("Installed atomically into ~/.config/egotop/packages/");
                 ui.success(&format!("Updated {} cleanly!", updated.name));
                 ui.kv(
                     "Previous:",
