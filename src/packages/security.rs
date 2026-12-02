@@ -8,8 +8,9 @@
 //! Egotop's runtime Lua 5.4 VM sandbox (capability restriction + memory & instruction limits).
 
 use crate::packages::limits::{
-    ALLOWED_PACKAGE_EXTENSIONS, DEFAULT_SECURITY_LIMITS, FORBIDDEN_EXECUTABLE_EXTENSIONS,
-    NESTED_ARCHIVE_EXTENSIONS, PackageSecurityLimits, security_reject,
+    DEFAULT_SECURITY_LIMITS, FORBIDDEN_EXECUTABLE_EXTENSIONS, HASH_FILE_NAME,
+    NESTED_ARCHIVE_EXTENSIONS, PackageSecurityLimits, is_allowed_package_rel_path,
+    security_reject,
 };
 use std::collections::BTreeSet;
 use std::fs;
@@ -1317,14 +1318,14 @@ fn scan_dir_recursive(
             continue;
         }
 
-        if !ALLOWED_PACKAGE_EXTENSIONS.contains(&ext.as_str()) {
+        if !is_allowed_package_rel_path(&rel) {
             report.violations.push(SecurityViolation {
                 file: rel,
                 line: None,
                 category: SecurityCategory::BinaryOrForbiddenFile,
-                rule: format!("unsupported-extension-.{ext}"),
+                rule: "unsupported-extension".into(),
                 detail:
-                    "Only .lua, .toml, .flf, and .txt files are allowed in configuration packages"
+                    "Only .lua, .toml, .flf, .txt files and root hash.egotop are allowed in configuration packages"
                         .into(),
             });
             continue;
@@ -1339,7 +1340,7 @@ fn scan_dir_recursive(
 
         if ext == "lua" {
             report.violations.extend(audit_lua_bytes(&rel, &bytes));
-        } else if is_binary_magic(&bytes) {
+        } else if rel != HASH_FILE_NAME && is_binary_magic(&bytes) {
             report.violations.push(SecurityViolation {
                 file: rel,
                 line: None,

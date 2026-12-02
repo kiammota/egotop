@@ -55,8 +55,29 @@ impl Default for PackageSecurityLimits {
     }
 }
 
-/// File extensions explicitly permitted inside shareable Egotop configuration packages.
+/// File extensions explicitly permitted inside shareable Egotop configuration packages
+/// (in addition to `hash.egotop` strictly at the package root).
 pub const ALLOWED_PACKAGE_EXTENSIONS: &[&str] = &["lua", "toml", "flf", "txt"];
+
+/// Exact root filename for the single package integrity hash file.
+pub const HASH_FILE_NAME: &str = "hash.egotop";
+
+/// Returns true if a normalized package-relative path is permitted by the extension allowlist.
+/// Permits `.lua`, `.toml`, `.flf`, `.txt`, and **exclusively** `hash.egotop` at the package root.
+/// Any other `.egotop` file or `hash.egotop` inside a subdirectory is rejected.
+pub fn is_allowed_package_rel_path(rel: &str) -> bool {
+    let norm = rel.replace('\\', "/");
+    let lower = norm.to_ascii_lowercase();
+    if lower == HASH_FILE_NAME || lower.ends_with(".egotop") {
+        return norm == HASH_FILE_NAME;
+    }
+    let ext = std::path::Path::new(&norm)
+        .extension()
+        .and_then(|e| e.to_str())
+        .map(|e| e.to_ascii_lowercase())
+        .unwrap_or_default();
+    ALLOWED_PACKAGE_EXTENSIONS.contains(&ext.as_str())
+}
 
 /// Nested archive extensions rejected to prevent recursive archive/ZIP bombs.
 pub const NESTED_ARCHIVE_EXTENSIONS: &[&str] = &[
