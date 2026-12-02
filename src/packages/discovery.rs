@@ -114,6 +114,85 @@ pub fn discover_configuration_resources(
     })
 }
 
+/// Lexically extracts candidate relative asset/module paths referenced in a Lua file
+/// without touching the filesystem or executing Lua. Used when mirroring remote hosted directories.
+pub fn extract_candidate_resource_paths(source: &str) -> Vec<String> {
+    let mut candidates = BTreeSet::new();
+
+    for mod_name in extract_lua_string_calls(source, "require") {
+        let trimmed = mod_name.trim();
+        if !trimmed.is_empty() && !trimmed.contains("..") {
+            let rel = format!("{}.lua", trimmed.replace('.', "/"));
+            if !is_excluded_rel_path(&rel) {
+                candidates.insert(rel);
+            }
+        }
+    }
+
+    for script_name in extract_lua_string_calls(source, "egotop.canvas")
+        .into_iter()
+        .chain(extract_lua_key_strings(source, "script"))
+    {
+        let trimmed = script_name.trim();
+        if trimmed.is_empty() || trimmed.contains("..") {
+            continue;
+        }
+        if trimmed.contains('.') {
+            let rel = format!("{}.lua", trimmed.replace('.', "/"));
+            if !is_excluded_rel_path(&rel) {
+                candidates.insert(rel);
+            }
+        } else {
+            for prefix in ["effects", "animations"] {
+                let rel = format!("{prefix}/{trimmed}.lua");
+                if !is_excluded_rel_path(&rel) {
+                    candidates.insert(rel);
+                }
+            }
+        }
+    }
+
+    for (key, prefix) in [("theme", "themes"), ("startup_animation", "animations")] {
+        for val in extract_lua_key_strings(source, key) {
+            let trimmed = val.trim();
+            if trimmed.is_empty()
+                || (key == "startup_animation" && trimmed.eq_ignore_ascii_case("none"))
+                || trimmed.contains("..")
+            {
+                continue;
+            }
+            let slug = trimmed.to_ascii_lowercase().replace('-', "_");
+            let mod_name = if slug.starts_with(&format!("{prefix}.")) {
+                slug
+            } else {
+                format!("{prefix}.{slug}")
+            };
+            let rel = format!("{}.lua", mod_name.replace('.', "/"));
+            if !is_excluded_rel_path(&rel) {
+                candidates.insert(rel);
+            }
+        }
+    }
+
+    for key in ["font", "logo_font"] {
+        for font_name in extract_lua_key_strings(source, key) {
+            let trimmed = font_name.trim();
+            if trimmed.is_empty() || trimmed.contains("..") {
+                continue;
+            }
+            let slug = trimmed.to_ascii_lowercase().replace([' ', '-'], "_");
+            for ext in ["flf", "lua"] {
+                let rel = format!("fonts/{slug}.{ext}");
+                if !is_excluded_rel_path(&rel) {
+                    candidates.insert(rel);
+                }
+            }
+        }
+    }
+
+    candidates.into_iter().collect()
+}
+
 fn resolve_lua_module(
     source_root: &Path,
     mod_name: &str,

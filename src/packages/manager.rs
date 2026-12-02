@@ -115,6 +115,7 @@ impl ActiveProfileContext {
 }
 
 #[derive(Debug, Clone)]
+#[allow(clippy::large_enum_variant)]
 pub enum ProfileResolution {
     Found(InstalledConfigRecord),
     Ambiguous(Vec<InstalledConfigRecord>),
