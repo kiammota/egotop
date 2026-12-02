@@ -368,6 +368,7 @@ pub fn register_sys_api(lua: &Lua, egotop: &Table) -> mlua::Result<()> {
     let read = lua.create_function(|lua, ()| current_snapshot_to_lua(lua))?;
     egotop.set("sys", read.clone())?;
     egotop.set("metrics", read)?;
+    crate::lua::processes::register_process_api(lua, egotop)?;
     Ok(())
 }
 

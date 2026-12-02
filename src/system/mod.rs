@@ -1,6 +1,7 @@
 pub mod contract;
 pub mod hardware;
 pub mod os;
+pub mod processes;
 pub mod providers;
 pub mod session;
 pub mod uptime;
@@ -14,6 +15,10 @@ pub use contract::{
 };
 pub use hardware::{CpuSnapshot, DiskInfo, GpuInfo, HardwareInfo, MemorySnapshot};
 pub use os::{DisplayInfo, OsInfo};
+pub use processes::{
+    ProcessCollector, ProcessInfo, ProcessMonitor, ProcessSnapshot, ProcessStatus,
+    ensure_global_process_monitor, global_process_monitor,
+};
 pub use providers::create_platform_provider;
 pub use session::SessionInfo;
 pub use uptime::{ActivityInfo, format_uptime};

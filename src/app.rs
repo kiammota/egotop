@@ -180,6 +180,7 @@ impl App {
         let mut collector = SystemCollector::new();
         let snapshot = collector.collect(width, height);
         crate::lua::metrics::publish(&snapshot);
+        crate::system::ensure_global_process_monitor(config.general.refresh_rate_ms);
         let effect = BackgroundPipeline::from_config_and_lua(
             &config.background,
             &lua_specs,

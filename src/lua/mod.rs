@@ -5,6 +5,7 @@ pub mod canvas;
 pub mod effects;
 pub mod fonts;
 pub mod metrics;
+pub mod processes;
 pub mod serializer;
 
 use crate::config::{Config, ThemeConfig, ThemeEntry, paths};

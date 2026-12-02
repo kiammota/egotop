@@ -13,6 +13,7 @@ Egotop embeds **Lua 5.4** (`mlua`) and exposes the global `egotop` table. Lua de
 | [Components & Nodes](components.md) | `egotop.text`, `egotop.animation`, `egotop.telemetry`, `egotop.canvas`, `egotop.distro_logo`, `LuaCanvasNode` |
 | [Canvas & Drawing Primitives](canvas.md) | `Canvas` fields (7), drawing/surface methods (33), `egotop.math` (11), callback `ctx` |
 | [System Metrics & Snapshots](metrics.md) | Complete field-by-field reference for `egotop.sys()`, `egotop.metrics()`, and `ctx.sys` |
+| [Process Monitoring](processes.md) | Non-blocking `egotop.processes(options)`, fields, filtering, sorting, and live updates |
 | [Backgrounds & Effects](backgrounds.md) | `egotop.background`, background effects, and isolated effect modules |
 | [Animations & Intros](animations.md) | `egotop.intro`, animation runtime helpers (`tween`, `timeline`, `parallel`, `reveal`) |
 | [Themes](themes.md) | `egotop.theme`, palette schema, borders, glyphs, and custom theme modules |

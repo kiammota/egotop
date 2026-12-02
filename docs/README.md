@@ -17,6 +17,7 @@ Welcome to the official Egotop documentation. Every function signature, paramete
 - [Containers & Layouts](lua-api/containers.md) — `egotop.container`, `egotop.layout`, `egotop.container_registry`, `egotop.mosaic`, borders.
 - [Components & Nodes](lua-api/components.md) — `egotop.text`, `egotop.animation`, `egotop.telemetry`, `egotop.canvas`, `egotop.distro_logo`, `LuaCanvasNode`.
 - [Canvas & Drawing Primitives](lua-api/canvas.md) — `Canvas` fields (7), drawing & surface methods (33), `egotop.math`, and callback `ctx`.
+- [Process Monitoring](lua-api/processes.md) — non-blocking `egotop.processes(options)`, fields, filtering, sorting, and custom tables.
 - [System Metrics & Snapshots](lua-api/metrics.md) — complete field-by-field reference for `egotop.sys()` / `egotop.metrics()` / `ctx.sys`.
 - [Backgrounds & Effects](lua-api/backgrounds.md) — `egotop.background`, background effects, and isolated effect modules.
 - [Animations & Intros](lua-api/animations.md) — `egotop.intro`, animation runtime helpers (`tween`, `timeline`, `parallel`, `reveal`), and built-in animations.

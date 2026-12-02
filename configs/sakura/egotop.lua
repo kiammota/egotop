@@ -138,20 +138,49 @@ registry:register("live_telemetry", egotop.container({
     },
 }))
 
--- 2-column layout: Arch Logo stacked above System Information on the left, Live Telemetry on the right
+
+-- Bottom-Right Container: Live Process Monitor Table (uses generic egotop.processes() API)
+registry:register("processes", egotop.container({
+    title = "✿ Processes",
+    padding = 1,
+    transparent = true,
+    effects = "allow",
+    border = {
+        enabled = true,
+        style = "rounded",
+        color = "#9C648C",
+    },
+    layout = {
+        direction = "vertical",
+        gap = 0,
+    },
+    content = {
+        egotop.animation({
+            type = "script",
+            script = "panels.processes",
+            fps = 4,
+        }),
+    },
+}))
+
+-- 2-column layout: Arch Logo + System Info on the left, Live Telemetry + Processes on the right
 registry:layout(egotop.mosaic({
     padding = 1,
     gap = 1,
     direction = "horizontal",
-    ratio = 0.48,
+    ratio = 0.46,
     children = {
         {
             direction = "vertical",
             ratio = 0.44,
             children = { "arch_identity", "system_info" },
         },
-        "live_telemetry",
+        {
+            direction = "vertical",
+            ratio = 0.54,
+            children = { "live_telemetry", "processes" },
+        },
     },
 }))
 
-registry:start({ "header", "arch_identity", "system_info", "live_telemetry" })
+registry:start({ "header", "arch_identity", "system_info", "live_telemetry", "processes" })
