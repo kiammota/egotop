@@ -4,12 +4,13 @@
 use crate::command::completion::fuzzy_score;
 use crate::config::schema::{InputCursorConfig, InputCursorStyle};
 use crate::lua::api::validate_allowed_keys;
+use crate::ui::gap_buffer::GapBuffer;
+pub use crate::ui::gap_buffer::split_graphemes;
 use mlua::{Function, HookTriggers, Lua, RegistryKey, Table, UserData, UserDataMethods, Value};
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock, RwLock};
 use std::time::{Duration, Instant};
-use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
 
 pub const HANDLER_INSTRUCTION_BUDGET: u64 = 100_000;
 pub const RENDER_INSTRUCTION_BUDGET: u64 = 5_000_000;
@@ -96,73 +97,11 @@ pub fn clear_persisted_editor_state(id: &str) {
     }
 }
 
-// ── Zero-Dependency Unicode Grapheme Cluster Splitter ──────────────────────────
-
-fn is_combining_or_extend(ch: char) -> bool {
-    let cp = ch as u32;
-    matches!(
-        cp,
-        0x0300..=0x036F
-            | 0x1AB0..=0x1AFF
-            | 0x1DC0..=0x1DFF
-            | 0x20D0..=0x20FF
-            | 0xFE00..=0xFE0F
-            | 0xFE20..=0xFE2F
-            | 0x1F3FB..=0x1F3FF
-            | 0xE0100..=0xE01EF
-    ) || (ch != '\u{200D}' && !ch.is_control() && UnicodeWidthChar::width(ch) == Some(0))
-}
-
-fn is_regional_indicator(ch: char) -> bool {
-    matches!(ch as u32, 0x1F1E6..=0x1F1FF)
-}
-
-/// Splits a UTF-8 string into extended grapheme clusters (handling Latin/ABNT2 combining accents,
-/// variation selectors, emoji skin tones, ZWJ sequences, and regional flag pairs).
-pub fn split_graphemes(s: &str) -> Vec<String> {
-    let mut clusters: Vec<String> = Vec::new();
-    let mut chars = s.chars().peekable();
-
-    while let Some(ch) = chars.next() {
-        let mut cluster = String::new();
-        cluster.push(ch);
-
-        // Pair two regional indicator symbols into one flag grapheme
-        if is_regional_indicator(ch)
-            && chars.peek().copied().is_some_and(is_regional_indicator)
-            && let Some(next_ri) = chars.next()
-        {
-            cluster.push(next_ri);
-        }
-
-        // Attach following combining marks, variation selectors, skin tones, and ZWJ chains
-        loop {
-            match chars.peek().copied() {
-                Some('\u{200D}') => {
-                    cluster.push(chars.next().unwrap());
-                    if let Some(joined) = chars.next() {
-                        cluster.push(joined);
-                    }
-                }
-                Some(next_ch) if is_combining_or_extend(next_ch) => {
-                    cluster.push(chars.next().unwrap());
-                }
-                _ => break,
-            }
-        }
-
-        clusters.push(cluster);
-    }
-
-    clusters
-}
-
 // ── Native Rust Line Editor UserData ───────────────────────────────────────────
 
 struct LineEditorInner {
     persist_id: Option<String>,
-    graphemes: Vec<String>,
-    cursor: usize,
+    gap: GapBuffer,
     placeholder: String,
     max_len: usize,
     cursor_style: InputCursorStyle,
@@ -175,19 +114,20 @@ struct LineEditorInner {
 
 impl LineEditorInner {
     fn value(&self) -> String {
-        self.graphemes.concat()
+        self.gap.text()
+    }
+
+    fn cursor_grapheme(&self) -> usize {
+        self.gap.cursor_grapheme()
     }
 
     fn cursor_col(&self) -> usize {
-        self.graphemes[..self.cursor.min(self.graphemes.len())]
-            .iter()
-            .map(|g| UnicodeWidthStr::width(g.as_str()))
-            .sum()
+        self.gap.cursor_display_col()
     }
 
     fn sync_persist(&self) {
         if let Some(ref id) = self.persist_id {
-            save_persisted_editor_state(id, &self.value(), self.cursor);
+            save_persisted_editor_state(id, &self.value(), self.cursor_grapheme());
         }
     }
 
@@ -198,67 +138,53 @@ impl LineEditorInner {
             return false;
         }
         let incoming = split_graphemes(&sanitized);
-        let available = self.max_len.saturating_sub(self.graphemes.len());
+        let available = self.max_len.saturating_sub(self.gap.grapheme_len());
         if available == 0 {
             return false;
         }
-        let to_insert: Vec<String> = incoming.into_iter().take(available).collect();
+        let to_insert: String = incoming.into_iter().take(available).collect();
         if to_insert.is_empty() {
             return false;
         }
-        let n = to_insert.len();
-        let pos = self.cursor.min(self.graphemes.len());
-        self.graphemes.splice(pos..pos, to_insert);
-        self.cursor = pos + n;
+        self.gap.insert_str(&to_insert);
         self.sync_persist();
         true
     }
 
     fn backspace(&mut self) -> bool {
-        if self.cursor == 0 || self.graphemes.is_empty() {
-            return false;
+        if self.gap.backspace() {
+            self.sync_persist();
+            true
+        } else {
+            false
         }
-        let pos = self.cursor.min(self.graphemes.len());
-        self.graphemes.remove(pos - 1);
-        self.cursor = pos - 1;
-        self.sync_persist();
-        true
     }
 
     fn delete(&mut self) -> bool {
-        if self.cursor >= self.graphemes.len() {
-            return false;
+        if self.gap.delete() {
+            self.sync_persist();
+            true
+        } else {
+            false
         }
-        self.graphemes.remove(self.cursor);
-        self.sync_persist();
-        true
     }
 
     fn delete_word_backward(&mut self) -> bool {
-        if self.cursor == 0 {
-            return false;
+        if self.gap.delete_word_backward() {
+            self.sync_persist();
+            true
+        } else {
+            false
         }
-        let mut pos = self.cursor.min(self.graphemes.len());
-        while pos > 0 && self.graphemes[pos - 1].chars().all(char::is_whitespace) {
-            pos -= 1;
-        }
-        while pos > 0 && !self.graphemes[pos - 1].chars().all(char::is_whitespace) {
-            pos -= 1;
-        }
-        self.graphemes.drain(pos..self.cursor);
-        self.cursor = pos;
-        self.sync_persist();
-        true
     }
 
     fn clear_to_start(&mut self) -> bool {
-        if self.cursor == 0 {
-            return false;
+        if self.gap.clear_to_start() {
+            self.sync_persist();
+            true
+        } else {
+            false
         }
-        self.graphemes.drain(0..self.cursor);
-        self.cursor = 0;
-        self.sync_persist();
-        true
     }
 }
 
@@ -366,23 +292,29 @@ impl LuaLineEditor {
         }
 
         // Restore persisted value & cursor across hot-reload if `id` matches
-        let (graphemes, cursor) = if let Some(ref pid) = persist_id
+        let gap = if let Some(ref pid) = persist_id
             && let Some((saved_val, saved_cursor)) = load_persisted_editor_state(pid)
         {
-            let g = split_graphemes(&saved_val);
-            let c = saved_cursor.min(g.len());
-            (g, c)
+            let truncated: String = split_graphemes(&saved_val)
+                .into_iter()
+                .take(max_len)
+                .collect();
+            let mut gb = GapBuffer::from_text(&truncated);
+            gb.move_to_grapheme(saved_cursor);
+            gb
         } else {
-            let g = split_graphemes(&initial_val);
-            let c = g.len();
-            (g, c)
+            let truncated: String = split_graphemes(&initial_val)
+                .into_iter()
+                .take(max_len)
+                .collect();
+            GapBuffer::from_text(&truncated)
         };
+        gap.assert_invariants();
 
         Ok(Self {
             inner: Mutex::new(LineEditorInner {
                 persist_id,
-                graphemes,
-                cursor,
+                gap,
                 placeholder,
                 max_len,
                 cursor_style,
@@ -419,7 +351,7 @@ impl UserData for LuaLineEditor {
                 .inner
                 .lock()
                 .map_err(|e| mlua::Error::runtime(e.to_string()))?;
-            Ok(inner.cursor)
+            Ok(inner.cursor_grapheme())
         });
 
         methods.add_method("cursor_style", |_, this, ()| {
@@ -479,9 +411,8 @@ impl UserData for LuaLineEditor {
 
         methods.add_method("render_value", |_, this, time_secs: Option<f64>| {
             let inner = this.inner.lock().unwrap();
-            let pos = inner.cursor.min(inner.graphemes.len());
-            let before = inner.graphemes[..pos].concat();
-            let after = inner.graphemes[pos..].concat();
+            let before = inner.gap.before_cursor().to_string();
+            let after = inner.gap.after_cursor().to_string();
             let visible = if !inner.cursor_blink {
                 true
             } else {
@@ -515,12 +446,11 @@ impl UserData for LuaLineEditor {
                 .inner
                 .lock()
                 .map_err(|e| mlua::Error::runtime(e.to_string()))?;
-            let g: Vec<String> = split_graphemes(&value)
+            let sanitized: String = split_graphemes(&value)
                 .into_iter()
                 .take(inner.max_len)
                 .collect();
-            inner.cursor = g.len();
-            inner.graphemes = g;
+            inner.gap.set_text(&sanitized);
             inner.sync_persist();
             Ok(())
         });
@@ -530,8 +460,7 @@ impl UserData for LuaLineEditor {
                 .inner
                 .lock()
                 .map_err(|e| mlua::Error::runtime(e.to_string()))?;
-            inner.graphemes.clear();
-            inner.cursor = 0;
+            inner.gap.clear();
             inner.sync_persist();
             Ok(())
         });
@@ -567,30 +496,25 @@ impl UserData for LuaLineEditor {
 
                         match (ctrl, key.as_str()) {
                             (false, "left") => {
-                                if inner.cursor > 0 {
-                                    inner.cursor -= 1;
+                                if inner.gap.move_left() {
                                     inner.sync_persist();
                                     changed = true;
                                 }
                             }
                             (false, "right") => {
-                                if inner.cursor < inner.graphemes.len() {
-                                    inner.cursor += 1;
+                                if inner.gap.move_right() {
                                     inner.sync_persist();
                                     changed = true;
                                 }
                             }
                             (false, "home") | (true, "a") => {
-                                if inner.cursor != 0 {
-                                    inner.cursor = 0;
+                                if inner.gap.move_home() {
                                     inner.sync_persist();
                                     changed = true;
                                 }
                             }
                             (false, "end") | (true, "e") => {
-                                let end = inner.graphemes.len();
-                                if inner.cursor != end {
-                                    inner.cursor = end;
+                                if inner.gap.move_end() {
                                     inner.sync_persist();
                                     changed = true;
                                 }

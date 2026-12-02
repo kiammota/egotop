@@ -4,6 +4,7 @@ pub mod components;
 pub mod container;
 pub mod customizer;
 pub mod fonts;
+pub mod gap_buffer;
 pub mod interaction;
 pub mod layout;
 pub mod theme;
@@ -17,6 +18,7 @@ pub use canvas::{
     compute_canvas_layout,
 };
 pub use components::ComponentAnimationStore;
+pub use gap_buffer::{GapBuffer, split_graphemes};
 pub use container::{
     BackgroundFill, ComponentAnimationConfig, ComponentCategory, ComponentContent, ComponentKind,
     ContainerBorderConfig, ContainerConfig, ContainerGradient, ContainerSize, ContainerStyle,

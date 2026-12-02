@@ -8,6 +8,7 @@ pub use parser::{
     IntroCommand, LayoutSelection, ParsedCommand, parse_command,
 };
 pub use registry::{CommandDescriptor, CommandRegistry, CompletionProviderKind};
+use crate::ui::gap_buffer::GapBuffer;
 
 #[derive(Debug, Clone)]
 pub struct CompletionCycle {
@@ -24,6 +25,7 @@ pub struct CommandLineState {
     pub active: bool,
     pub buffer: String,
     pub cursor: usize,
+    pub gap: GapBuffer,
     pub history: Vec<String>,
     pub history_index: Option<usize>,
     pub draft_before_history: String,
@@ -35,10 +37,23 @@ pub struct CommandLineState {
 }
 
 impl CommandLineState {
+    fn sync_from_gap(&mut self) {
+        self.buffer = self.gap.text();
+        self.cursor = self.gap.cursor_byte();
+    }
+
+    fn ensure_gap_synced(&mut self) {
+        if self.gap.text() != self.buffer || self.gap.cursor_byte() != self.cursor {
+            self.gap.set_text(&self.buffer);
+            self.gap.move_gap_to(self.cursor);
+            self.sync_from_gap();
+        }
+    }
+
     pub fn open(&mut self, registry: &CommandRegistry, ctx: &CompletionContext<'_>) {
         self.active = true;
-        self.buffer.clear();
-        self.cursor = 0;
+        self.gap.clear();
+        self.sync_from_gap();
         self.history_index = None;
         self.draft_before_history.clear();
         self.selected_suggestion = None;
@@ -48,8 +63,8 @@ impl CommandLineState {
 
     pub fn cancel(&mut self) {
         self.active = false;
-        self.buffer.clear();
-        self.cursor = 0;
+        self.gap.clear();
+        self.sync_from_gap();
         self.history_index = None;
         self.draft_before_history.clear();
         self.suggestions.clear();
@@ -72,9 +87,9 @@ impl CommandLineState {
     ) {
         self.cycle = None;
         self.selected_suggestion = None;
-        let pos = self.cursor.min(self.buffer.len());
-        self.buffer.insert(pos, c);
-        self.cursor = pos + c.len_utf8();
+        self.ensure_gap_synced();
+        self.gap.insert_char(c);
+        self.sync_from_gap();
         self.history_index = None;
         self.refresh_completions(registry, ctx);
     }
@@ -82,15 +97,11 @@ impl CommandLineState {
     pub fn backspace(&mut self, registry: &CommandRegistry, ctx: &CompletionContext<'_>) {
         self.cycle = None;
         self.selected_suggestion = None;
-        if self.cursor == 0 || self.buffer.is_empty() {
+        self.ensure_gap_synced();
+        if !self.gap.backspace() {
             return;
         }
-        let mut prev = self.cursor.min(self.buffer.len()) - 1;
-        while prev > 0 && !self.buffer.is_char_boundary(prev) {
-            prev -= 1;
-        }
-        self.buffer.remove(prev);
-        self.cursor = prev;
+        self.sync_from_gap();
         self.history_index = None;
         self.refresh_completions(registry, ctx);
     }
@@ -98,10 +109,11 @@ impl CommandLineState {
     pub fn delete(&mut self, registry: &CommandRegistry, ctx: &CompletionContext<'_>) {
         self.cycle = None;
         self.selected_suggestion = None;
-        if self.cursor >= self.buffer.len() {
+        self.ensure_gap_synced();
+        if !self.gap.delete() {
             return;
         }
-        self.buffer.remove(self.cursor);
+        self.sync_from_gap();
         self.history_index = None;
         self.refresh_completions(registry, ctx);
     }
@@ -109,42 +121,40 @@ impl CommandLineState {
     pub fn move_left(&mut self, registry: &CommandRegistry, ctx: &CompletionContext<'_>) {
         self.cycle = None;
         self.selected_suggestion = None;
-        if self.cursor == 0 {
+        self.ensure_gap_synced();
+        if !self.gap.move_left() {
             return;
         }
-        let mut prev = self.cursor - 1;
-        while prev > 0 && !self.buffer.is_char_boundary(prev) {
-            prev -= 1;
-        }
-        self.cursor = prev;
+        self.sync_from_gap();
         self.refresh_completions(registry, ctx);
     }
 
     pub fn move_right(&mut self, registry: &CommandRegistry, ctx: &CompletionContext<'_>) {
         self.cycle = None;
         self.selected_suggestion = None;
-        if self.cursor >= self.buffer.len() {
+        self.ensure_gap_synced();
+        if !self.gap.move_right() {
             return;
         }
-        let mut next = self.cursor + 1;
-        while next < self.buffer.len() && !self.buffer.is_char_boundary(next) {
-            next += 1;
-        }
-        self.cursor = next;
+        self.sync_from_gap();
         self.refresh_completions(registry, ctx);
     }
 
     pub fn move_home(&mut self, registry: &CommandRegistry, ctx: &CompletionContext<'_>) {
         self.cycle = None;
         self.selected_suggestion = None;
-        self.cursor = 0;
+        self.ensure_gap_synced();
+        self.gap.move_home();
+        self.sync_from_gap();
         self.refresh_completions(registry, ctx);
     }
 
     pub fn move_end(&mut self, registry: &CommandRegistry, ctx: &CompletionContext<'_>) {
         self.cycle = None;
         self.selected_suggestion = None;
-        self.cursor = self.buffer.len();
+        self.ensure_gap_synced();
+        self.gap.move_end();
+        self.sync_from_gap();
         self.refresh_completions(registry, ctx);
     }
 
@@ -214,9 +224,10 @@ impl CommandLineState {
             let item = &cycle.items[cycle.selected];
             let start = cycle.token_start.min(self.buffer.len());
             let end = cycle.token_end.min(self.buffer.len());
-            self.buffer.replace_range(start..end, &item.insert_text);
-            let new_end = start + item.insert_text.len();
+            self.gap.replace_range(start, end, &item.insert_text);
+            let new_end = self.gap.cursor_byte();
             cycle.token_end = new_end;
+            self.buffer = self.gap.text();
             self.cursor = new_end;
             self.replace_range = (start, new_end);
             self.suggestions = cycle.items.clone();
@@ -256,8 +267,8 @@ impl CommandLineState {
             Some(i) => i - 1,
         };
         self.history_index = Some(next_idx);
-        self.buffer = self.history[next_idx].clone();
-        self.cursor = self.buffer.len();
+        self.gap.set_text(&self.history[next_idx]);
+        self.sync_from_gap();
         self.selected_suggestion = None;
         self.refresh_completions(registry, ctx);
     }
@@ -269,12 +280,14 @@ impl CommandLineState {
         self.cycle = None;
         if idx + 1 >= self.history.len() {
             self.history_index = None;
-            self.buffer = self.draft_before_history.clone();
+            let draft = self.draft_before_history.clone();
+            self.gap.set_text(&draft);
         } else {
             self.history_index = Some(idx + 1);
-            self.buffer = self.history[idx + 1].clone();
+            let hist = self.history[idx + 1].clone();
+            self.gap.set_text(&hist);
         }
-        self.cursor = self.buffer.len();
+        self.sync_from_gap();
         self.selected_suggestion = None;
         self.refresh_completions(registry, ctx);
     }

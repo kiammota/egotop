@@ -712,7 +712,10 @@ pub fn render_command_line(
             render_vim_wildmenu(frame, screen, cmd_rect.y, cmd_state, ctx, base_bg);
         }
 
-        let cursor = cmd_state.cursor.min(cmd_state.buffer.len());
+        let mut cursor = cmd_state.cursor.min(cmd_state.buffer.len());
+        while cursor > 0 && !cmd_state.buffer.is_char_boundary(cursor) {
+            cursor -= 1;
+        }
         let before = &cmd_state.buffer[..cursor];
         let (cursor_ch, after) = if cursor < cmd_state.buffer.len() {
             let ch = cmd_state.buffer[cursor..].chars().next().unwrap_or(' ');
