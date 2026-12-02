@@ -319,10 +319,12 @@ pub fn register_egotop_api(lua: &Lua, state: Arc<Mutex<LuaConfigBundle>>) -> mlu
                         let gap = tree.get::<u16>("gap").ok();
                         let padding = tree.get::<u16>("padding").ok();
                         let cell_aspect = tree.get::<f32>("cell_aspect").ok();
-                        let default_ratio = tree
-                            .get::<f32>("default_ratio")
-                            .unwrap_or(0.5)
-                            .clamp(0.05, 0.95);
+                        let default_ratio = finite_clamp_f32(
+                            tree.get::<f32>("default_ratio").unwrap_or(0.5),
+                            0.05,
+                            0.95,
+                            0.5,
+                        );
                         let default_direction = parse_mosaic_direction(
                             tree.get::<String>("split")
                                 .or_else(|_| tree.get::<String>("direction"))
@@ -357,7 +359,7 @@ pub fn register_egotop_api(lua: &Lua, state: Arc<Mutex<LuaConfigBundle>>) -> mlu
                             bundle.config.ui.padding = padding;
                         }
                         if let Some(aspect) = cell_aspect {
-                            bundle.config.ui.cell_aspect = aspect.clamp(0.2, 1.0);
+                            bundle.config.ui.cell_aspect = finite_clamp_f32(aspect, 0.2, 1.0, 0.5);
                         }
                         bundle.config.ui.mosaic = Some(node);
                         Ok(())
@@ -402,10 +404,12 @@ pub fn register_egotop_api(lua: &Lua, state: Arc<Mutex<LuaConfigBundle>>) -> mlu
                 .get::<String>("split")
                 .or_else(|_| tbl.get::<String>("direction"))
                 .unwrap_or_else(|_| "auto".into());
-            let ratio = tbl
-                .get::<f32>("default_ratio")
-                .unwrap_or(0.5)
-                .clamp(0.05, 0.95);
+            let ratio = finite_clamp_f32(
+                tbl.get::<f32>("default_ratio").unwrap_or(0.5),
+                0.05,
+                0.95,
+                0.5,
+            );
             if let Ok(ids) = tbl.get::<Table>("containers") {
                 let names = ids
                     .sequence_values::<String>()
@@ -629,6 +633,16 @@ pub fn register_egotop_api(lua: &Lua, state: Arc<Mutex<LuaConfigBundle>>) -> mlu
                     "resize",
                 ],
             )?;
+            for cb_key in ["init", "update", "render", "on_render", "resize"] {
+                let v = tbl.get::<Value>(cb_key)?;
+
+                if !matches!(v, Value::Nil | Value::Function(_)) {
+                    return Err(mlua::Error::runtime(format!(
+                        "egotop.container().{cb_key} must be a function"
+                    )));
+                }
+            }
+
             tbl.set("__egotop_container", true)?;
             Ok(tbl)
         })?,
@@ -700,10 +714,12 @@ fn parse_mosaic_node(
                     .or_else(|_| tbl.get::<String>("split"))
                     .map(|d| parse_mosaic_direction(&d))
                     .unwrap_or(default_direction);
-                let ratio = tbl
-                    .get::<f32>("ratio")
-                    .unwrap_or(default_ratio)
-                    .clamp(0.05, 0.95);
+                let ratio = finite_clamp_f32(
+                    tbl.get::<f32>("ratio").unwrap_or(default_ratio),
+                    0.05,
+                    0.95,
+                    default_ratio,
+                );
                 return Ok(MosaicNode::Split {
                     direction,
                     ratio,
@@ -724,10 +740,12 @@ fn parse_mosaic_node(
                 .or_else(|_| tbl.get::<String>("split"))
                 .map(|d| parse_mosaic_direction(&d))
                 .unwrap_or(default_direction);
-            let ratio = tbl
-                .get::<f32>("ratio")
-                .unwrap_or(default_ratio)
-                .clamp(0.05, 0.95);
+            let ratio = finite_clamp_f32(
+                tbl.get::<f32>("ratio").unwrap_or(default_ratio),
+                0.05,
+                0.95,
+                default_ratio,
+            );
             // Longer child lists are convenient declarative shorthand. Fold them into a
             // balanced binary tree here so Lua never handles terminal geometry or tree math.
             let mut nodes = values
@@ -777,6 +795,14 @@ fn build_mosaic_chain(
 
 /// Strictly validates that every string key in a Lua options table belongs to `allowed`.
 /// Rejects unknown or misspelled fields immediately with a clear, actionable error message.
+fn finite_clamp_f32(v: f32, lo: f32, hi: f32, fallback: f32) -> f32 {
+    if v.is_nan() {
+        fallback
+    } else {
+        v.clamp(lo, hi)
+    }
+}
+
 pub fn validate_allowed_keys(context: &str, tbl: &Table, allowed: &[&str]) -> mlua::Result<()> {
     let mut unknown = Vec::new();
     for pair in tbl.pairs::<Value, Value>() {
@@ -1148,10 +1174,10 @@ fn parse_lua_effect_entry(val: Value) -> Option<crate::lua::LuaEffectSpec> {
                 spec.name = script;
             }
             if let Ok(sp) = t.get::<f32>("speed") {
-                spec.speed = sp.clamp(0.05, 10.0);
+                spec.speed = finite_clamp_f32(sp, 0.05, 10.0, 1.0);
             }
             if let Ok(den) = t.get::<f32>("density") {
-                spec.density = den.clamp(0.0, 1.0);
+                spec.density = finite_clamp_f32(den, 0.0, 1.0, 0.65);
             }
             if spec.name.trim().is_empty() || spec.name.eq_ignore_ascii_case("none") {
                 None
@@ -1213,10 +1239,10 @@ fn apply_background_config(tbl: &Table, bundle: &mut LuaConfigBundle) -> mlua::R
     }
 
     if let Ok(opacity) = tbl.get::<f32>("opacity") {
-        bg.opacity = opacity.clamp(0.0, 1.0);
+        bg.opacity = finite_clamp_f32(opacity, 0.0, 1.0, 1.0);
         bg.base.opacity = bg.opacity;
     } else if let Ok(opacity) = tbl.get::<i64>("opacity") {
-        bg.opacity = (opacity as f32).clamp(0.0, 1.0);
+        bg.opacity = finite_clamp_f32(opacity as f32, 0.0, 1.0, 1.0);
         bg.base.opacity = bg.opacity;
     }
 
@@ -1451,7 +1477,7 @@ fn parse_container_style_table(tbl: &Table) -> mlua::Result<crate::ui::container
         style.gradient = parse_gradient_table(&gtbl);
     }
     if let Ok(op) = tbl.get::<f32>("opacity") {
-        style.opacity = Some(op.clamp(0.0, 1.0));
+        style.opacity = Some(finite_clamp_f32(op, 0.0, 1.0, 1.0));
     }
     if let Ok(ef) = tbl.get::<String>("effects") {
         style.effects = match ef.trim().to_ascii_lowercase().as_str() {
@@ -1593,7 +1619,7 @@ fn parse_container_table(tbl: &Table, index: usize) -> mlua::Result<ContainerCon
         c.transparent = false;
     }
     if let Ok(op) = tbl.get::<f32>("opacity") {
-        c.opacity = Some(op.clamp(0.0, 1.0));
+        c.opacity = Some(finite_clamp_f32(op, 0.0, 1.0, 1.0));
     }
     if let Ok(f) = tbl.get::<String>("font") {
         c.font = Some(f);

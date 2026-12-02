@@ -1,0 +1,7 @@
+egotop.config({ name = "Extreme", fps = 9999, refresh_rate_ms = 50 })
+egotop.background({ color = "#000000", opacity = 0/0 })
+local reg = egotop.container_registry()
+reg:register("a", egotop.container({ opacity = math.huge, content = { egotop.text({ content = "A" }) } }))
+reg:register("b", egotop.container({ opacity = -math.huge, content = { egotop.text({ content = "B" }) } }))
+reg:layout(egotop.mosaic({ direction = "horizontal", ratio = 0/0, children = { "a", "b" } }))
+reg:start({ "a", "b" })

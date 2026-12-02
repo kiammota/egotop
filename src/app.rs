@@ -30,9 +30,9 @@ use crate::ui::customizer::{
 use crate::ui::theme::Theme;
 use crate::ui::widgets::RenderContext;
 use crate::ui::{
-    ComponentAnimationStore, ComponentCategory, ComponentContent, ComponentKind, ContainerConfig,
-    ContainerGradient, ContainerSize, ContainerStyle, LayoutRegion, RevealState,
-    collect_container_names, compute_dashboard_layout, has_container, remove_container,
+    ComponentAnimationStore, ComponentContent, ComponentKind, ContainerConfig, ContainerGradient,
+    ContainerSize, ContainerStyle, LayoutRegion, RevealState, collect_container_names,
+    compute_dashboard_layout, has_container, remove_container,
 };
 use anyhow::Result;
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers, MouseButton, MouseEvent, MouseEventKind};
