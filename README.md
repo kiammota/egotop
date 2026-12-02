@@ -21,7 +21,7 @@ Traditional terminal monitors (`btop`, `htop`, `fastfetch`) ship fixed layouts a
 | **Telemetry Consumption** | Hardcoded widgets | Structured live snapshot (`egotop.sys()` / `ctx.sys`) usable in any Lua panel |
 | **Visuals & Backgrounds** | Static colors or ASCII logo | Procedural Lua backgrounds, surface lighting/fields, and intro animations |
 | **Input Responsiveness** | Coupled to refresh loop | Dedicated input thread decoupled from visual FPS (immediate scroll, keys & mouse) |
-| **Sharing Configs** | Copy dotfiles manually | Built-in package manager (`egotop --publish` / `egotop -i`) with SHA-256 verification |
+| **Sharing Configs** | Copy dotfiles manually | Built-in package manager (`egotop --publish` / `egotop -i`) with `hash.egotop` integrity check |
 
 ---
 

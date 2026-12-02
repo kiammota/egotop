@@ -38,7 +38,7 @@ Global borders live in `Config.border`. A container with no local `border` inher
 | `src/cli/` | Flat Unix-style `clap` CLI (`parser.rs`, `target.rs`, `ui.rs`), package ops (`-i`, `-r`, `-l`, `--publish`, `--activate`), config inspection/validation (`--show-config`, `--config-path`, `--check-config`, `--print-default-config`), fonts, doctor (`-d`), contexts, and TTY launch guard. |
 | `src/command/` | Interactive command registry, parser, and completion. |
 | `src/config/` | Native `Config` schema, Lua-only config loader, active/isolated resource path context, theme and animation data models. |
-| `src/packages/` | Configuration Core & package manager: SHA-256 identity/integrity, `manifest.toml` & `registry.toml`, dependency discovery, atomic ZIP publish/install, isolated profiles, `:config`/`:configs off` runtime switching & rollback. |
+| `src/packages/` | Configuration Core & package manager: canonical `hash.egotop` SHA-256 integrity (`compute_package_hash`), `manifest.toml` & `registry.toml`, dependency discovery, atomic ZIP publish/install, isolated profiles, `:config`/`:configs off` runtime switching & rollback. |
 | `src/lua/` | Public Lua API (`egotop.text`, `egotop.animation`, `egotop.container`, etc.), embedded modules, VM setup, canvas primitives, effects, animation runtime, metrics, fonts, serialization. |
 | `src/runtime/` | Resource registry, Lua-only parse/validation pipeline, diagnostics, last-known-good state, file watcher, debouncer, reload coordinator. |
 | `src/system/` | System snapshot collection and Linux/desktop/session helpers. |

@@ -44,4 +44,4 @@ Welcome to the official Egotop documentation. Every function signature, paramete
 
 - [Architecture](architecture.md) — Rust module layout, rendering pipeline, and hot-reload lifecycle.
 - [Configuration Packages](packages.md) — `manifest.toml`, `egotop --publish`, `egotop -i`, and `:config` switching.
-- [Security & Sandbox](security-and-packages.md) — Lua VM sandbox, ZIP limits, and SHA-256 package integrity.
+- [Security & Sandbox](security-and-packages.md) — Lua VM sandbox, ZIP limits, and `hash.egotop` corruption/edit detection.

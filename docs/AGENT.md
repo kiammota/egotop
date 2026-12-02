@@ -9,7 +9,7 @@ Always verify exact signatures and runtime behavior against the source code befo
 - [Repository guide](../AGENT.md): directory map, architectural constraints, and validation commands.
 - [Project overview](project.md): purpose, philosophy, capabilities, and platform scope.
 - [Architecture](architecture.md): Rust modules, Container–Canvas–Node ownership, automatic tiling engine, rendering pipeline, and reload lifecycle.
-- [Configuration Packages & Runtime Profiles](packages.md): TOML package manifests/registry, SHA-256 identity vs. integrity, ZIP packaging, CLI commands, and runtime profile switching.
+- [Configuration Packages & Runtime Profiles](packages.md): TOML package manifests/registry, `hash.egotop` integrity vs. EDITED detection, ZIP packaging, CLI commands, and runtime profile switching.
 - [Canvas and Nodes API](api/canvas.md): exact Lua signatures for `egotop.text(options)`, `egotop.animation(options)`, `egotop.container(options)`, and Canvas tiling layout.
 - [Lua API index](api/README.md): full list of public `egotop.*` namespaces.
 - [Lua API kickstart](api/kickstart.md): step-by-step working Lua configuration examples.

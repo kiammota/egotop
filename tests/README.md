@@ -26,7 +26,7 @@ tests/
 ├── platform_compatibility.rs        # Cross-platform Linux/macOS provider & official panel render tests
 ├── node_canvas_architecture.rs      # Native node-based Canvas tiling & rendering tests
 ├── package_management.rs            # Package install, publish, switch & rollback tests
-├── package_security.rs              # Static auditor, ZIP sandbox, SHA-256 & VM security tests
+├── package_security.rs              # Static auditor, ZIP sandbox, hash.egotop integrity & VM security tests
 └── cli_interface.rs                 # Unix flat CLI, target resolution, TTY/color/EPIPE & doc-lint tests
 ```
 
