@@ -313,8 +313,10 @@ fn parser_enforces_operation_modifier_matrix() {
         2
     );
 
-    // --non-interactive requires --publish
+    // --non-interactive requires --publish, --install, or --update
     assert!(parse_from(["egotop", "--publish", "a", "--non-interactive"]).is_ok());
+    assert!(parse_from(["egotop", "--install", "a", "--non-interactive"]).is_ok());
+    assert!(parse_from(["egotop", "--update", "--non-interactive"]).is_ok());
     assert_eq!(
         parse_from(["egotop", "--non-interactive"])
             .unwrap_err()
@@ -322,7 +324,7 @@ fn parser_enforces_operation_modifier_matrix() {
         2
     );
     assert_eq!(
-        parse_from(["egotop", "--non-interactive", "-i", "a"])
+        parse_from(["egotop", "--non-interactive", "-r", "a"])
             .unwrap_err()
             .exit_code(),
         2

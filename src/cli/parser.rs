@@ -7,14 +7,22 @@ const EXAMPLES_LONG_HELP: &str = "\
 Examples:
   egotop                        Launch interactive dashboard (requires TTY)
   egotop -l                     List installed configurations
-  egotop -i configs/sakura      Install configuration package from path
+  egotop -i configs/sakura      Install configuration package from local path
+  egotop -i https://github.com/user/repo
+                                Install package(s) from GitHub or direct URL
+  egotop -i https://github.com/user/repo@v1.2.0
+                                Install pinned tag, branch, or commit
+  egotop -u                     Update all installed remote/Git packages
+  egotop -u sakura --rev main   Update 'sakura' to branch 'main'
   egotop -dc sakura             Diagnose installed configuration 'sakura'
   egotop -r old-config          Remove installed configuration
 
 Target resolution (-c, -i):
-  Targets containing '/' or ending in the type extension ('.lua' for -c,
-  '.zip' for -i) are always treated as filesystem paths; all other targets
-  are resolved as names without inspecting the current working directory.";
+  Remote URLs (http://, https://, ssh://, file://, git://, git+*, git@*,
+  github.com/<owner>/<repo>) are fetched safely into an isolated workspace.
+  Local targets containing '/' or ending in the type extension ('.lua' for -c,
+  '.zip' for -i) are treated as filesystem paths; all other targets resolve
+  as package names without inspecting the current working directory.";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
 pub enum CliStartup {
@@ -43,6 +51,7 @@ pub enum CliColorWhen {
 pub enum CliOperation {
     Dashboard,
     Install,
+    Update,
     Remove,
     List,
     Doctor,
@@ -68,7 +77,7 @@ pub enum CliOperation {
 )]
 pub struct Cli {
     // --- Operations (mutually exclusive) ---
-    /// Install package(s) from a .zip/directory path or ~/.config/egotop-publishes/
+    /// Install package(s) from local path/ZIP, published name, Git/GitHub URL, or remote package URL
     #[arg(
         short = 'i',
         long = "install",
@@ -76,6 +85,15 @@ pub struct Cli {
         help_heading = "Operations"
     )]
     pub install: bool,
+
+    /// Update installed remote/Git configuration(s) (all when TARGET omitted)
+    #[arg(
+        short = 'u',
+        long = "update",
+        group = "operation",
+        help_heading = "Operations"
+    )]
+    pub update: bool,
 
     /// Remove one or more installed configurations
     #[arg(
@@ -156,6 +174,7 @@ pub struct Cli {
         value_name = "NAME|PATH",
         conflicts_with_all = [
             "install",
+            "update",
             "remove",
             "list",
             "activate",
@@ -200,19 +219,28 @@ pub struct Cli {
     #[arg(
         short = 'f',
         long = "force",
-        requires = "install",
+        requires = "operation",
         help_heading = "Modifiers"
     )]
     pub force: bool,
+
+    /// Pin a specific Git branch, tag, or commit reference when installing or updating
+    #[arg(
+        long = "rev",
+        value_name = "REF",
+        requires = "operation",
+        help_heading = "Modifiers"
+    )]
+    pub rev: Option<String>,
 
     /// Install package(s) without automatically activating them
     #[arg(long = "no-activate", requires = "install", help_heading = "Modifiers")]
     pub no_activate: bool,
 
-    /// Fail instead of prompting interactively when publisher metadata is incomplete
+    /// Fail instead of prompting interactively when input or conflict resolution is needed
     #[arg(
         long = "non-interactive",
-        requires = "publish",
+        requires = "operation",
         help_heading = "Modifiers"
     )]
     pub non_interactive: bool,
@@ -278,6 +306,8 @@ impl Cli {
     pub fn operation(&self) -> CliOperation {
         if self.install {
             CliOperation::Install
+        } else if self.update {
+            CliOperation::Update
         } else if self.remove {
             CliOperation::Remove
         } else if self.list {
@@ -407,10 +437,16 @@ where
 
 fn validate_modifiers(cli: &Cli, cmd: &mut clap::Command) -> std::result::Result<(), clap::Error> {
     let op = cli.operation();
-    if cli.force && op != CliOperation::Install {
+    if cli.force && !matches!(op, CliOperation::Install | CliOperation::Update) {
         return Err(cmd.error(
             ErrorKind::MissingRequiredArgument,
-            "the following required arguments were not provided:\n  --install",
+            "the following required arguments were not provided:\n  --install | --update",
+        ));
+    }
+    if cli.rev.is_some() && !matches!(op, CliOperation::Install | CliOperation::Update) {
+        return Err(cmd.error(
+            ErrorKind::MissingRequiredArgument,
+            "the following required arguments were not provided:\n  --install | --update",
         ));
     }
     if cli.no_activate && op != CliOperation::Install {
@@ -419,10 +455,15 @@ fn validate_modifiers(cli: &Cli, cmd: &mut clap::Command) -> std::result::Result
             "the following required arguments were not provided:\n  --install",
         ));
     }
-    if cli.non_interactive && op != CliOperation::Publish {
+    if cli.non_interactive
+        && !matches!(
+            op,
+            CliOperation::Publish | CliOperation::Install | CliOperation::Update
+        )
+    {
         return Err(cmd.error(
             ErrorKind::MissingRequiredArgument,
-            "the following required arguments were not provided:\n  --publish",
+            "the following required arguments were not provided:\n  --publish | --install | --update",
         ));
     }
     if cli.quiet && op == CliOperation::Dashboard {
@@ -453,6 +494,7 @@ fn validate_targets(cli: &Cli, cmd: &mut clap::Command) -> std::result::Result<(
                 ));
             }
         }
+        CliOperation::Update => {}
         CliOperation::Remove => {
             if count == 0 {
                 return Err(cmd.error(

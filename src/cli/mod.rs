@@ -6,8 +6,10 @@ pub mod install;
 pub mod parser;
 pub mod publish;
 pub mod remove;
+pub mod selector;
 pub mod target;
 pub mod ui;
+pub mod update;
 
 pub use parser::{Cli, CliColorWhen, CliOperation, CliStartup, parse_from};
 
@@ -29,9 +31,21 @@ pub fn run() -> Result<i32> {
 
     match cli.operation() {
         CliOperation::Dashboard => launch_tui(cli),
-        CliOperation::Install => {
-            install::install_command(&ui, &cli.targets, cli.force, cli.no_activate)
-        }
+        CliOperation::Install => install::install_command(
+            &ui,
+            &cli.targets,
+            cli.rev.as_deref(),
+            cli.force,
+            cli.no_activate,
+            cli.non_interactive,
+        ),
+        CliOperation::Update => update::update_command(
+            &ui,
+            &cli.targets,
+            cli.rev.as_deref(),
+            cli.force,
+            cli.non_interactive,
+        ),
         CliOperation::Remove => remove::remove_command(&ui, &cli.targets),
         CliOperation::List => config::list_command(&ui),
         CliOperation::Doctor => doctor::run_doctor(&ui, cli.config.as_deref()),
