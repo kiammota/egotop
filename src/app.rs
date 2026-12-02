@@ -547,21 +547,49 @@ impl App {
         Ok(changed)
     }
 
+    fn container_at_point(&self, viewport: Rect, col: u16, row: u16) -> Option<String> {
+        let layout = compute_dashboard_layout(viewport, &self.config, self.view_mode);
+        layout
+            .containers
+            .iter()
+            .find(|placed| {
+                let r = placed.outer_rect;
+                col >= r.x && col < r.right() && row >= r.y && row < r.bottom()
+            })
+            .map(|placed| placed.name.clone())
+    }
+
     fn handle_mouse(
         &mut self,
         mouse: MouseEvent,
-        _viewport: Rect,
+        viewport: Rect,
         guard: &TerminalGuard,
     ) -> Result<bool> {
         if !self.customizer.open {
             match mouse.kind {
                 MouseEventKind::ScrollUp => {
-                    crate::lua::effects::adjust_viewport_scroll(-1);
-                    return Ok(true);
+                    if let Some(target) = self.container_at_point(viewport, mouse.column, mouse.row)
+                    {
+                        crate::lua::effects::set_active_scroll_canvas(Some(target.clone()));
+                        crate::lua::effects::adjust_canvas_scroll(&target, -1);
+                        return Ok(true);
+                    }
+                    return Ok(false);
                 }
                 MouseEventKind::ScrollDown => {
-                    crate::lua::effects::adjust_viewport_scroll(1);
-                    return Ok(true);
+                    if let Some(target) = self.container_at_point(viewport, mouse.column, mouse.row)
+                    {
+                        crate::lua::effects::set_active_scroll_canvas(Some(target.clone()));
+                        crate::lua::effects::adjust_canvas_scroll(&target, 1);
+                        return Ok(true);
+                    }
+                    return Ok(false);
+                }
+                MouseEventKind::Down(MouseButton::Left) => {
+                    if let Some(target) = self.container_at_point(viewport, mouse.column, mouse.row)
+                    {
+                        crate::lua::effects::set_active_scroll_canvas(Some(target));
+                    }
                 }
                 _ => {}
             }
@@ -1040,7 +1068,7 @@ impl App {
                 crate::lua::effects::adjust_viewport_scroll(5);
             }
             KeyCode::Home => {
-                crate::lua::effects::reset_viewport_scroll();
+                crate::lua::effects::reset_active_canvas_scroll();
             }
             KeyCode::Char('h') | KeyCode::Char('H') | KeyCode::Char('?') => {
                 self.show_help = !self.show_help;

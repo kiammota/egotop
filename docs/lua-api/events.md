@@ -8,7 +8,7 @@ Egotop processes keyboard, mouse, and scroll wheel events on a dedicated input p
 
 ## Viewport Scrolling in Lua Panels
 
-Panels that can overflow vertically integrate with Egotop's immediate scroll engine via two `ctx` fields:
+Scroll state is strictly isolated per Canvas/Container: scrolling one container with the mouse wheel (hovering over it) or keyboard (`↑`/`↓`/`j`/`k`/`PageUp`/`PageDown`/`Home` after hovering or clicking it) never moves sibling containers, and non-scrollable containers (`max_rows == 0`) remain unaffected. Panels integrate via two per-Canvas `ctx` fields:
 
 - **`ctx.scroll`** (`integer`): Current 0-based vertical line offset.
 - **`ctx.set_scroll_max(max_rows)`** (`function(integer)`): Reports the panel's maximum valid scroll offset on each render. Always call `ctx.set_scroll_max(...)` so Rust clamps the scroll state to your real content bounds and scrolling back up from the bottom is instantaneous.

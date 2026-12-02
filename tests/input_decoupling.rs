@@ -171,6 +171,7 @@ fn scroll_updates_low_fps_lua_component_immediately_without_waiting_for_fps_tick
 
     // User scrolls 4 lines down; only 16ms pass (way below 1000ms 1-FPS threshold).
     let started = Instant::now();
+    egotop::lua::effects::set_active_scroll_canvas(Some("scroll_panel".to_string()));
     adjust_viewport_scroll(4);
     inst.update(0.016, 1.0); // Throttled by 1 FPS -> does NOT advance animation time
     inst.rerender_immediate(); // Immediate interactive refresh -> updates scroll at once!
@@ -224,4 +225,105 @@ fn scrolling_past_bottom_clamps_immediately_so_scroll_up_never_sticks() {
     );
 
     reset_viewport_scroll();
+}
+
+#[test]
+fn scroll_is_strictly_isolated_between_multiple_canvases_and_respects_per_canvas_bounds() {
+    use egotop::lua::effects::{
+        adjust_canvas_scroll, canvas_scroll, report_canvas_scroll_max, reset_all_canvas_scrolls,
+        reset_canvas_scroll, set_active_scroll_canvas,
+    };
+
+    let _guard = SCROLL_TEST_LOCK.lock().unwrap();
+    reset_all_canvas_scrolls();
+
+    let lua = mlua::Lua::new();
+    let make_panel = |name: &str, max_rows: usize| -> LuaCanvasInstance {
+        let code = format!(
+            r##"return function(canvas, ctx)
+                if ctx.set_scroll_max then ctx.set_scroll_max({max_rows}) end
+                canvas:text(0, 0, string.format("id=%s s=%d", ctx.name, ctx.scroll or 0), "#FFFFFF")
+            end"##
+        );
+        let render_fn: mlua::Function = lua.load(&code).eval().unwrap();
+        let inline = egotop::ui::container::InlineLuaScript {
+            init_chunk: None,
+            update_chunk: None,
+            render_chunk: Some(render_fn.dump(false)),
+            resize_chunk: None,
+            fields: None,
+        };
+        let theme = egotop::ui::theme::Theme::from_config(&egotop::config::ThemeConfig::default());
+        LuaCanvasInstance::from_inline_named(name, name, &inline, 32, 3, 2, theme)
+    };
+
+    let theme = egotop::ui::theme::Theme::from_config(&egotop::config::ThemeConfig::default());
+    let area = ratatui::layout::Rect::new(0, 0, 32, 3);
+    let read_line = |inst: &LuaCanvasInstance| -> String {
+        let mut buf = ratatui::buffer::Buffer::empty(area);
+        inst.render(&mut buf, area, &theme);
+        (0..32u16)
+            .map(|x| buf[(x, 0)].symbol())
+            .collect::<String>()
+            .trim()
+            .to_string()
+    };
+
+    // Three canvases: A (max 10), B (max 4), C (non-scrollable max 0)
+    let mut panel_a = make_panel("panel_a", 10);
+    let mut panel_b = make_panel("panel_b", 4);
+    let mut panel_c = make_panel("panel_c", 0);
+
+    panel_a.rerender_immediate();
+    panel_b.rerender_immediate();
+    panel_c.rerender_immediate();
+
+    // 1. Scrolling panel_a down 7 lines MUST NOT move panel_b or panel_c
+    adjust_canvas_scroll("panel_a", 7);
+    panel_a.rerender_immediate();
+    panel_b.rerender_immediate();
+    panel_c.rerender_immediate();
+
+    assert_eq!(canvas_scroll("panel_a"), 7);
+    assert_eq!(canvas_scroll("panel_b"), 0);
+    assert_eq!(canvas_scroll("panel_c"), 0);
+    assert!(read_line(&panel_a).contains("id=panel_a s=7"));
+    assert!(read_line(&panel_b).contains("id=panel_b s=0"));
+    assert!(read_line(&panel_c).contains("id=panel_c s=0"));
+
+    // 2. Scrolling panel_b past its max (4) clamps at 4 without affecting panel_a (still 7)
+    for _ in 0..20 {
+        adjust_canvas_scroll("panel_b", 1);
+    }
+    assert_eq!(canvas_scroll("panel_b"), 4);
+    assert_eq!(canvas_scroll("panel_a"), 7);
+
+    // First scroll-up tick on panel_b moves immediately from 4 -> 3
+    adjust_canvas_scroll("panel_b", -1);
+    assert_eq!(canvas_scroll("panel_b"), 3);
+    assert_eq!(canvas_scroll("panel_a"), 7);
+
+    // 3. Attempting to scroll non-scrollable panel_c (max 0) keeps it at 0 and leaves A/B intact
+    adjust_canvas_scroll("panel_c", 5);
+    assert_eq!(canvas_scroll("panel_c"), 0);
+    assert_eq!(canvas_scroll("panel_a"), 7);
+    assert_eq!(canvas_scroll("panel_b"), 3);
+
+    // 4. Shrinking panel_a's max bound clamps only panel_a
+    report_canvas_scroll_max("panel_a", 2);
+    assert_eq!(canvas_scroll("panel_a"), 2);
+    assert_eq!(canvas_scroll("panel_b"), 3);
+
+    // 5. Keyboard scroll via active canvas targets ONLY the active canvas
+    set_active_scroll_canvas(Some("panel_b".to_string()));
+    adjust_viewport_scroll(-2);
+    assert_eq!(canvas_scroll("panel_b"), 1);
+    assert_eq!(canvas_scroll("panel_a"), 2);
+
+    // 6. Resetting panel_a leaves panel_b untouched
+    reset_canvas_scroll("panel_a");
+    assert_eq!(canvas_scroll("panel_a"), 0);
+    assert_eq!(canvas_scroll("panel_b"), 1);
+
+    reset_all_canvas_scrolls();
 }

@@ -11,55 +11,175 @@ use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
 use std::sync::{Arc, Mutex};
 
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::collections::HashMap;
+use std::sync::{OnceLock, RwLock};
 
-static VIEWPORT_SCROLL: AtomicUsize = AtomicUsize::new(0);
-static VIEWPORT_MAX_SCROLL: AtomicUsize = AtomicUsize::new(usize::MAX);
-static PENDING_MAX_SCROLL: AtomicUsize = AtomicUsize::new(0);
+const DEFAULT_SCROLL_CANVAS: &str = "__default__";
 
-/// Adjusts the generic dashboard viewport scroll offset by `delta` lines, clamped strictly
-/// to `0..=VIEWPORT_MAX_SCROLL` so scrolling past the bottom never accumulates overshoot.
-pub fn adjust_viewport_scroll(delta: i32) {
-    let cur = VIEWPORT_SCROLL.load(Ordering::Relaxed);
-    let max_scroll = VIEWPORT_MAX_SCROLL.load(Ordering::Relaxed);
-    let clamped_cur = cur.min(max_scroll);
-    let next = if delta < 0 {
-        clamped_cur.saturating_sub(delta.unsigned_abs() as usize)
-    } else {
-        clamped_cur.saturating_add(delta as usize).min(max_scroll)
-    };
-    VIEWPORT_SCROLL.store(next, Ordering::Relaxed);
+#[derive(Debug, Clone, Copy)]
+struct CanvasScrollState {
+    offset: usize,
+    max_scroll: usize,
 }
 
-/// Begins a render pass that collects the maximum scrollable range reported by active panels.
-pub fn begin_scroll_bounds_pass() {
-    PENDING_MAX_SCROLL.store(0, Ordering::Relaxed);
-}
-
-/// Records a panel's maximum scroll offset for the current render pass.
-pub fn report_scroll_max(max_scroll: usize) {
-    PENDING_MAX_SCROLL.fetch_max(max_scroll, Ordering::Relaxed);
-}
-
-/// Commits the collected scroll ceiling and clamps `VIEWPORT_SCROLL` immediately.
-pub fn commit_scroll_bounds() {
-    let max_scroll = PENDING_MAX_SCROLL.load(Ordering::Relaxed);
-    VIEWPORT_MAX_SCROLL.store(max_scroll, Ordering::Relaxed);
-    let cur = VIEWPORT_SCROLL.load(Ordering::Relaxed);
-    if cur > max_scroll {
-        VIEWPORT_SCROLL.store(max_scroll, Ordering::Relaxed);
+impl Default for CanvasScrollState {
+    fn default() -> Self {
+        Self {
+            offset: 0,
+            max_scroll: usize::MAX,
+        }
     }
 }
 
-/// Resets the generic dashboard viewport scroll offset to 0 (e.g. on terminal resize or Home key).
-pub fn reset_viewport_scroll() {
-    VIEWPORT_SCROLL.store(0, Ordering::Relaxed);
-    VIEWPORT_MAX_SCROLL.store(usize::MAX, Ordering::Relaxed);
+#[derive(Default)]
+struct ScrollRegistry {
+    canvases: HashMap<String, CanvasScrollState>,
+    active: Option<String>,
 }
 
-/// Returns the current generic dashboard viewport scroll offset.
+impl ScrollRegistry {
+    fn resolve_active_key(&self) -> String {
+        if let Some(ref key) = self.active {
+            return key.clone();
+        }
+        // Fallback for keyboard navigation before any mouse hover/click:
+        // prefer the first registered canvas that has scrollable content (max_scroll > 0),
+        // or the sole registered canvas if only one exists.
+        if let Some((k, _)) = self
+            .canvases
+            .iter()
+            .find(|(_, st)| st.max_scroll > 0 && st.max_scroll != usize::MAX)
+        {
+            return k.clone();
+        }
+        if self.canvases.len() == 1
+            && let Some(k) = self.canvases.keys().next()
+        {
+            return k.clone();
+        }
+        DEFAULT_SCROLL_CANVAS.to_string()
+    }
+}
+
+static SCROLL_REGISTRY: OnceLock<RwLock<ScrollRegistry>> = OnceLock::new();
+
+fn scroll_registry() -> &'static RwLock<ScrollRegistry> {
+    SCROLL_REGISTRY.get_or_init(|| RwLock::new(ScrollRegistry::default()))
+}
+
+/// Sets the active Canvas/Container ID that receives keyboard scroll navigation.
+pub fn set_active_scroll_canvas(owner_id: Option<String>) {
+    if let Ok(mut reg) = scroll_registry().write() {
+        reg.active = owner_id;
+    }
+}
+
+/// Returns the currently active Canvas/Container ID for scroll navigation, if set.
+pub fn active_scroll_canvas() -> Option<String> {
+    scroll_registry().read().ok().and_then(|r| r.active.clone())
+}
+
+/// Adjusts the scroll offset for a single Canvas/Container (`owner_id`), clamped strictly
+/// to `0..=max_scroll` without affecting any other Canvas.
+pub fn adjust_canvas_scroll(owner_id: &str, delta: i32) {
+    if let Ok(mut reg) = scroll_registry().write() {
+        let entry = reg.canvases.entry(owner_id.to_string()).or_default();
+        let clamped_cur = entry.offset.min(entry.max_scroll);
+        let next = if delta < 0 {
+            clamped_cur.saturating_sub(delta.unsigned_abs() as usize)
+        } else {
+            clamped_cur
+                .saturating_add(delta as usize)
+                .min(entry.max_scroll)
+        };
+        entry.offset = next;
+    }
+}
+
+/// Reports the maximum valid scroll offset for a single Canvas/Container (`owner_id`)
+/// and immediately clamps its current scroll offset to `0..=max_scroll`.
+pub fn report_canvas_scroll_max(owner_id: &str, max_scroll: usize) {
+    if let Ok(mut reg) = scroll_registry().write() {
+        let entry = reg.canvases.entry(owner_id.to_string()).or_default();
+        entry.max_scroll = max_scroll;
+        if entry.offset > max_scroll {
+            entry.offset = max_scroll;
+        }
+    }
+}
+
+/// Returns the isolated scroll offset for a single Canvas/Container (`owner_id`).
+pub fn canvas_scroll(owner_id: &str) -> usize {
+    scroll_registry()
+        .read()
+        .ok()
+        .and_then(|reg| reg.canvases.get(owner_id).map(|st| st.offset))
+        .unwrap_or(0)
+}
+
+/// Resets the scroll offset for a single Canvas/Container (`owner_id`) back to 0.
+pub fn reset_canvas_scroll(owner_id: &str) {
+    if let Ok(mut reg) = scroll_registry().write() {
+        if let Some(entry) = reg.canvases.get_mut(owner_id) {
+            entry.offset = 0;
+        }
+    }
+}
+
+/// Resets all per-Canvas scroll states (e.g. on terminal resize or configuration reload).
+pub fn reset_all_canvas_scrolls() {
+    if let Ok(mut reg) = scroll_registry().write() {
+        reg.canvases.clear();
+        reg.active = None;
+    }
+}
+
+/// Adjusts scroll on the currently active Canvas/Container (used by keyboard navigation).
+pub fn adjust_viewport_scroll(delta: i32) {
+    let target = scroll_registry()
+        .read()
+        .map(|reg| reg.resolve_active_key())
+        .unwrap_or_else(|_| DEFAULT_SCROLL_CANVAS.to_string());
+    adjust_canvas_scroll(&target, delta);
+}
+
+/// No-op compatibility hook retained for callers that previously grouped global scroll passes;
+/// per-Canvas bounds are now committed immediately inside `report_canvas_scroll_max`.
+pub fn begin_scroll_bounds_pass() {}
+
+/// Records a maximum scroll offset on the active/default Canvas (compatibility helper).
+pub fn report_scroll_max(max_scroll: usize) {
+    let target = scroll_registry()
+        .read()
+        .map(|reg| reg.resolve_active_key())
+        .unwrap_or_else(|_| DEFAULT_SCROLL_CANVAS.to_string());
+    report_canvas_scroll_max(&target, max_scroll);
+}
+
+/// No-op compatibility hook (bounds are committed immediately per Canvas).
+pub fn commit_scroll_bounds() {}
+
+/// Resets all Canvas scroll offsets (used on terminal resize / full reset).
+pub fn reset_viewport_scroll() {
+    reset_all_canvas_scrolls();
+}
+
+/// Resets only the currently active Canvas scroll offset (used by Home key).
+pub fn reset_active_canvas_scroll() {
+    let target = scroll_registry()
+        .read()
+        .map(|reg| reg.resolve_active_key())
+        .unwrap_or_else(|_| DEFAULT_SCROLL_CANVAS.to_string());
+    reset_canvas_scroll(&target);
+}
+
+/// Returns the scroll offset of the currently active/default Canvas.
 pub fn viewport_scroll() -> usize {
-    VIEWPORT_SCROLL.load(Ordering::Relaxed)
+    let target = scroll_registry()
+        .read()
+        .map(|reg| reg.resolve_active_key())
+        .unwrap_or_else(|_| DEFAULT_SCROLL_CANVAS.to_string());
+    canvas_scroll(&target)
 }
 
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq)]
@@ -663,9 +783,10 @@ fn build_script_ctx(
     ctx.set("time", elapsed)?;
     ctx.set("elapsed", elapsed)?;
     ctx.set("fps", fps)?;
-    ctx.set("scroll", viewport_scroll())?;
-    let set_scroll_max_fn = lua.create_function(|_, max_val: usize| {
-        report_scroll_max(max_val);
+    ctx.set("scroll", canvas_scroll(owner_name))?;
+    let owner_key = owner_name.to_string();
+    let set_scroll_max_fn = lua.create_function(move |_, max_val: usize| {
+        report_canvas_scroll_max(&owner_key, max_val);
         Ok(())
     })?;
     ctx.set("set_scroll_max", set_scroll_max_fn)?;
