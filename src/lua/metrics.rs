@@ -180,6 +180,13 @@ pub fn snapshot_to_lua(lua: &Lua, snap: &SystemSnapshot) -> mlua::Result<Table> 
     activity.set("load15", snap.activity.load_15m)?;
     activity.set("processes", snap.activity.process_count)?;
     activity.set("threads", snap.activity.thread_count)?;
+    activity.set("runnable_threads", snap.activity.runnable_threads)?;
+    activity.set(
+        "boot_time",
+        snap.activity
+            .boot_time
+            .map(|bt| bt.format("%Y-%m-%d %H:%M:%S").to_string()),
+    )?;
     root.set("activity", activity)?;
 
     // Network
@@ -305,14 +312,33 @@ pub fn current_snapshot_to_lua(lua: &Lua) -> mlua::Result<Table> {
 fn empty_snapshot_to_lua(lua: &Lua) -> mlua::Result<Table> {
     let root = lua.create_table()?;
     for key in [
-        "os", "cpu", "memory", "disks", "gpus", "session", "activity", "network",
+        "os", "cpu", "memory", "disks", "gpus", "session", "activity", "network", "sensors",
+        "disk_io",
     ] {
         root.set(key, lua.create_table()?)?;
     }
     root.set("mem", root.get::<Table>("memory")?)?;
-    for key in ["interfaces"] {
-        root.get::<Table>("network")?
-            .set(key, lua.create_table()?)?;
+    {
+        let cpu_tbl = root.get::<Table>("cpu")?;
+        cpu_tbl.set("per_core", lua.create_table()?)?;
+        cpu_tbl.set("topology", lua.create_table()?)?;
+        cpu_tbl.set("usage_status", "temporarily_unavailable")?;
+        cpu_tbl.set("temp_status", "temporarily_unavailable")?;
+        cpu_tbl.set("freq_status", "temporarily_unavailable")?;
+    }
+    {
+        let net_tbl = root.get::<Table>("network")?;
+        net_tbl.set("interfaces", lua.create_table()?)?;
+    }
+    {
+        let sensors_tbl = root.get::<Table>("sensors")?;
+        sensors_tbl.set("cpu_temp_status", "temporarily_unavailable")?;
+        sensors_tbl.set("thermals", lua.create_table()?)?;
+        sensors_tbl.set("fans", lua.create_table()?)?;
+    }
+    {
+        let dio_tbl = root.get::<Table>("disk_io")?;
+        dio_tbl.set("status", "temporarily_unavailable")?;
     }
     for key in [
         "cpu_history",

@@ -1,154 +1,165 @@
 # Egotop
 
-Egotop is a programmable terminal interface built with Rust and Lua. Rust owns terminal I/O, system-metric collection, Container layout geometry, the native node-based Canvas engine, animation runtimes, file watching, and centralized terminal composition. Lua is the sole configuration and composition language.
+[![Rust Edition](https://img.shields.io/badge/Rust-2024%20Edition-orange.svg)](Cargo.toml)
+[![Lua](https://img.shields.io/badge/Lua-5.4%20Embedded-blue.svg)](Cargo.toml)
+[![Platforms](https://img.shields.io/badge/Platform-Linux%20%7C%20macOS-lightgrey.svg)](docs/platform-compatibility.md)
+[![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE)
 
-![Egotop screenshot](assets/screenshot.png)
+**Egotop** is a programmable terminal dashboard and system telemetry engine built with **Rust** and **Lua 5.4**. Rust handles terminal I/O, decoupled real-time input, native cross-platform metric collection, automatic tiling layout, and compositing; **Lua** is the single language for defining layouts, themes, panels, procedural backgrounds, and startup animations—without recompiling Rust.
+
+![Egotop dashboard screenshot](assets/screenshot.png)
+
+---
 
 ## Why Egotop?
 
-Most terminal dashboards offer fixed panels and a small set of static toggles. Egotop gives you composable native building blocks:
+Traditional terminal monitors (`btop`, `htop`, `fastfetch`) ship fixed layouts and a small set of toggle switches. Egotop treats your terminal as a **programmable canvas** backed by a native Rust telemetry engine:
 
-- **Containers** own terminal regions, borders, backgrounds, padding, and exactly one **Canvas**.
-- **Canvas** owns typed visual **Nodes** (`TextNode` and `AnimationNode`), automatically tiles them horizontally or vertically (with equal or weighted distribution, gaps, and min/max constraints), and clips each node strictly to its allocated region.
-- **Lua** configures everything cleanly—application settings, themes, layouts, containers, typed nodes, and custom visual modules—without rebuilding Rust.
+| Aspect | Traditional Monitors (`btop` / `fastfetch`) | Egotop |
+| :--- | :--- | :--- |
+| **Layout & Panels** | Fixed built-in panels | Arbitrary Mosaic trees & tiled Containers declared in Lua |
+| **Telemetry Consumption** | Hardcoded widgets | Structured live snapshot (`egotop.sys()` / `ctx.sys`) usable in any Lua panel |
+| **Visuals & Backgrounds** | Static colors or ASCII logo | Procedural Lua backgrounds, surface lighting/fields, and intro animations |
+| **Input Responsiveness** | Coupled to refresh loop | Dedicated input thread decoupled from visual FPS (immediate scroll, keys & mouse) |
+| **Sharing Configs** | Copy dotfiles manually | Built-in package manager (`egotop publish` / `install`) with SHA-256 verification |
 
-## Main capabilities
+---
 
-- **Lua-only configuration**: `egotop.lua` and Lua resource modules (`themes/`, `animations/`, `effects/`, `fonts/`, `layouts/`, `panels/`).
-- **Native node-based Canvas architecture**: `egotop.container()`, `egotop.text()`, and `egotop.animation()` construct typed Rust components with strict `Container -> Canvas -> Node` ownership.
-- **Automatic tiling layout**: Hyprland-inspired horizontal and vertical tiling with equal or weighted distribution, configurable gaps, min/max constraints, and deterministic terminal-cell rounding.
-- **Display-width-accurate text rendering**: Unicode, multiline strings, double-width characters, combining marks, wrapping, alignment (`left`, `center`, `right`, `justify`), and composited foreground/background opacity.
-- **Integrated animation nodes**: spinners, typewriters, frame sequences, matrix, particles, ASCII geometry, and Lua animation scripts running inside Canvas allocations via the native animation engine.
-- **Global border defaults** with optional per-container overrides and container style rules.
-- **Live system telemetry** for CPU, memory, disks, GPUs, network, session, and uptime.
-- **Shareable configuration packages & runtime profiles**: `egotop publish`, `egotop install`, `egotop config`, `egotop doctor`, `egotop remove`, plus `:config` and `:configs off` hot switching with SHA-256 identity & integrity verification.
-- **Automatic file watching, validation diagnostics, and last-known-good hot reload**.
+## Architecture at a Glance
 
-## Install
-
-Egotop uses Rust 2024 edition. Build and install from the repository:
-
-```sh
-cargo install --path .
+```text
+                    egotop.lua & Lua modules
+                (themes, panels, effects, intros)
+                               │
+                     Embedded Lua 5.4 VM
+                               │
+  ┌────────────────────────────┼────────────────────────────┐
+  ▼                            ▼                            ▼
+SystemProvider          Container -> Canvas          Decoupled Input
+(Linux / macOS)          -> Typed Nodes               (Keyboard/Mouse)
+  │                            │                            │
+  ├─ Linux: /proc, /sys,       ├─ TextNode                  └─ Immediate scroll
+  │  hwmon, statvfs,           ├─ AnimationNode                & interaction
+  │  getifaddrs                └─ Lua Canvas (33 methods)      independent of FPS
+  └─ macOS: Mach, sysctl,
+     statvfs, getifaddrs,
+     sw_vers, pmset
 ```
 
-Or run directly during development:
+---
 
-```sh
-cargo run
+## Core Capabilities
+
+- **Single Cross-Platform Telemetry Engine**: Native `LinuxProvider` and `MacOsProvider` behind a unified `SystemProvider` contract with explicit availability states (`available`, `unsupported`, `permission_required`, `temporarily_unavailable`)—never fake zeros.
+- **Native Node-Based Canvas**: `egotop.container()`, `egotop.text()`, and `egotop.animation()` enforce strict `Container -> Canvas -> Node` ownership with automatic horizontal/vertical tiling, weights, gaps, and cell-accurate clipping.
+- **Immediate Input & Scrolling**: Keyboard, mouse, and scroll events are processed independently of the configured Lua visual FPS.
+- **Procedural Backgrounds & Intros**: Dedicated `egotop.background({ effect = ... })` and `egotop.intro({ script = ... })` pipelines with 33 Canvas drawing, lighting, heightfield, and particle methods.
+- **Live Hot-Reload & Diagnostics**: Automatic file watching with syntax/runtime validation and last-known-good fallback.
+- **Shareable Configuration Packages**: `egotop publish`, `egotop install`, `egotop config`, `egotop doctor`, `egotop remove`, and in-app `:config` switching (see `configs/sakura/` for a complete showcase).
+
+---
+
+## Supported Platforms
+
+- **Linux** (`x86_64`, `aarch64`) — full support via `/proc`, `/sys`, `hwmon`, `power_supply`, `statvfs`, and `getifaddrs`.
+- **macOS** (Apple Silicon `aarch64-apple-darwin` & Intel `x86_64-apple-darwin`) — native Mach kernel APIs, BSD `sysctl`, APFS `statvfs`, `getifaddrs`, `sw_vers`, and cached `pmset`.
+
+See [Linux Support](docs/platform-support/linux.md), [macOS Support](docs/platform-support/macos.md), and the [Platform Compatibility Matrix](docs/platform-compatibility.md).
+
+---
+
+## Installation & Quick Start
+
+### Prerequisites
+- Rust toolchain supporting **Rust 2024 edition** (`rustc` / `cargo`).
+- On macOS: Xcode Command Line Tools (`xcode-select --install`).
+
+### Build & Install
+
+```bash
+cargo install --path . --force --locked
+egotop
 ```
 
-## Your first configuration
+Try the official **Sakura** showcase configuration included in this repository:
 
-The primary configuration file is `~/.config/egotop/egotop.lua`.
+```bash
+egotop install configs/sakura
+egotop
+```
 
-A minimal configuration with a single Container owning a Canvas with one `TextNode`:
+### Interactive Commands
+
+Press `:` inside Egotop to open the command bar:
+
+```text
+:help                Show keybindings and commands
+:colorscheme nord    Switch theme live
+:config sakura       Activate an installed package
+:configs off         Return to base configuration
+:reload              Reload egotop.lua immediately
+:quit                Exit Egotop
+```
+
+---
+
+## Your First Configuration
+
+Create `~/.config/egotop/egotop.lua`:
 
 ```lua
+local registry = egotop.container_registry()
+
 egotop.config({
-    name = "Hello Egotop",
+    name = "My Dashboard",
     refresh_rate_ms = 1000,
+    fps = 30,
     border = { enabled = true, style = "rounded" },
 })
 
-egotop.layout({
-    containers = {
-        egotop.container({
-            id = "hello",
-            title = "Welcome",
-            content = {
-                egotop.text({
-                    content = "Hello, world!",
-                    alignment = "center",
-                    foreground = { color = "#FFFFFF", opacity = 1.0 },
-                    background = { color = "#202020", opacity = 0.8 },
-                }),
-            },
+egotop.background({ color = "#10121C", opacity = 1.0 })
+
+registry:register("welcome", egotop.container({
+    title = "Welcome",
+    padding = 1,
+    content = {
+        egotop.text({
+            content = "Hello from Egotop!\nPress : for commands or q to quit.",
+            alignment = "center",
+            foreground = { color = "#8AD8C4", opacity = 1.0 },
         }),
     },
-})
-```
+}))
 
-A Container composing heterogeneous nodes (`TextNode` + `AnimationNode`) with weighted horizontal tiling:
+registry:register("telemetry", egotop.container({
+    title = "System Telemetry",
+    padding = 1,
+    content = egotop.telemetry({
+        "os", "kernel", "uptime", "cpu", "topology",
+        "cpu_usage", "ram", "swap", "gpu", "disk_io", "network", "storage:/",
+    }),
+}))
 
-```lua
-egotop.layout({
+registry:layout(egotop.mosaic({
     padding = 1,
     gap = 1,
-    containers = {
-        egotop.container({
-            id = "status",
-            title = "System Status",
-            layout = {
-                direction = "horizontal",
-                gap = 1,
-            },
-            content = {
-                egotop.text({
-                    content = "System information\nAll services nominal",
-                    alignment = "left",
-                    layout = { weight = 70, min_size = 20 },
-                }),
-                egotop.animation({
-                    type = "spinner",
-                    style = "braille",
-                    fps = 12,
-                    text = "Active",
-                    layout = { weight = 30 },
-                }),
-            },
-        }),
-    },
-})
+    direction = "horizontal",
+    ratio = 0.40,
+    children = { "welcome", "telemetry" },
+}))
+
+registry:start({ "welcome", "telemetry" })
 ```
 
-## Basic usage
-
-Run `egotop` and press `:` for the interactive command line:
-
-```text
-:help
-:colorscheme nord
-:animation list
-:background list
-:reload
-:quit
-```
-
-Useful CLI commands:
-
-```sh
-egotop publish
-egotop install matrix
-egotop config
-egotop config matrix
-egotop doctor
-egotop remove matrix
-```
+---
 
 ## Documentation
 
-- [Project overview](docs/project.md) — purpose, philosophy, capabilities, and scope.
-- [Architecture](docs/architecture.md) — Rust modules, Container–Canvas–Node ownership, layout engine, rendering pipeline, and reload lifecycle.
-- [Configuration Packages & Runtime Profiles](docs/packages.md) — manifests, SHA-256 identity/integrity, ZIP packaging, CLI, and `:config` / `:configs off`.
-- [Canvas and Nodes API](docs/api/canvas.md) — complete reference for `egotop.text()`, `egotop.animation()`, `egotop.container()`, and Canvas layout.
-- [Lua API reference](docs/api/README.md) — index of all public Lua APIs.
-- [Lua API kickstart](docs/api/kickstart.md) — getting started with working examples.
-- [Repository guide for AI agents](AGENT.md) — code map, invariants, and validation commands.
+Start at the **[Documentation Hub](docs/README.md)** or jump directly to a section:
 
-## Configuration directories
-
-```text
-~/.config/egotop/
-├── egotop.lua
-├── themes/       # Lua theme modules (*.lua)
-├── animations/   # Lua animation modules (*.lua)
-├── effects/      # Lua effect modules (*.lua)
-├── fonts/        # Lua font modules (*.lua) and FIGlet fonts (*.flf)
-├── layouts/      # Lua layout modules (*.lua)
-└── panels/       # Lua panel modules (*.lua)
-```
-
-## License
-
-See [LICENSE](LICENSE) for the project license.
+- **Getting Started**: [Installation](docs/getting-started/installation.md) · [First Configuration](docs/getting-started/first-configuration.md) · [Project Structure](docs/getting-started/project-structure.md)
+- **Lua API Reference**: [API Index](docs/lua-api/README.md) · [Engine & Config](docs/lua-api/engine.md) · [Containers & Mosaic](docs/lua-api/containers.md) · [Components & Nodes](docs/lua-api/components.md) · [Canvas & Drawing](docs/lua-api/canvas.md) · [Metrics & Snapshots](docs/lua-api/metrics.md) · [Backgrounds](docs/lua-api/backgrounds.md) · [Animations](docs/lua-api/animations.md) · [Themes](docs/lua-api/themes.md) · [Events & Input](docs/lua-api/events.md)
+- **Guides**: [Building Layouts](docs/guides/building-layouts.md) · [Working with Metrics](docs/guides/working-with-metrics.md) · [Creating Animations](docs/guides/creating-animations.md) · [Styling & Themes](docs/guides/styling.md) · [Performance](docs/guides/performance.md)
+- **Examples**: [Progressive Examples (1–9)](docs/examples/README.md)
+- **Platform Support**: [Linux](docs/platform-support/linux.md) · [macOS](docs/platform-support/macos.md) · [Compatibility Matrix](docs/platform-compatibility.md)
+- **Architecture & Packaging**: [Architecture](docs/architecture.md) · [Packages & Profiles](docs/packages.md) · [Security Model](docs/security-and-packages.md)

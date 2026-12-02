@@ -1,3 +1,5 @@
+> **Note:** The complete, up-to-date Lua API & Metrics Reference has moved to [`../lua-api/metrics.md`](../lua-api/metrics.md).
+
 # System metrics API
 
 Rust collects system information and publishes the latest `SystemSnapshot` to Lua. The configuration VM exposes two equivalent functions:

@@ -42,7 +42,7 @@ local function primary_ipv4(net)
     end
     for i = 1, #net.interfaces do
         local iface = net.interfaces[i]
-        if iface and iface.ipv4 and iface.name ~= "lo" then
+        if iface and iface.ipv4 and iface.name ~= "lo" and iface.name ~= "lo0" then
             return iface.name, iface.ipv4
         end
     end
@@ -92,8 +92,15 @@ function M.render(canvas, ctx)
     local host_val = os_info.host_model or os_info.hostname or "unknown"
     local wm_val = (session.wm or session.desktop or "TTY")
         .. (session.type and (" (" .. session.type .. ")") or "")
+    local topo = cpu.topology or {}
+    local sensors = sys.sensors or {}
+    local fmt_bytes = sys.format_bytes or function(n) return tostring(n or 0) .. " B" end
     local cpu_str = cpu.model or "Unknown CPU"
-    if cpu.cores then
+    if topo.performance_cores and topo.efficiency_cores then
+        cpu_str = string.format("%s (%dP+%dE)", cpu_str, topo.performance_cores, topo.efficiency_cores)
+    elseif topo.physical_cores and topo.logical_cores then
+        cpu_str = string.format("%s (%dc/%dt)", cpu_str, topo.physical_cores, topo.logical_cores)
+    elseif cpu.cores then
         cpu_str = string.format("%s (%d)", cpu_str, cpu.cores)
     end
     if cpu.freq_ghz then
@@ -102,7 +109,13 @@ function M.render(canvas, ctx)
 
     local gpu_str = nil
     if gpus[1] and gpus[1].name then
-        gpu_str = gpus[1].name .. (gpus[1].discrete and " [Discrete]" or "")
+        local tags = {}
+        if gpus[1].discrete then table.insert(tags, "Discrete") end
+        if gpus[1].driver then table.insert(tags, gpus[1].driver) end
+        if gpus[1].vram_total and gpus[1].vram_total > 0 then
+            table.insert(tags, fmt_bytes(gpus[1].vram_total))
+        end
+        gpu_str = (#tags > 0) and (gpus[1].name .. " [" .. table.concat(tags, ", ") .. "]") or gpus[1].name
     end
 
     local mem_pct = mem.usage or 0.0
@@ -172,6 +185,20 @@ function M.render(canvas, ctx)
     table.insert(rows, { label = "Disk /",   value = disk_str,                 color = gold })
     if ip_addr then
         table.insert(rows, { label = "Local IP", value = string.format("%s (%s)", ip_addr, if_name), color = cyan })
+    end
+    if sensors.battery and sensors.battery.percent then
+        local b = sensors.battery
+        local b_str = string.format("%.0f%% (%s)", b.percent, b.charging and "Charging" or "Discharging")
+        if b.health_percent then
+            b_str = b_str .. string.format(" • Health %.0f%%", b.health_percent)
+        end
+        table.insert(rows, { label = "Battery", value = b_str, color = mint })
+    end
+    if activity.boot_time then
+        table.insert(rows, { label = "Boot", value = activity.boot_time, color = muted })
+    end
+    if os_info.username then
+        table.insert(rows, { label = "User", value = os_info.username, color = muted })
     end
     if os_info.locale then
         table.insert(rows, { label = "Locale", value = os_info.locale, color = muted })

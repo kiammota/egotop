@@ -399,3 +399,115 @@ fn native_platform_collector_runs_without_panicking_and_preserves_host_platform(
     assert_eq!(snap.session.terminal_cols, 100);
     assert_eq!(snap.session.terminal_rows, 30);
 }
+
+#[test]
+fn sakura_and_builtin_telemetry_panels_render_cleanly_across_linux_and_macos_snapshots() {
+    let lua = Lua::new();
+
+    for (label, provider) in [
+        (
+            "macos",
+            Box::new(MockMacOsAppleSiliconProvider { ticks: 0 }) as Box<dyn SystemProvider>,
+        ),
+        (
+            "linux",
+            Box::new(MockIntelLinuxProvider) as Box<dyn SystemProvider>,
+        ),
+    ] {
+        let mut collector = SystemCollector::with_provider(provider);
+        let snap = collector.collect(120, 40);
+        let sys_tbl = snapshot_to_lua(&lua, &snap).expect("snapshot_to_lua");
+
+        for panel_path in [
+            "configs/sakura/panels/live_telemetry.lua",
+            "configs/sakura/panels/system_info.lua",
+            "lua/panels/telemetry.lua",
+        ] {
+            let src = std::fs::read_to_string(panel_path)
+                .unwrap_or_else(|e| panic!("failed to read {panel_path}: {e}"));
+            let module: Table = lua
+                .load(&src)
+                .set_name(panel_path)
+                .eval()
+                .unwrap_or_else(|e| panic!("failed to eval {panel_path} for {label}: {e}"));
+            let render: mlua::Function = module.get("render").expect("panel must export render");
+
+            for (w, h) in [(64u16, 26u16), (56u16, 10u16), (28u16, 8u16)] {
+                let canvas = lua.create_table().unwrap();
+                canvas.set("width", w).unwrap();
+                canvas.set("height", h).unwrap();
+                canvas
+                    .set(
+                        "text",
+                        lua
+                            .create_function(
+                                |_,
+                                 (_c, _x, _y, _s, _col): (
+                                    Table,
+                                    i32,
+                                    i32,
+                                    String,
+                                    Option<String>,
+                                )| Ok(()),
+                            )
+                            .unwrap(),
+                    )
+                    .unwrap();
+
+                let ctx = lua.create_table().unwrap();
+                ctx.set("sys", sys_tbl.clone()).unwrap();
+                ctx.set("scroll", 0usize).unwrap();
+                ctx.set(
+                    "set_scroll_max",
+                    lua.create_function(|_, _max: usize| Ok(())).unwrap(),
+                )
+                .unwrap();
+                let theme = lua.create_table().unwrap();
+                theme.set("primary", "#F7A8C4").unwrap();
+                theme.set("accent", "#F8D090").unwrap();
+                theme.set("danger", "#FF6E8A").unwrap();
+                theme.set("text", "#F8EAF2").unwrap();
+                theme.set("muted", "#C2A6C0").unwrap();
+                ctx.set("theme", theme).unwrap();
+
+                if panel_path == "lua/panels/telemetry.lua" {
+                    let state = lua.create_table().unwrap();
+                    let fields = lua.create_table().unwrap();
+                    for (idx, key) in [
+                        "os",
+                        "host",
+                        "kernel",
+                        "uptime",
+                        "boot_time",
+                        "cpu",
+                        "topology",
+                        "cpu_usage",
+                        "temp",
+                        "ram",
+                        "swap",
+                        "gpu",
+                        "disk_io",
+                        "network",
+                        "battery",
+                        "fans",
+                        "load",
+                        "processes",
+                        "threads",
+                        "storage:/",
+                    ]
+                    .iter()
+                    .enumerate()
+                    {
+                        fields.set(idx + 1, *key).unwrap();
+                    }
+                    state.set("fields", fields).unwrap();
+                    ctx.set("state", state).unwrap();
+                }
+
+                render.call::<()>((canvas, ctx)).unwrap_or_else(|e| {
+                    panic!("{panel_path} render failed ({label}, {w}x{h}): {e}")
+                });
+            }
+        }
+    }
+}

@@ -1,3 +1,5 @@
+> **Note:** The complete, up-to-date Lua API & Metrics Reference has moved to [`../lua-api/README.md`](../lua-api/README.md).
+
 # Lua API reference
 
 Egotop evaluates `egotop.lua` inside an embedded Lua 5.4 VM and registers the global `egotop` table. Lua is Egotop's sole configuration language: it declares configuration, themes, containers, and typed Canvas nodes (`TextNode` and `AnimationNode`), while Rust enforces ownership, calculates layout geometry, manages animation lifecycles, and composites terminal output.

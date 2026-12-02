@@ -1,3 +1,5 @@
+use std::sync::Mutex;
+static SCROLL_TEST_LOCK: Mutex<()> = Mutex::new(());
 use egotop::lua::effects::{LuaCanvasInstance, adjust_viewport_scroll, reset_viewport_scroll};
 use egotop::terminal::input::InputRenderScheduler;
 use egotop::ui::container::InlineLuaScript;
@@ -119,6 +121,7 @@ fn rapid_input_burst_preserves_fifo_order_and_never_accelerates_render_fps() {
 
 #[test]
 fn scroll_updates_low_fps_lua_component_immediately_without_waiting_for_fps_tick() {
+    let _guard = SCROLL_TEST_LOCK.lock().unwrap();
     reset_viewport_scroll();
 
     // Compile a minimal Lua panel running at 1 FPS (1000ms animation throttle)
@@ -192,6 +195,7 @@ fn scroll_updates_low_fps_lua_component_immediately_without_waiting_for_fps_tick
 
 #[test]
 fn scrolling_past_bottom_clamps_immediately_so_scroll_up_never_sticks() {
+    let _guard = SCROLL_TEST_LOCK.lock().unwrap();
     use egotop::lua::effects::{
         begin_scroll_bounds_pass, commit_scroll_bounds, report_scroll_max, viewport_scroll,
     };
