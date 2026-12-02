@@ -804,12 +804,19 @@ impl App {
 
             if matches!(
                 mouse.kind,
-                MouseEventKind::ScrollUp | MouseEventKind::ScrollDown
+                MouseEventKind::ScrollUp
+                    | MouseEventKind::ScrollDown
+                    | MouseEventKind::ScrollLeft
+                    | MouseEventKind::ScrollRight
             ) {
-                let delta_y = if matches!(mouse.kind, MouseEventKind::ScrollUp) {
-                    -1
-                } else {
-                    1
+                let is_horiz = matches!(
+                    mouse.kind,
+                    MouseEventKind::ScrollLeft | MouseEventKind::ScrollRight
+                ) || mouse.modifiers.contains(KeyModifiers::SHIFT);
+                let delta = match mouse.kind {
+                    MouseEventKind::ScrollUp | MouseEventKind::ScrollLeft => -1,
+                    MouseEventKind::ScrollDown | MouseEventKind::ScrollRight => 1,
+                    _ => 0,
                 };
                 if let Some((target, inner, _)) =
                     self.placed_at_point(viewport, mouse.column, mouse.row)
@@ -822,17 +829,26 @@ impl App {
                         .hit_test_container_region(&target, lx, ly, scroll);
                     let ev = crate::lua::effects::LuaInteractionEvent::Mouse {
                         kind: "scroll",
-                        button: if delta_y < 0 { "up" } else { "down" },
+                        button: match mouse.kind {
+                            MouseEventKind::ScrollLeft => "left",
+                            MouseEventKind::ScrollRight => "right",
+                            MouseEventKind::ScrollUp => "up",
+                            _ => "down",
+                        },
                         x: lx,
                         y: ly,
                         mods,
                         clicks: 1,
-                        delta_y,
+                        delta_y: if is_horiz { 0 } else { delta },
                         region: hit.as_ref().map(|r| r.id.clone()),
                         region_data: hit.and_then(|r| r.data),
                     };
                     if !self.dispatch_container_event(&target, &ev, 0) {
-                        crate::lua::effects::adjust_canvas_scroll(&target, delta_y);
+                        if is_horiz {
+                            crate::lua::effects::adjust_canvas_scroll_x(&target, delta * 4);
+                        } else {
+                            crate::lua::effects::adjust_canvas_scroll(&target, delta);
+                        }
                         self.anim_store.refresh_container_canvas(&target);
                     }
                     return Ok(true);
@@ -1189,9 +1205,6 @@ impl App {
             KeyCode::Enter | KeyCode::Char(' ') => {
                 self.activate_customizer_selection(false, guard)?;
             }
-            KeyCode::Char('s') => {
-                self.save_active_tab_settings();
-            }
             _ => {}
         }
         Ok(())
@@ -1263,13 +1276,6 @@ impl App {
             }
             CustomizerTab::Layout => match idx {
                 0 => self.view_mode = self.view_mode.next(),
-                last if last == layout_items_summary(&self.config).len() - 1 => {
-                    self.config.general.view_mode = self.view_mode;
-                    match save_config_to_path(&self.config_path, &self.config) {
-                        Ok(()) => self.set_toast("Saved configuration to egotop.lua"),
-                        Err(e) => self.set_toast(format!("Save error: {e}")),
-                    }
-                }
                 comp_idx => {
                     let mut comps = Vec::new();
                     collect_component_ids(&self.config.ui.containers, &mut comps);
@@ -1288,19 +1294,6 @@ impl App {
             },
         }
         Ok(())
-    }
-
-    fn save_active_tab_settings(&mut self) {
-        self.save_main_config();
-    }
-
-    fn save_main_config(&mut self) {
-        self.config.general.view_mode = self.view_mode;
-        sync_theme_config(&mut self.config.theme, &self.theme);
-        match save_config_to_path(&self.config_path, &self.config) {
-            Ok(()) => self.set_toast("Saved configuration to ~/.config/egotop/egotop.lua"),
-            Err(e) => self.set_toast(format!("Save error: {e}")),
-        }
     }
 
     fn handle_normal_key(
@@ -1420,15 +1413,23 @@ impl App {
                     self.set_toast("Animation stopped");
                 }
             }
-            KeyCode::F(2) | KeyCode::Char('g') | KeyCode::Char('G') => {
-                self.show_help = false;
-                self.customizer.open_tab(CustomizerTab::Themes);
-            }
             KeyCode::Up | KeyCode::Char('k') => {
                 crate::lua::effects::adjust_viewport_scroll(-1);
             }
             KeyCode::Down | KeyCode::Char('j') => {
                 crate::lua::effects::adjust_viewport_scroll(1);
+            }
+            KeyCode::Left => {
+                if let Some(focused) = self.interaction.focused().map(str::to_string) {
+                    crate::lua::effects::adjust_canvas_scroll_x(&focused, -4);
+                    self.anim_store.refresh_container_canvas(&focused);
+                }
+            }
+            KeyCode::Right => {
+                if let Some(focused) = self.interaction.focused().map(str::to_string) {
+                    crate::lua::effects::adjust_canvas_scroll_x(&focused, 4);
+                    self.anim_store.refresh_container_canvas(&focused);
+                }
             }
             KeyCode::PageUp => {
                 crate::lua::effects::adjust_viewport_scroll(-5);
@@ -1438,6 +1439,9 @@ impl App {
             }
             KeyCode::Home => {
                 crate::lua::effects::reset_active_canvas_scroll();
+                if let Some(focused) = self.interaction.focused().map(str::to_string) {
+                    self.anim_store.refresh_container_canvas(&focused);
+                }
             }
             KeyCode::Char('h') | KeyCode::Char('H') | KeyCode::Char('?') => {
                 self.show_help = !self.show_help;
@@ -2563,6 +2567,7 @@ fn resolve_active_theme(cfg: &Config, themes_map: &BTreeMap<String, ThemeEntry>)
     Theme::from_config(&cfg.theme)
 }
 
+#[cfg(test)]
 fn sync_theme_config(config: &mut crate::config::ThemeConfig, theme: &Theme) {
     config.name = theme.name.clone();
     config.background = theme_color_to_config(theme.background);
@@ -2578,6 +2583,7 @@ fn sync_theme_config(config: &mut crate::config::ThemeConfig, theme: &Theme) {
     config.borders = theme.borders.to_config();
 }
 
+#[cfg(test)]
 fn theme_color_to_config(color: ratatui::style::Color) -> String {
     use ratatui::style::Color;
     match color {
@@ -2866,7 +2872,6 @@ mod tests {
             "starfield",
             "noise",
             "floating_chars",
-            "christmas_tree",
         ] {
             app.execute_background_command_with_size(
                 BackgroundCommand::Set(anim.to_string()),

@@ -926,6 +926,99 @@ pub fn truncate_display_width(s: &str, max_width: usize) -> String {
     out
 }
 
+/// Slices a single-line string into a horizontal viewport of `max_width` display columns
+/// starting at `scroll_x` display columns, adding discrete `‹` / `›` indicators only on
+/// edges where content is hidden. Never truncates when `total_width <= max_width` and `scroll_x == 0`.
+pub fn slice_horizontal_window(s: &str, max_width: usize, scroll_x: usize) -> String {
+    if max_width == 0 {
+        return String::new();
+    }
+    let clean: String = if s.contains(['\n', '\r', '\t']) {
+        s.chars()
+            .map(|c| match c {
+                '\n' | '\r' | '\t' => ' ',
+                other => other,
+            })
+            .collect()
+    } else {
+        s.to_string()
+    };
+
+    let total_w = clean.width();
+    if total_w <= max_width && scroll_x == 0 {
+        return clean;
+    }
+
+    let max_offset = total_w.saturating_sub(max_width);
+    let offset = scroll_x.min(max_offset);
+    let has_left = offset > 0;
+    let has_right = offset + max_width < total_w;
+
+    if max_width == 1 {
+        return if has_left {
+            "‹".to_string()
+        } else if has_right {
+            "›".to_string()
+        } else {
+            clean.chars().take(1).collect()
+        };
+    }
+
+    let left_pad = usize::from(has_left);
+    let right_pad = usize::from(has_right);
+    if left_pad + right_pad >= max_width {
+        return "‹›".chars().take(max_width).collect();
+    }
+
+    let win_start = offset + left_pad;
+    let win_end = offset + max_width - right_pad;
+
+    let mut out = String::new();
+    if has_left {
+        out.push('‹');
+    }
+
+    let mut col = 0usize;
+    let mut emitted = 0usize;
+    let body_cap = win_end - win_start;
+    for ch in clean.chars() {
+        let cw = ch.width().unwrap_or(0);
+        if col + cw <= win_start {
+            col += cw;
+            continue;
+        }
+        if col >= win_end {
+            break;
+        }
+        if col < win_start {
+            // Wide char partially clipped on the left edge: pad with space.
+            let skip = (col + cw).saturating_sub(win_start).min(body_cap - emitted);
+            for _ in 0..skip {
+                out.push(' ');
+                emitted += 1;
+            }
+            col += cw;
+            continue;
+        }
+        if emitted + cw > body_cap {
+            break;
+        }
+        out.push(ch);
+        emitted += cw;
+        col += cw;
+    }
+
+    if has_right {
+        while emitted < body_cap {
+            out.push(' ');
+            emitted += 1;
+        }
+        out.push('›');
+    }
+
+    out
+}
+
 pub fn pad_display_width(s: &str, width: usize) -> String {
     let mut out = truncate_display_width(s, width);
     let w = out.width();
@@ -1075,5 +1168,29 @@ mod header_render_tests {
         let context = header_context(&config, &theme, &snapshot, &reveal);
         render_dynamic_to_canvas(&mut buffer, area, &container, &context);
         assert!(buffer.content.iter().all(|cell| cell.symbol() == " "));
+    }
+
+    #[test]
+    fn horizontal_window_never_truncates_when_fitting_and_shows_edge_markers() {
+        // Fits within max_width -> returned intact without ellipsis or markers.
+        assert_eq!(
+            slice_horizontal_window("AMD Ryzen 9 7950X", 20, 0),
+            "AMD Ryzen 9 7950X"
+        );
+        // Overflow at offset 0 -> only right marker `›`.
+        let w0 = slice_horizontal_window("0123456789ABCDEF", 8, 0);
+        assert_eq!(w0, "0123456›");
+        assert!(!w0.contains('‹'));
+        // Middle offset -> both `‹` and `›`.
+        let w_mid = slice_horizontal_window("0123456789ABCDEF", 8, 4);
+        assert_eq!(w_mid, "‹56789A›");
+        // End offset -> only left marker `‹`.
+        let w_end = slice_horizontal_window("0123456789ABCDEF", 8, 99);
+        assert_eq!(w_end, "‹9ABCDEF");
+        assert!(!w_end.contains('›'));
+        // UTF-8 multi-byte / wide characters are never sliced mid-codepoint.
+        let utf8 = slice_horizontal_window("✿ Arch Linux (x86_64)", 12, 2);
+        assert!(utf8.starts_with('‹'));
+        assert!(utf8.ends_with('›'));
     }
 }

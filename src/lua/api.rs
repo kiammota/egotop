@@ -1825,14 +1825,12 @@ fn parse_container_table(tbl: &Table, index: usize) -> mlua::Result<ContainerCon
         c.category = ComponentCategory::Animated;
     }
 
-    if c.kind == ComponentKind::Canvas && c.content.script.is_none() && c.inline_lua.is_none() {
-        if let Ok(raw_kind) = tbl.get::<String>("kind")
-            && raw_kind.trim().eq_ignore_ascii_case("christmas_tree")
-        {
-            c.content.script = Some("effects.christmas_tree".to_string());
-        } else if let Some(preset) = c.content.preset.clone() {
-            c.content.script = Some(preset);
-        }
+    if c.kind == ComponentKind::Canvas
+        && c.content.script.is_none()
+        && c.inline_lua.is_none()
+        && let Some(preset) = c.content.preset.clone()
+    {
+        c.content.script = Some(preset);
     }
 
     Ok(c)
@@ -2348,7 +2346,7 @@ fn parse_component_kind(raw: &str) -> ComponentKind {
         "matrix" => ComponentKind::Matrix,
         "particles" => ComponentKind::Particles,
         "ascii_object" => ComponentKind::AsciiObject,
-        "canvas" | "lua" | "shader" | "christmas_tree" => ComponentKind::Canvas,
+        "canvas" | "lua" | "shader" => ComponentKind::Canvas,
         _ => ComponentKind::Text,
     }
 }

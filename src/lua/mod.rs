@@ -721,8 +721,8 @@ mod tests {
             &bundle.theme,
         );
 
-        // 5. Lua programmable animation (christmas) runs sequence + snow + reveal to completion
-        let mut anim = LuaAnimationRuntime::start("christmas", 60, 24, 30);
+        // 5. Lua programmable animation (matrix_boot) runs to completion
+        let mut anim = LuaAnimationRuntime::start("matrix_boot", 60, 24, 30);
         for _ in 0..80 {
             anim.update(0.05);
         }

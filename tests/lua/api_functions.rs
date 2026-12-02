@@ -96,8 +96,8 @@ fn constructors_return_expected_types_and_shapes() {
         local tel = egotop.telemetry({ "os", "cpu", "ram", "disk_io" })
         assert(type(tel) == "table" and tel.kind == "canvas")
 
-        local cnv = egotop.canvas("delorean")
-        assert(type(cnv) == "table" and cnv.kind == "canvas" and cnv.script == "delorean")
+        local cnv = egotop.canvas("matrix")
+        assert(type(cnv) == "table" and cnv.kind == "canvas" and cnv.script == "matrix")
 
         local logo = egotop.distro_logo()
         assert(type(logo) == "table" and logo.kind == "text")

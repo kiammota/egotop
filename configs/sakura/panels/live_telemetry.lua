@@ -57,10 +57,19 @@ local function fmt_status(status)
     return "N/A"
 end
 
-local function trunc(s, max_len)
+local function text_w(ctx, s)
+    if not s then return 0 end
+    if ctx and ctx.text_width then return ctx.text_width(s) end
+    return #s
+end
+
+local function text_win(ctx, s, max_len, scroll_x)
     if not s or max_len <= 0 then return "" end
+    if ctx and ctx.text_window then
+        return ctx.text_window(s, max_len, scroll_x or 0)
+    end
     if #s <= max_len then return s end
-    if max_len <= 3 then return string.sub(s, 1, max_len) end
+    if max_len <= 1 then return "…" end
     return string.sub(s, 1, max_len - 1) .. "…"
 end
 
@@ -147,8 +156,21 @@ function M.render(canvas, ctx)
     end
 
     local tight_h = h < 14
-    local wide_for_pair = tight_h and (w >= 52)
+    local wide_for_pair = tight_h and (w >= 84)
     local bar_w = tight_h and math.max(6, math.min(14, w - 16)) or math.max(8, math.min(24, w - 16))
+
+    local max_scroll_x = 0
+    local scroll_x = ctx.scroll_x or 0
+    local function trunc(s, max_len)
+        local sw = text_w(ctx, s)
+        if max_len > 0 and sw > max_len then
+            local ov = sw - max_len
+            if ov > max_scroll_x then
+                max_scroll_x = ov
+            end
+        end
+        return text_win(ctx, s, max_len, scroll_x)
+    end
 
     local entries = {}
 
@@ -436,6 +458,9 @@ function M.render(canvas, ctx)
         if idx > total_rows then break end
         entries[idx](i)
         y_used = i + 1
+    end
+    if ctx.set_scroll_x_max then
+        ctx.set_scroll_x_max(max_scroll_x)
     end
 
     if needs_scroll then

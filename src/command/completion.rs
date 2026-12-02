@@ -862,7 +862,7 @@ mod tests {
         assert!(!border.items.iter().any(|i| i.insert_text == "system"));
         let bg = CompletionEngine::complete(":background set ", 17, &registry, &ctx);
         assert!(!bg.items.iter().any(|i| {
-            ["crt_power_on", "cursor_expand", "christmas_tree"].contains(&i.insert_text.as_str())
+            ["crt_power_on", "cursor_expand"].contains(&i.insert_text.as_str())
         }));
         let intro = CompletionEngine::complete(":intro set ", 11, &registry, &ctx);
         assert!(intro.items.iter().any(|i| i.insert_text == "crt_power_on"));
@@ -870,7 +870,7 @@ mod tests {
             !intro
                 .items
                 .iter()
-                .any(|i| i.insert_text == "christmas_tree")
+                .any(|i| i.insert_text == "starfield")
         );
         let removed = CompletionEngine::complete(":canvas ", 8, &registry, &ctx);
         assert!(

@@ -16,17 +16,34 @@ local list_page = {}
 
 local SORT_CYCLE = { "cpu", "memory", "pid", "name", "status" }
 
-local function trunc(s, max_len)
+local function text_w(ctx, s)
+    if not s then
+        return 0
+    end
+    if ctx and ctx.text_width then
+        return ctx.text_width(s)
+    end
+    return #s
+end
+
+local function text_win(ctx, s, max_len, scroll_x)
     if not s or max_len <= 0 then
         return ""
+    end
+    if ctx and ctx.text_window then
+        return ctx.text_window(s, max_len, scroll_x or 0)
     end
     if #s <= max_len then
         return s
     end
-    if max_len <= 2 then
-        return string.sub(s, 1, max_len)
+    if max_len <= 1 then
+        return "…"
     end
     return string.sub(s, 1, max_len - 1) .. "…"
+end
+
+local function trunc(s, max_len)
+    return text_win(nil, s, max_len, 0)
 end
 
 local function fmt_cpu(cpu)
@@ -405,6 +422,21 @@ function list_page.render(canvas, ctx)
         ctx.set_scroll_max(needs_scroll and max_scroll or 0)
     end
     local scroll = needs_scroll and math.min(ctx.scroll or 0, max_scroll) or 0
+    local max_scroll_x = 0
+    for i = 0, visible_rows - 1 do
+        local p = entries[scroll + i + 1]
+        if not p then
+            break
+        end
+        local nw = text_w(ctx, p.name or "?")
+        if nw > name_w and (nw - name_w) > max_scroll_x then
+            max_scroll_x = nw - name_w
+        end
+    end
+    if ctx.set_scroll_x_max then
+        ctx.set_scroll_x_max(max_scroll_x)
+    end
+    local scroll_x = math.min(ctx.scroll_x or 0, max_scroll_x)
 
     for i = 0, visible_rows - 1 do
         local p = entries[scroll + i + 1]
@@ -418,11 +450,11 @@ function list_page.render(canvas, ctx)
             canvas:fill(0, y, w, 1, " ", text, sel_bg)
         end
         canvas:text(x_pid, y, string.format("%7d", p.pid or 0), is_sel and gold or cyan, row_bg)
-        canvas:text(x_name, y, trunc(p.name or "?", name_w), text, row_bg)
+        canvas:text(x_name, y, text_win(ctx, p.name or "?", name_w, scroll_x), text, row_bg)
         canvas:text(x_cpu, y, fmt_cpu(p.cpu), cpu_color(p.cpu), row_bg)
-        canvas:text(x_mem, y, string.format("%9s", trunc(fmt_mem(p), mem_w - 1)), mint, row_bg)
+        canvas:text(x_mem, y, string.format("%9s", text_win(ctx, fmt_mem(p), mem_w - 1, 0)), mint, row_bg)
         if show_status then
-            canvas:text(x_status, y, trunc(p.status or "unknown", status_w), status_color(p.status), row_bg)
+            canvas:text(x_status, y, text_win(ctx, p.status or "unknown", status_w, 0), status_color(p.status), row_bg)
         end
         canvas:region({
             id = "pid:" .. tostring(p.pid),

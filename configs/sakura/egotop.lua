@@ -78,7 +78,7 @@ registry:register("arch_identity", egotop.container({
     title = "✿ Arch Linux",
     padding = 1,
     transparent = true,
-    effects = "allow",
+    effects = "exclude",
     border = {
         enabled = true,
         style = "rounded",
@@ -102,7 +102,7 @@ registry:register("system_info", egotop.container({
     title = "✿ System Information",
     padding = 1,
     transparent = true,
-    effects = "allow",
+    effects = "exclude",
     border = {
         enabled = true,
         style = "rounded",
@@ -126,7 +126,7 @@ registry:register("live_telemetry", egotop.container({
     title = "✿ Live Telemetry",
     padding = 1,
     transparent = true,
-    effects = "allow",
+    effects = "exclude",
     border = {
         enabled = true,
         style = "rounded",
@@ -151,7 +151,7 @@ registry:register("processes", egotop.container({
     title = "✿ Processes",
     padding = 1,
     transparent = true,
-    effects = "allow",
+    effects = "exclude",
     border = {
         enabled = true,
         style = "rounded",

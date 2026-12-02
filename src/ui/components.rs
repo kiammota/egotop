@@ -346,7 +346,7 @@ impl ComponentAnimationStore {
                         .as_deref()
                         .or(cont.content.preset.as_deref())
                         .or(anim_cfg.style.as_deref())
-                        .unwrap_or("christmas_tree")
+                        .unwrap_or("matrix")
                         .to_string();
                     (sname, None)
                 };
@@ -736,7 +736,7 @@ impl ComponentAnimationStore {
                     .script
                     .as_deref()
                     .or(node.style.as_deref())
-                    .unwrap_or("delorean")
+                    .unwrap_or("matrix")
                     .to_string();
                 let needs_recreate = match self.states.get(state_key) {
                     Some(ComponentAnimState::LuaCanvas(st)) => st.script_key != script_key,

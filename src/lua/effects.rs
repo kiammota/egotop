@@ -23,6 +23,8 @@ const DEFAULT_SCROLL_CANVAS: &str = "__default__";
 struct CanvasScrollState {
     offset: usize,
     max_scroll: usize,
+    offset_x: usize,
+    max_scroll_x: usize,
 }
 
 impl Default for CanvasScrollState {
@@ -30,6 +32,8 @@ impl Default for CanvasScrollState {
         Self {
             offset: 0,
             max_scroll: usize::MAX,
+            offset_x: 0,
+            max_scroll_x: 0,
         }
     }
 }
@@ -188,6 +192,61 @@ pub fn set_canvas_scroll(owner_id: &str, offset: usize) {
         let fid = reg.active_frame_for(owner_id);
         let entry = reg.frames.entry((owner_id.to_string(), fid)).or_default();
         entry.offset = offset.min(entry.max_scroll);
+    }
+}
+
+/// Adjusts the horizontal scroll offset for the active top frame of `owner_id`,
+/// clamped strictly to `0..=max_scroll_x`.
+pub fn adjust_canvas_scroll_x(owner_id: &str, delta: i32) {
+    if let Ok(mut reg) = scroll_registry().write() {
+        let fid = reg.active_frame_for(owner_id);
+        let entry = reg.frames.entry((owner_id.to_string(), fid)).or_default();
+        let clamped_cur = entry.offset_x.min(entry.max_scroll_x);
+        let next = if delta < 0 {
+            clamped_cur.saturating_sub(delta.unsigned_abs() as usize)
+        } else {
+            clamped_cur
+                .saturating_add(delta as usize)
+                .min(entry.max_scroll_x)
+        };
+        entry.offset_x = next;
+    }
+}
+
+/// Reports the maximum valid horizontal scroll offset for the active top frame of `owner_id`
+/// and clamps ONLY that frame's horizontal offset.
+pub fn report_canvas_scroll_x_max(owner_id: &str, max_scroll_x: usize) {
+    if let Ok(mut reg) = scroll_registry().write() {
+        let fid = reg.active_frame_for(owner_id);
+        let entry = reg.frames.entry((owner_id.to_string(), fid)).or_default();
+        entry.max_scroll_x = max_scroll_x;
+        if entry.offset_x > max_scroll_x {
+            entry.offset_x = max_scroll_x;
+        }
+    }
+}
+
+/// Returns the isolated horizontal scroll offset for the active top frame of `owner_id`.
+pub fn canvas_scroll_x(owner_id: &str) -> usize {
+    scroll_registry()
+        .read()
+        .ok()
+        .and_then(|reg| {
+            let fid = reg.active_frame_for(owner_id);
+            reg.frames
+                .get(&(owner_id.to_string(), fid))
+                .map(|st| st.offset_x)
+        })
+        .unwrap_or(0)
+}
+
+/// Resets the horizontal scroll offset for the active top frame of `owner_id` back to 0.
+pub fn reset_canvas_scroll_x(owner_id: &str) {
+    if let Ok(mut reg) = scroll_registry().write() {
+        let fid = reg.active_frame_for(owner_id);
+        if let Some(entry) = reg.frames.get_mut(&(owner_id.to_string(), fid)) {
+            entry.offset_x = 0;
+        }
     }
 }
 
@@ -584,6 +643,7 @@ pub fn reset_active_canvas_scroll() {
         .map(|reg| reg.resolve_active_key())
         .unwrap_or_else(|_| DEFAULT_SCROLL_CANVAS.to_string());
     reset_canvas_scroll(&target);
+    reset_canvas_scroll_x(&target);
 }
 
 /// Returns the scroll offset of the currently active/default Canvas.
@@ -1365,6 +1425,30 @@ fn build_script_ctx(
         Ok(())
     })?;
     ctx.set("set_scroll_max", set_scroll_max_fn)?;
+    ctx.set("scroll_x", canvas_scroll_x(owner_name))?;
+    let owner_key_x = owner_name.to_string();
+    let set_scroll_x_max_fn = lua.create_function(move |_, max_val: usize| {
+        report_canvas_scroll_x_max(&owner_key_x, max_val);
+        Ok(())
+    })?;
+    ctx.set("set_scroll_x_max", set_scroll_x_max_fn)?;
+    ctx.set(
+        "text_width",
+        lua.create_function(|_, s: String| {
+            use unicode_width::UnicodeWidthStr;
+            Ok(s.width())
+        })?,
+    )?;
+    ctx.set(
+        "text_window",
+        lua.create_function(|_, (s, max_w, scroll_x): (String, usize, Option<usize>)| {
+            Ok(crate::ui::widgets::slice_horizontal_window(
+                &s,
+                max_w,
+                scroll_x.unwrap_or(0),
+            ))
+        })?,
+    )?;
     if let Some(st) = state_tbl {
         ctx.set("state", st)?;
     }
@@ -2198,5 +2282,28 @@ mod inline_context_tests {
         );
         instance.update(0.05, 1.0);
         assert_eq!(instance.last_error(), None);
+    }
+
+    #[test]
+    fn horizontal_scroll_adjusts_clamps_and_resets_per_container() {
+        let owner = "__test_scroll_x_owner__";
+        reset_canvas_scroll_x(owner);
+        report_canvas_scroll_x_max(owner, 10);
+        assert_eq!(canvas_scroll_x(owner), 0);
+
+        adjust_canvas_scroll_x(owner, 4);
+        assert_eq!(canvas_scroll_x(owner), 4);
+
+        adjust_canvas_scroll_x(owner, 20);
+        assert_eq!(canvas_scroll_x(owner), 10);
+
+        adjust_canvas_scroll_x(owner, -3);
+        assert_eq!(canvas_scroll_x(owner), 7);
+
+        report_canvas_scroll_x_max(owner, 5);
+        assert_eq!(canvas_scroll_x(owner), 5);
+
+        reset_canvas_scroll_x(owner);
+        assert_eq!(canvas_scroll_x(owner), 0);
     }
 }

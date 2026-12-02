@@ -5,17 +5,34 @@
 
 local M = {}
 
-local function trunc(s, max_len)
+local function text_w(ctx, s)
+    if not s then
+        return 0
+    end
+    if ctx and ctx.text_width then
+        return ctx.text_width(s)
+    end
+    return #s
+end
+
+local function text_win(ctx, s, max_len, scroll_x)
     if not s or max_len <= 0 then
         return ""
+    end
+    if ctx and ctx.text_window then
+        return ctx.text_window(s, max_len, scroll_x or 0)
     end
     if #s <= max_len then
         return s
     end
-    if max_len <= 2 then
-        return string.sub(s, 1, max_len)
+    if max_len <= 1 then
+        return "…"
     end
     return string.sub(s, 1, max_len - 1) .. "…"
+end
+
+local function trunc(s, max_len)
+    return text_win(nil, s, max_len, 0)
 end
 
 local function get_proc(ctx)
@@ -169,6 +186,18 @@ function M.render(canvas, ctx)
         ctx.set_scroll_max(needs_scroll and max_scroll or 0)
     end
     local scroll = needs_scroll and math.min(ctx.scroll or 0, max_scroll) or 0
+    local val_w = math.max(1, w - 11)
+    local max_scroll_x = 0
+    for r = 1, #fields do
+        local vw = text_w(ctx, fields[r][2])
+        if vw > val_w and (vw - val_w) > max_scroll_x then
+            max_scroll_x = vw - val_w
+        end
+    end
+    if ctx.set_scroll_x_max then
+        ctx.set_scroll_x_max(max_scroll_x)
+    end
+    local scroll_x = math.min(ctx.scroll_x or 0, max_scroll_x)
 
     for i = 0, vis - 1 do
         local item = fields[scroll + i + 1]
@@ -183,7 +212,7 @@ function M.render(canvas, ctx)
         end
         canvas:text(0, y, string.format("%-9s", item[1]), pink, bg)
         canvas:text(9, y, "│ ", "#6D4C6E", bg)
-        canvas:text(11, y, trunc(item[2], w - 11), item[3], bg)
+        canvas:text(11, y, text_win(ctx, item[2], val_w, scroll_x), item[3], bg)
         if item[4] == "open_ppid" then
             canvas:region({
                 id = "open_ppid",

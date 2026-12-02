@@ -3706,21 +3706,21 @@ egotop.layout({
     assert_eq!(bundle.config.footer.text, "Custom Lua telemetry");
     assert_eq!(bundle.config.footer.align, egotop::config::Align::Center);
 
-    // Lua Greeting Fire isolated boxed animation renders without error and adapts on resize
-    let mut fire = egotop::lua::LuaAnimationRuntime::start("greeting_fire", 80, 24, 30);
+    // Lua Matrix Boot isolated animation renders without error and adapts on resize
+    let mut boot = egotop::lua::LuaAnimationRuntime::start("matrix_boot", 80, 24, 30);
     for _ in 0..4 {
-        fire.update(0.05);
+        boot.update(0.05);
     }
-    assert!(fire.last_error.is_none(), "{:?}", fire.last_error);
-    fire.resize(100, 30);
-    fire.update(0.05);
-    assert!(fire.last_error.is_none(), "{:?}", fire.last_error);
+    assert!(boot.last_error.is_none(), "{:?}", boot.last_error);
+    boot.resize(100, 30);
+    boot.update(0.05);
+    assert!(boot.last_error.is_none(), "{:?}", boot.last_error);
 }
 
 #[test]
 fn lua_canvas_api_zbuffer_clipping_christmas_tree_and_layout_alignment() {
     use egotop::lua::load_lua_font;
-    use egotop::lua::{AnimationLayer, CanvasBuffer, LuaAnimationRuntime, LuaCanvasHandle};
+    use egotop::lua::{CanvasBuffer, LuaAnimationRuntime, LuaCanvasHandle};
     use egotop::ui::container::ComponentContent;
     use egotop::ui::theme::Theme;
     use mlua::Lua;
@@ -3781,14 +3781,14 @@ fn lua_canvas_api_zbuffer_clipping_christmas_tree_and_layout_alignment() {
         "comma + space must add visible gap rather than collapsing"
     );
 
-    // 3. Dedicated ComponentKind::Canvas (Christmas tree) & boxed animation respect strict bounds
+    // 3. Dedicated ComponentKind::Canvas (starfield) & overlay animation respect strict bounds
     let mut cfg = Config::default();
     cfg.background.effect = EffectKind::Matrix;
     cfg.ui.containers.insert(
         2,
         ContainerConfig {
             name: "tree_box".to_string(),
-            description: "3D procedural Christmas tree canvas".to_string(),
+            description: "3D procedural Starfield canvas".to_string(),
             visible: true,
             region: LayoutRegion::Main,
             category: ComponentCategory::Animated,
@@ -3796,10 +3796,10 @@ fn lua_canvas_api_zbuffer_clipping_christmas_tree_and_layout_alignment() {
             width: ContainerSize::Percent(100),
             height: ContainerSize::Fixed(14),
             content: ComponentContent {
-                script: Some("effects.christmas_tree".to_string()),
+                script: Some("effects.starfield".to_string()),
                 ..ComponentContent::default()
             },
-            border: Some(ContainerBorderConfig::titled("Christmas Tree")),
+            border: Some(ContainerBorderConfig::titled("Starfield Box")),
             ..ContainerConfig::default()
         },
     );
@@ -3877,8 +3877,8 @@ fn lua_canvas_api_zbuffer_clipping_christmas_tree_and_layout_alignment() {
         .map(|x| rendered[(x, tree_comp.outer_rect.y)].symbol())
         .collect();
     assert!(
-        tree_top_row.contains(" Christmas Tree "),
-        "Christmas Canvas border/title corrupted: {tree_top_row:?}"
+        tree_top_row.contains(" Starfield Box "),
+        "Starfield Canvas border/title corrupted: {tree_top_row:?}"
     );
     let footer_comp = layout.find_container("status_footer").unwrap();
     assert!(
@@ -3893,9 +3893,8 @@ fn lua_canvas_api_zbuffer_clipping_christmas_tree_and_layout_alignment() {
         "Command line should render cleanly on reserved bottom row: {cmd_row:?}"
     );
 
-    // 4. Standalone `christmas` Lua animation uses Boxed layer & renders cleanly
-    let mut xmas = LuaAnimationRuntime::start("christmas", 100, 36, 30);
-    assert_eq!(xmas.layer(), AnimationLayer::Boxed);
+    // 4. Standalone `matrix_boot` Lua animation renders cleanly
+    let mut xmas = LuaAnimationRuntime::start("matrix_boot", 100, 36, 30);
     xmas.update(0.1);
     assert!(xmas.last_error.is_none(), "{:?}", xmas.last_error);
 }
@@ -4074,8 +4073,6 @@ fn unified_background_canvas_layers_borders_and_per_container_canvas_isolation()
         "starfield",
         "noise",
         "floating_chars",
-        "christmas_tree",
-        "christmas",
     ] {
         assert!(
             anims.iter().any(|a| a == expected),
@@ -4096,8 +4093,6 @@ fn unified_background_canvas_layers_borders_and_per_container_canvas_isolation()
         "starfield",
         "noise",
         "floating_chars",
-        "christmas_tree",
-        "christmas",
     ] {
         let mut cfg = Config::default();
         cfg.background.enabled = true;
@@ -4259,7 +4254,7 @@ fn unified_background_canvas_layers_borders_and_per_container_canvas_isolation()
         anim_comp
             .items
             .iter()
-            .any(|i| i.insert_text == "christmas_tree")
+            .any(|i| i.insert_text == "starfield")
     );
 }
 

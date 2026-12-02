@@ -139,10 +139,6 @@ pub fn layout_items_summary(cfg: &Config) -> Vec<(String, String)> {
             if visible { "Visible" } else { "Hidden" }.to_string(),
         ));
     }
-    items.push((
-        "Save egotop.lua".to_string(),
-        "Persist to ~/.config/egotop/".to_string(),
-    ));
     items
 }
 
@@ -369,12 +365,12 @@ pub fn render_customizer(
     }
 
     let hint = match state.tab {
-        CustomizerTab::Themes => "↑/↓ navigate • Enter apply • s save • Tab switch tab • Esc close",
+        CustomizerTab::Themes => "↑/↓ navigate • Enter apply • Tab switch tab • Esc close",
         CustomizerTab::Animations => {
             "↑/↓ navigate • p preview • Enter play • Tab switch tab • Esc close"
         }
         CustomizerTab::Layout => {
-            "↑/↓ navigate • Enter/Space toggle • s save egotop.lua • Esc close"
+            "↑/↓ navigate • Enter/Space toggle • Esc close"
         }
     };
     frame.render_widget(
@@ -475,7 +471,7 @@ pub fn render_help_overlay(frame: &mut Frame, screen: Rect, theme: &Theme) {
         kv(":reload", "Reload configs from ~/.config/egotop/"),
         kv(":quit / :q", "Quit and restore terminal"),
         Line::from(""),
-        kv("F2 / g", "Open visual customization panel"),
+        kv("←/→ / Shift+Wheel", "Scroll horizontally in focused panel"),
         kv(
             "r / p / v",
             "Refresh data / Pause animations / Cycle view mode",

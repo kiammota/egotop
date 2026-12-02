@@ -2301,25 +2301,25 @@ mod responsive_canvas_tests {
     #[test]
     fn explicit_canvas_script_types_resolve_without_cross_slot_leaks() {
         assert!(
-            crate::lua::list_scripts_for_slot(crate::animation::AnimSlotKind::Canvas)
+            crate::lua::list_scripts_for_slot(crate::animation::AnimSlotKind::Background)
                 .iter()
-                .any(|name| name == "delorean")
+                .any(|name| name == "matrix")
         );
         assert!(
             !crate::lua::list_scripts_for_slot(crate::animation::AnimSlotKind::Background)
                 .iter()
-                .any(|name| name == "delorean")
+                .any(|name| name == "crt_power_on")
         );
         assert!(
             crate::lua::validate_script_for_slot(
-                "delorean",
-                crate::animation::AnimSlotKind::Canvas
+                "matrix",
+                crate::animation::AnimSlotKind::Background
             )
             .is_ok()
         );
         assert!(
             crate::lua::validate_script_for_slot(
-                "delorean",
+                "crt_power_on",
                 crate::animation::AnimSlotKind::Background
             )
             .is_err()
@@ -2327,12 +2327,12 @@ mod responsive_canvas_tests {
     }
 
     #[test]
-    fn delorean_canvas_resizes_from_small_to_large_without_runtime_errors() {
+    fn canvas_scripts_resize_from_small_to_large_without_runtime_errors() {
         let theme = Theme::from_config(&crate::config::ThemeConfig::default());
         let mut scene = crate::lua::LuaCanvasInstance::from_script_name_named(
             "logo",
             "Test canvas",
-            "delorean",
+            "matrix",
             8,
             5,
             24,
@@ -2360,10 +2360,10 @@ mod responsive_canvas_tests {
         scene.render(&mut buffer, Rect::new(0, 0, 100, 40), &theme);
         assert!(buffer.content.iter().any(|cell| cell.symbol() != " "));
 
-        let mut tree = crate::lua::LuaCanvasInstance::from_script_name_named(
+        let mut stars = crate::lua::LuaCanvasInstance::from_script_name_named(
             "system",
-            "Tree canvas",
-            "christmas_tree",
+            "Starfield canvas",
+            "starfield",
             8,
             5,
             24,
@@ -2371,18 +2371,18 @@ mod responsive_canvas_tests {
             1.0,
             theme.clone(),
         );
-        tree.update(1.0 / 24.0, 1.0);
+        stars.update(1.0 / 24.0, 1.0);
         assert!(
-            tree.last_error().is_none(),
-            "small tree: {:?}",
-            tree.last_error()
+            stars.last_error().is_none(),
+            "small stars: {:?}",
+            stars.last_error()
         );
-        tree.resize(100, 40);
-        tree.update(1.0 / 24.0, 1.0);
+        stars.resize(100, 40);
+        stars.update(1.0 / 24.0, 1.0);
         assert!(
-            tree.last_error().is_none(),
-            "resized tree: {:?}",
-            tree.last_error()
+            stars.last_error().is_none(),
+            "resized stars: {:?}",
+            stars.last_error()
         );
     }
 }

@@ -7,15 +7,28 @@
 
 local M = {}
 
-local function trunc(s, max_len)
+local function text_w(ctx, s)
+    if not s then
+        return 0
+    end
+    if ctx and ctx.text_width then
+        return ctx.text_width(s)
+    end
+    return #s
+end
+
+local function text_win(ctx, s, max_len, scroll_x)
     if not s or max_len <= 0 then
         return ""
+    end
+    if ctx and ctx.text_window then
+        return ctx.text_window(s, max_len, scroll_x or 0)
     end
     if #s <= max_len then
         return s
     end
-    if max_len <= 3 then
-        return string.sub(s, 1, max_len)
+    if max_len <= 1 then
+        return "…"
     end
     return string.sub(s, 1, max_len - 1) .. "…"
 end
@@ -206,22 +219,39 @@ function M.render(canvas, ctx)
 
     local total = #rows
 
-    -- Rule 1 & 2: Redistribute horizontally into 2 columns when rows overflow height AND width allows;
-    -- stay vertical (1 column) when tall enough or when narrow.
-    local use_two_cols = (total > h) and (w >= 54)
+    -- Rule 1 & 2: Redistribute into 2 columns ONLY when rows overflow height AND both
+    -- columns can hold the full values without avoidable truncation; otherwise keep 1 full-width column.
+    local col_gap = (w >= 72) and 3 or 2
+    local compact_one = (w < 34)
+    local label_w = compact_one and 8 or 10
+    local sep = compact_one and ":" or "│"
+    local val_offset = compact_one and (label_w + 1) or (label_w + 2)
+
+    local max_val_w = 0
+    for i = 1, total do
+        local vw = text_w(ctx, rows[i].value)
+        if vw > max_val_w then
+            max_val_w = vw
+        end
+    end
+
+    local two_col_w = math.floor((w - col_gap) / 2)
+    local two_col_val_w = two_col_w - val_offset
+    local use_two_cols = (total > h) and (w >= 54) and (two_col_val_w >= max_val_w)
     local num_cols = use_two_cols and 2 or 1
     local visual_rows = use_two_cols and math.ceil(total / 2) or total
 
     -- Rule 3: Adapt spacing smoothly when tight, preserving legibility
-    local col_gap = (w >= 72) and 3 or 2
-    local col_w = use_two_cols and math.floor((w - col_gap) / 2) or w
-    local compact = (col_w < 34)
-    local label_w = compact and 8 or 10
-    local sep = compact and ":" or "│"
-    local val_offset = compact and (label_w + 1) or (label_w + 2)
+    local col_w = use_two_cols and two_col_w or w
     local val_w = math.max(4, col_w - val_offset)
 
-    -- Rule 4: Activate scroll ONLY when content truly cannot fit after horizontal reflow & compaction
+    -- Rule 4: Activate vertical/horizontal scroll ONLY when content truly cannot fit
+    local max_scroll_x = math.max(0, max_val_w - val_w)
+    if ctx.set_scroll_x_max then
+        ctx.set_scroll_x_max(max_scroll_x)
+    end
+    local scroll_x = math.min(ctx.scroll_x or 0, max_scroll_x)
+
     local needs_scroll = visual_rows > h
     local visible_h = needs_scroll and math.max(1, h - 1) or h
     local max_scroll = math.max(0, visual_rows - visible_h)
@@ -231,9 +261,9 @@ function M.render(canvas, ctx)
     local scroll = needs_scroll and math.min(ctx.scroll or 0, max_scroll) or 0
 
     local function draw_item(x0, y, row)
-        canvas:text(x0, y, trunc(row.label, label_w), pink)
+        canvas:text(x0, y, text_win(ctx, row.label, label_w, 0), pink)
         canvas:text(x0 + label_w, y, sep, "#6D4C6E")
-        canvas:text(x0 + val_offset, y, trunc(row.value, val_w), row.color)
+        canvas:text(x0 + val_offset, y, text_win(ctx, row.value, val_w, scroll_x), row.color)
     end
 
     for row_idx = 0, visible_h - 1 do
@@ -262,7 +292,7 @@ function M.render(canvas, ctx)
         local first_vis = scroll + 1
         local last_vis = math.min(visual_rows, scroll + visible_h)
         local hint = string.format("↑/↓ scroll (%d-%d/%d)", first_vis, last_vis, visual_rows)
-        canvas:text(0, h - 1, trunc(hint, w), "#A989AA")
+        canvas:text(0, h - 1, text_win(ctx, hint, w, 0), "#A989AA")
     end
 end
 

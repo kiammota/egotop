@@ -10,21 +10,21 @@ min_version = "0.1.0"
 
 [identity]
 algorithm = "sha256"
-hash = "c7eed65bde5c66a8f1cdc1d5fcf3ef054894ac4f961d96d0aadfa40f5789ced6"
+hash = "9557c63435f091908bbc6096ef9a84fd4339b8c5ff87c83c62fb6069485a3afd"
 
 [integrity]
 algorithm = "sha256"
-hash = "b73bc201e63ba62d034ba0d123049b17e22179ea02730aa781cb9db2bbfaa837"
+hash = "27d49fb44e50af23269453e0e2582f78d9561afb4e3146c40d1c5bbf0329e67f"
 
 [integrity.files]
 "animations/sakura_intro.lua" = "d367e48208cfb76a10c108ea3dc417c62f2650dd900c02a4e762433714f22907"
 "effects/sakura_landscape.lua" = "69a1d0fb4349ef980c953250c5e46891a25e102e7e91dfc376a73c846d2fb36b"
-"egotop.lua" = "8d45d03cff812540858af57fd3aff65dc890de0b887f10bcdac23d7d5fe231e1"
+"egotop.lua" = "62c54bdda77c2507723ce03b035e668746d3618ee1ddb7e98375f2e3bd67a406"
 "panels/arch_identity.lua" = "cd69f05913117d2ea2bbe8c397ecc7fc612c0b87d39c8556944545facc89e9f8"
-"panels/live_telemetry.lua" = "0658813155d26942a973738a2a27f571d47093936706ea8e60abae2183992b57"
-"panels/process_details.lua" = "fa42a0f93f98906c98c86f8f7c509c8a4944e2144c24eda42ba5d04489f2f37c"
-"panels/processes.lua" = "ae07597e76509ca771ac95ef2d44cce69c6f4a6de78f7b3eea02f382d9513d67"
-"panels/system_info.lua" = "da3df7867a7970137c3169e7adecedaa7432dbed0ec8b45780442c8bd2c2cb17"
+"panels/live_telemetry.lua" = "1c188080723ca0d6afe65a9bd40b214f8459695f8418f9d46c382ad09752061c"
+"panels/process_details.lua" = "e8e793fc734a0fc42a8e46eb112c0135671e1b3f9d7cf60b21028619f4761a79"
+"panels/processes.lua" = "a3ba22d3b94efb98e0284bb2948aaead995198dfa097e740ed05f8fbc0d764f7"
+"panels/system_info.lua" = "dbc4ba4cd1af017dd734b9d6551f26b5e5294e558caedf32a7d3b6fa5504cc60"
 "themes/sakura.lua" = "09be9dd6f71a784a25df40ff026fc92739edab1eea4c56e35592314e04ddef2c"
 
 [dependencies]

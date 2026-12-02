@@ -112,16 +112,6 @@ pub const BUILTIN_LUA_MODULES: &[(&str, &str, &str)] = &[
         include_str!("../../lua/effects/floating_chars.lua"),
     ),
     (
-        "effects.christmas_tree",
-        "effects/christmas_tree.lua",
-        include_str!("../../lua/effects/christmas_tree.lua"),
-    ),
-    (
-        "effects.delorean",
-        "effects/delorean.lua",
-        include_str!("../../lua/effects/delorean.lua"),
-    ),
-    (
         "effects.none",
         "effects/none.lua",
         include_str!("../../lua/effects/none.lua"),
@@ -142,11 +132,6 @@ pub const BUILTIN_LUA_MODULES: &[(&str, &str, &str)] = &[
         "animations.cyber_boot",
         "animations/cyber_boot.lua",
         include_str!("../../lua/animations/cyber_boot.lua"),
-    ),
-    (
-        "animations.christmas",
-        "animations/christmas.lua",
-        include_str!("../../lua/animations/christmas.lua"),
     ),
     (
         "animations.crt_power_on",
@@ -172,21 +157,6 @@ pub const BUILTIN_LUA_MODULES: &[(&str, &str, &str)] = &[
         "animations.slide",
         "animations/slide.lua",
         include_str!("../../lua/animations/slide.lua"),
-    ),
-    (
-        "animations.aurora_horizon",
-        "animations/aurora_horizon.lua",
-        include_str!("../../lua/animations/aurora_horizon.lua"),
-    ),
-    (
-        "animations.shape_morph",
-        "animations/shape_morph.lua",
-        include_str!("../../lua/animations/shape_morph.lua"),
-    ),
-    (
-        "animations.greeting_fire",
-        "animations/greeting_fire.lua",
-        include_str!("../../lua/animations/greeting_fire.lua"),
     ),
     (
         "animations.custom",
