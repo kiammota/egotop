@@ -336,7 +336,12 @@ function list_page.render(canvas, ctx)
     local searching = (ctx.capture == "text")
     local search_line
     if searching then
-        search_line = "/ " .. query .. "▌"
+        if st.editor and st.editor.render_value then
+            local before, cglyph, after = st.editor:render_value(ctx.time)
+            search_line = "/ " .. before .. cglyph .. after
+        else
+            search_line = "/ " .. query .. "▏"
+        end
     elseif query ~= "" then
         search_line = "/ " .. query .. "  (Esc clear)"
     else

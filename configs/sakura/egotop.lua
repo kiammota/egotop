@@ -25,6 +25,13 @@ egotop.config({
 
 egotop.theme({ theme = sakura_theme.setup })
 
+-- Customize text input cursor globally ("block" | "line" | "underline", blink = true | false)
+egotop.input_cursor({
+    style = "line",
+    blink = true,
+    blink_ms = 530,
+})
+
 -- Dedicated startup intro animation (runs once at launch for 2.4s, skippable with Esc/Enter/Space)
 egotop.intro({
     enabled = true,

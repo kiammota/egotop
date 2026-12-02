@@ -115,6 +115,62 @@ impl Default for FooterConfig {
     }
 }
 
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Default)]
+#[serde(rename_all = "lowercase")]
+pub enum InputCursorStyle {
+    #[default]
+    Block,
+    Line,
+    Underline,
+}
+
+impl InputCursorStyle {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Block => "block",
+            Self::Line => "line",
+            Self::Underline => "underline",
+        }
+    }
+
+    pub fn parse(raw: &str) -> Result<Self, String> {
+        match raw.trim().to_ascii_lowercase().as_str() {
+            "block" => Ok(Self::Block),
+            "line" | "bar" | "beam" => Ok(Self::Line),
+            "underline" | "under" => Ok(Self::Underline),
+            other => Err(format!(
+                "Invalid input cursor style '{other}'; expected 'block', 'line', or 'underline'"
+            )),
+        }
+    }
+
+    pub fn glyph(self) -> &'static str {
+        match self {
+            Self::Block => "█",
+            Self::Line => "▏",
+            Self::Underline => "▁",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(default)]
+pub struct InputCursorConfig {
+    pub style: InputCursorStyle,
+    pub blink: bool,
+    pub blink_interval_ms: u64,
+}
+
+impl Default for InputCursorConfig {
+    fn default() -> Self {
+        Self {
+            style: InputCursorStyle::Block,
+            blink: true,
+            blink_interval_ms: 530,
+        }
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(default)]
 pub struct Config {
@@ -122,6 +178,8 @@ pub struct Config {
     pub init: InitConfig,
     pub intro: IntroConfig,
     pub startup: StartupConfig,
+    #[serde(default)]
+    pub input_cursor: InputCursorConfig,
     pub theme: ThemeConfig,
     /// Default border configuration inherited by containers without a local override.
     pub border: ContainerBorderConfig,
@@ -154,6 +212,7 @@ impl Config {
             init: InitConfig::default(),
             intro: IntroConfig::default(),
             startup: StartupConfig::default(),
+            input_cursor: InputCursorConfig::default(),
             theme: ThemeConfig::default(),
             border: ContainerBorderConfig::default(),
             typography: TypographyConfig::default(),

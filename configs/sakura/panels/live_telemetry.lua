@@ -67,6 +67,20 @@ end
 local function sparkline(canvas, x0, y, w, values, color, max_val)
     local avail = w - x0
     if avail <= 2 or not values or #values == 0 then return end
+    if canvas.plot then
+        canvas:plot({
+            x = x0,
+            y = y,
+            w = avail,
+            h = 1,
+            values = values,
+            min = 0.0,
+            max = max_val,
+            mode = "braille_area",
+            gradient = { "#8AD8C4", color or "#F7A8C4", "#F8D090", "#FF6E8A" },
+        })
+        return
+    end
     local n = #values
     local start_i = math.max(1, n - avail + 1)
     local ceiling = max_val

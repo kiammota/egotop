@@ -45,6 +45,7 @@ impl SystemProvider for MockMacOsAppleSiliconProvider {
                 usage_percent: Some(usage),
                 per_core_percent: vec![usage; 12],
                 temp_celsius: None,
+                power_watts: None,
                 topology: CpuTopology {
                     architecture: CpuArchitecture::Arm64,
                     vendor: CpuVendor::Apple,
@@ -61,6 +62,9 @@ impl SystemProvider for MockMacOsAppleSiliconProvider {
                 total_bytes: Some(36 * 1024 * 1024 * 1024),
                 used_bytes: Some(18 * 1024 * 1024 * 1024),
                 available_bytes: Some(18 * 1024 * 1024 * 1024),
+                cached_bytes: None,
+                free_bytes: None,
+                buffers_bytes: None,
                 swap_total_bytes: Some(2 * 1024 * 1024 * 1024),
                 swap_used_bytes: Some(256 * 1024 * 1024),
                 compressed_bytes: Some(3 * 1024 * 1024 * 1024),
@@ -80,6 +84,7 @@ impl SystemProvider for MockMacOsAppleSiliconProvider {
                 busy_percent: None,
                 vram_used_bytes: None,
                 vram_total_bytes: None,
+                ..Default::default()
             }],
             sensors: SensorSnapshot {
                 cpu_temp: temp_status,
@@ -167,6 +172,7 @@ impl SystemProvider for MockIntelLinuxProvider {
                 usage_percent: Some(33.0),
                 per_core_percent: vec![33.0; 24],
                 temp_celsius: Some(54.5),
+                power_watts: None,
                 topology: CpuTopology {
                     architecture: CpuArchitecture::X86_64,
                     vendor: CpuVendor::Intel,
@@ -183,6 +189,9 @@ impl SystemProvider for MockIntelLinuxProvider {
                 total_bytes: Some(32 * 1024 * 1024 * 1024),
                 used_bytes: Some(12 * 1024 * 1024 * 1024),
                 available_bytes: Some(20 * 1024 * 1024 * 1024),
+                cached_bytes: None,
+                free_bytes: None,
+                buffers_bytes: None,
                 swap_total_bytes: Some(8 * 1024 * 1024 * 1024),
                 swap_used_bytes: Some(0),
                 compressed_bytes: None,

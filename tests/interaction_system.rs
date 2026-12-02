@@ -1439,3 +1439,118 @@ fn sakura_processes_page_stack_two_level_ppid_filter_selection_scroll_and_termin
         "filter 'rust' must survive 2-level navigation:\n{list_back}"
     );
 }
+
+// ── 13. Agnostic Canvas Primitives (braille_dot, plot, bar, box) & Custom Input Cursor ──
+
+#[test]
+fn agnostic_canvas_plot_bar_box_and_custom_input_cursor() {
+    let lua = Lua::new();
+    let buf = Arc::new(Mutex::new(CanvasBuffer::new_named("viz", "", 40, 12)));
+    let theme = Theme::from_config(&egotop::config::ThemeConfig::default());
+    lua.globals()
+        .set("canvas", LuaCanvasHandle::new(Arc::clone(&buf), theme))
+        .unwrap();
+
+    lua.load(
+        r##"
+        canvas:box({
+            x = 0, y = 0, w = 24, h = 6,
+            style = "rounded",
+            title = " Signal ",
+            right_title = " 2x4 ",
+            footer = " agnostic ",
+        })
+        canvas:plot({
+            x = 1, y = 1, w = 22, h = 3,
+            values = { 0, 25, 50, 80, 100, 60, 20, 40 },
+            min = 0, max = 100,
+            mode = "braille_mirror",
+            gradient = { "#8AD8C4", "#F8D090", "#FF6E8A" },
+        })
+        canvas:bar({
+            x = 1, y = 4, w = 16, ratio = 0.75,
+            filled_char = "■", empty_char = "─",
+            gradient = { "#8AD8C4", "#F7A8C4" },
+        })
+        canvas:braille_dot(60, 4, "#FFFFFF")
+        canvas:braille_dot(61, 5, "#FFFFFF")
+        "##,
+    )
+    .exec()
+    .unwrap();
+
+    let g = buf.lock().unwrap();
+    assert_eq!(g.get_cell(0, 0).map(|c| c.ch.as_str()), Some("╭"));
+    assert_eq!(g.get_cell(23, 5).map(|c| c.ch.as_str()), Some("╯"));
+    // Merged Braille dots at cell (30, 1) -> bits 0x01 (sub_x=0,sub_y=0) | 0x10 (sub_x=1,sub_y=1) = 0x11 -> U+2811
+    let merged = g.get_cell(30, 1).map(|c| c.ch.as_str());
+    assert_eq!(
+        merged,
+        Some("⠑"),
+        "two braille_dot calls must merge bitmasks"
+    );
+
+    // Customizable input cursor (block / line / underline + blink)
+    let egotop = lua.create_table().unwrap();
+    register_interaction_helpers(&lua, &egotop).unwrap();
+    lua.globals().set("egotop", egotop).unwrap();
+
+    lua.load(
+        r##"
+        local ed = egotop.line_editor({
+            value = "hello",
+            cursor = { style = "underline", blink = true, blink_ms = 500 },
+        })
+        assert(ed:cursor_style() == "underline")
+        assert(ed:cursor_blink() == true)
+        assert(ed:cursor_glyph(0.1) == "▁")
+        assert(ed:cursor_glyph(0.6) == " ")
+
+        ed:set_cursor({ style = "line", blink = false })
+        assert(ed:cursor_style() == "line")
+        assert(ed:cursor_blink() == false)
+        local before, glyph, after, vis = ed:render_value(0.6)
+        assert(before == "hello" and glyph == "▏" and after == "" and vis == true)
+
+        ed:set_cursor({ style = "block", blink = false })
+        assert(ed:cursor_glyph(0.0) == "█")
+        "##,
+    )
+    .exec()
+    .unwrap();
+}
+
+#[test]
+fn sakura_pagoda_landscape_and_upgraded_intro_render_cleanly() {
+    let theme = Theme::from_config(&egotop::config::ThemeConfig::default());
+    for (name, path) in [
+        (
+            "sakura_landscape",
+            "configs/sakura/effects/sakura_landscape.lua",
+        ),
+        ("sakura_intro", "configs/sakura/animations/sakura_intro.lua"),
+    ] {
+        let src = std::fs::read_to_string(path).unwrap_or_else(|e| panic!("read {path}: {e}"));
+        let mut inst = LuaCanvasInstance::from_module_source_named(
+            name,
+            name,
+            &src,
+            Some("configs/sakura/?.lua"),
+            80,
+            26,
+            24,
+            theme.clone(),
+        );
+        assert!(
+            inst.last_error().is_none(),
+            "{name} load error: {:?}",
+            inst.last_error()
+        );
+        inst.rerender_immediate();
+        assert!(
+            inst.last_error().is_none(),
+            "{name} render error: {:?}",
+            inst.last_error()
+        );
+    }
+}

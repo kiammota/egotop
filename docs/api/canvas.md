@@ -239,3 +239,10 @@ local showcase = egotop.container({
     },
 })
 ```
+
+## Domain-Agnostic Data & Frame Primitives
+
+- `canvas:braille_dot(sx, sy, fg?, bg?, z?)`: sets a single 2×4 Unicode Braille subpixel dot (`U+2800..U+28FF`), merging into existing Braille cells so curves and high-resolution plots compose cleanly.
+- `canvas:plot(opts)`: renders any numeric sequence `values` into `{ x, y, w, h }` using `mode = "braille_area" | "braille_line" | "braille_mirror" | "braille_top" | "blocks"` with optional `min`, `max`, `color`, `gradient`, `bg`, `z`.
+- `canvas:bar(opts)`: renders a segmented horizontal meter `{ x, y, w, ratio, filled_char?, empty_char?, color?, gradient?, empty_color?, bg?, z? }`.
+- `canvas:box(opts)`: renders a local sub-frame `{ x, y, w, h, style = "rounded"|"single"|"double"|"heavy", color?, bg?, title?, title_color?, right_title?, right_title_color?, footer?, footer_color?, z? }` strictly inside the container's own Canvas.

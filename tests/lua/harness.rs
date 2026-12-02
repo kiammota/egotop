@@ -111,6 +111,7 @@ impl ControlledProvider {
                     usage_percent: Some(42.5),
                     per_core_percent: vec![20.0, 40.0, 60.0, 80.0],
                     temp_celsius: Some(61.5),
+                    power_watts: None,
                     topology: CpuTopology {
                         architecture: CpuArchitecture::X86_64,
                         vendor: CpuVendor::Amd,
@@ -127,6 +128,9 @@ impl ControlledProvider {
                     total_bytes: Some(64 * 1024 * 1024 * 1024),
                     used_bytes: Some(24 * 1024 * 1024 * 1024),
                     available_bytes: Some(40 * 1024 * 1024 * 1024),
+                    cached_bytes: None,
+                    free_bytes: None,
+                    buffers_bytes: None,
                     swap_total_bytes: Some(8 * 1024 * 1024 * 1024),
                     swap_used_bytes: Some(512 * 1024 * 1024),
                     compressed_bytes: None,
@@ -155,6 +159,7 @@ impl ControlledProvider {
                     busy_percent: Some(38.0),
                     vram_used_bytes: Some(4 * 1024 * 1024 * 1024),
                     vram_total_bytes: Some(24 * 1024 * 1024 * 1024),
+                    ..Default::default()
                 }],
                 sensors: SensorSnapshot {
                     cpu_temp: MetricValue::Available(61.5),
@@ -242,6 +247,7 @@ impl ControlledProvider {
                     usage_percent: Some(19.0),
                     per_core_percent: vec![15.0; 12],
                     temp_celsius: None,
+                    power_watts: None,
                     topology: CpuTopology {
                         architecture: CpuArchitecture::Arm64,
                         vendor: CpuVendor::Apple,
@@ -258,6 +264,9 @@ impl ControlledProvider {
                     total_bytes: Some(36 * 1024 * 1024 * 1024),
                     used_bytes: Some(20 * 1024 * 1024 * 1024),
                     available_bytes: Some(16 * 1024 * 1024 * 1024),
+                    cached_bytes: None,
+                    free_bytes: None,
+                    buffers_bytes: None,
                     swap_total_bytes: Some(4 * 1024 * 1024 * 1024),
                     swap_used_bytes: Some(128 * 1024 * 1024),
                     compressed_bytes: Some(2 * 1024 * 1024 * 1024),
@@ -277,6 +286,7 @@ impl ControlledProvider {
                     busy_percent: None,
                     vram_used_bytes: None,
                     vram_total_bytes: None,
+                    ..Default::default()
                 }],
                 sensors: SensorSnapshot {
                     cpu_temp: temp_perm,

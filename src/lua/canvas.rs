@@ -104,6 +104,387 @@ impl CanvasBuffer {
 
     /// Immediately invalidates all clickable regions (e.g. after page push/pop/replace)
     /// so queued mouse events in the same input pass receive `region = nil` until next render.
+    /// Sets a single 2x4 Unicode Braille subpixel dot (`sx` in `0..width*2`, `sy` in `0..height*4`).
+    /// Merges the dot bit into any existing Braille character at that cell so curves and waveforms
+    /// compose cleanly without overwriting neighboring subpixels.
+    pub fn braille_dot(&mut self, sx: i32, sy: i32, fg: Option<Color>, bg: Option<Color>, z: f32) {
+        if sx < 0 || sy < 0 || self.width == 0 || self.height == 0 {
+            return;
+        }
+        let cx = sx / 2;
+        let cy = sy / 4;
+        if cx < 0 || cy < 0 || cx >= self.width as i32 || cy >= self.height as i32 {
+            return;
+        }
+        let sub_x = (sx % 2) as usize;
+        let sub_y = (sy % 4) as usize;
+        // Standard Unicode Braille dot bit layout:
+        // col 0: bits 0,1,2,6 (0x01, 0x02, 0x04, 0x40)
+        // col 1: bits 3,4,5,7 (0x08, 0x10, 0x20, 0x80)
+        const BITS: [[u8; 4]; 2] = [[0x01, 0x02, 0x04, 0x40], [0x08, 0x10, 0x20, 0x80]];
+        let bit = BITS[sub_x][sub_y];
+
+        let idx = (cy as usize) * (self.width as usize) + (cx as usize);
+        if z < self.zbuf[idx] {
+            return;
+        }
+        let existing_mask = self.cells[idx]
+            .as_ref()
+            .and_then(|c| c.ch.chars().next())
+            .and_then(|ch| {
+                let cp = ch as u32;
+                if (0x2800..=0x28FF).contains(&cp) {
+                    Some((cp - 0x2800) as u8)
+                } else {
+                    None
+                }
+            })
+            .unwrap_or(0);
+        let merged = char::from_u32(0x2800 + u32::from(existing_mask | bit)).unwrap_or('⠀');
+        let prev_bg = self.cells[idx].as_ref().and_then(|c| c.bg);
+        self.zbuf[idx] = z;
+        self.cells[idx] = Some(CanvasCell {
+            ch: merged.to_string(),
+            fg,
+            bg: bg.or(prev_bg),
+            intensity: 1.0,
+        });
+    }
+
+    /// Domain-agnostic numeric series plotter supporting 2x4 Braille waveforms
+    /// (`braille_area`, `braille_line`, `braille_mirror`, `braille_top`) and Unicode block bars (`blocks`).
+    #[allow(clippy::too_many_arguments)]
+    pub fn plot_series(
+        &mut self,
+        x: i32,
+        y: i32,
+        w: u16,
+        h: u16,
+        values: &[f64],
+        min_opt: Option<f64>,
+        max_opt: Option<f64>,
+        mode: &str,
+        colors: &[Color],
+        bg: Option<Color>,
+        z: f32,
+    ) {
+        if w == 0 || h == 0 || values.is_empty() {
+            return;
+        }
+        let mut lo = min_opt.unwrap_or(0.0);
+        let mut hi = max_opt.unwrap_or_else(|| {
+            values
+                .iter()
+                .copied()
+                .filter(|v| v.is_finite())
+                .fold(0.0_f64, f64::max)
+        });
+        if !lo.is_finite() {
+            lo = 0.0;
+        }
+        if !hi.is_finite() || hi <= lo {
+            hi = lo + 1.0;
+        }
+        let span = (hi - lo).max(1e-9);
+
+        let sample_color = |norm: f32| -> Option<Color> {
+            if colors.is_empty() {
+                return None;
+            }
+            if colors.len() == 1 {
+                return Some(colors[0]);
+            }
+            let t = norm.clamp(0.0, 1.0) * (colors.len() - 1) as f32;
+            let i0 = (t.floor() as usize).min(colors.len() - 1);
+            let i1 = (i0 + 1).min(colors.len() - 1);
+            let frac = t - i0 as f32;
+            Some(blend_color(colors[i0], colors[i1], frac))
+        };
+
+        if mode.eq_ignore_ascii_case("blocks") {
+            const BLOCKS: [&str; 8] = ["▁", "▂", "▃", "▄", "▅", "▆", "▇", "█"];
+            let cols = w as usize;
+            let rows = h as usize;
+            for col in 0..cols {
+                let v_idx = if cols == 1 {
+                    values.len() - 1
+                } else {
+                    (col * (values.len() - 1)) / (cols - 1)
+                };
+                let raw = values[v_idx];
+                if !raw.is_finite() {
+                    continue;
+                }
+                let norm = ((raw - lo) / span).clamp(0.0, 1.0);
+                let total_eighths = (norm * (rows as f64) * 8.0).round() as usize;
+                for row in 0..rows {
+                    let from_bottom = rows - 1 - row;
+                    let cell_eighths = total_eighths.saturating_sub(from_bottom * 8).min(8);
+                    if cell_eighths > 0 {
+                        let ch = BLOCKS[cell_eighths - 1];
+                        let h_norm = ((from_bottom as f32 + 0.5) / rows as f32).clamp(0.0, 1.0);
+                        self.put_z(
+                            x + col as i32,
+                            y + row as i32,
+                            z,
+                            ch,
+                            sample_color(h_norm),
+                            bg,
+                            1.0,
+                        );
+                    }
+                }
+            }
+            return;
+        }
+
+        let sub_w = (w as usize) * 2;
+        let sub_h = (h as usize) * 4;
+        let base_sx = x * 2;
+        let base_sy = y * 4;
+        let is_mirror = mode.eq_ignore_ascii_case("braille_mirror");
+        let is_top = mode.eq_ignore_ascii_case("braille_top");
+        let is_line = mode.eq_ignore_ascii_case("braille_line");
+
+        let mut prev_py: Option<i32> = None;
+        for sx in 0..sub_w {
+            let v_idx = if sub_w <= 1 {
+                values.len() - 1
+            } else {
+                (sx * (values.len() - 1)) / (sub_w - 1)
+            };
+            let raw = values[v_idx];
+            if !raw.is_finite() {
+                prev_py = None;
+                continue;
+            }
+            let norm = ((raw - lo) / span).clamp(0.0, 1.0);
+            let px = base_sx + sx as i32;
+
+            if is_mirror {
+                let mid = (sub_h as f64 - 1.0) * 0.5;
+                let half_extent = (norm * (sub_h as f64) * 0.5).round() as i32;
+                let mid_i = mid.round() as i32;
+                let y_lo = (mid_i - half_extent).max(0);
+                let y_hi = (mid_i + half_extent).min(sub_h as i32 - 1);
+                for sy in y_lo..=y_hi {
+                    let dist =
+                        ((sy - mid_i).abs() as f32 / (sub_h as f32 * 0.5).max(1.0)).clamp(0.0, 1.0);
+                    self.braille_dot(
+                        px,
+                        base_sy + sy,
+                        sample_color(dist.max(norm as f32 * 0.6)),
+                        bg,
+                        z,
+                    );
+                }
+            } else if is_top {
+                let fill_h = (norm * (sub_h as f64 - 1.0)).round() as i32;
+                for sy in 0..=fill_h.min(sub_h as i32 - 1) {
+                    let v_norm =
+                        (sy as f32 / (sub_h.saturating_sub(1).max(1)) as f32).clamp(0.0, 1.0);
+                    self.braille_dot(px, base_sy + sy, sample_color(v_norm), bg, z);
+                }
+            } else if is_line {
+                let py = (sub_h as i32 - 1) - (norm * (sub_h as f64 - 1.0)).round() as i32;
+                let col = sample_color(norm as f32);
+                if let Some(prev) = prev_py {
+                    let (a, b) = if prev <= py { (prev, py) } else { (py, prev) };
+                    for sy in a..=b {
+                        self.braille_dot(px, base_sy + sy, col, bg, z);
+                    }
+                } else {
+                    self.braille_dot(px, base_sy + py, col, bg, z);
+                }
+                prev_py = Some(py);
+            } else {
+                // Default: braille_area (grows upward from bottom)
+                let top_sy = (sub_h as i32 - 1) - (norm * (sub_h as f64 - 1.0)).round() as i32;
+                for sy in top_sy..(sub_h as i32) {
+                    let h_norm = 1.0 - (sy as f32 / (sub_h.saturating_sub(1).max(1)) as f32);
+                    self.braille_dot(
+                        px,
+                        base_sy + sy,
+                        sample_color(h_norm.clamp(0.0, 1.0)),
+                        bg,
+                        z,
+                    );
+                }
+            }
+        }
+    }
+
+    /// Domain-agnostic segmented horizontal meter / progress bar.
+    #[allow(clippy::too_many_arguments)]
+    pub fn draw_bar(
+        &mut self,
+        x: i32,
+        y: i32,
+        w: u16,
+        ratio: f64,
+        filled_ch: &str,
+        empty_ch: &str,
+        colors: &[Color],
+        empty_color: Option<Color>,
+        bg: Option<Color>,
+        z: f32,
+    ) {
+        if w == 0 {
+            return;
+        }
+        let r = if ratio.is_finite() {
+            ratio.clamp(0.0, 1.0)
+        } else {
+            0.0
+        };
+        let filled = ((w as f64) * r).round() as usize;
+        for i in 0..(w as usize) {
+            let t = if w <= 1 {
+                0.0
+            } else {
+                i as f32 / (w - 1) as f32
+            };
+            if i < filled {
+                let col = if colors.is_empty() {
+                    None
+                } else if colors.len() == 1 {
+                    Some(colors[0])
+                } else {
+                    let scaled = t * (colors.len() - 1) as f32;
+                    let i0 = (scaled.floor() as usize).min(colors.len() - 1);
+                    let i1 = (i0 + 1).min(colors.len() - 1);
+                    Some(blend_color(colors[i0], colors[i1], scaled - i0 as f32))
+                };
+                self.put_z(x + i as i32, y, z, filled_ch, col, bg, 1.0);
+            } else {
+                self.put_z(x + i as i32, y, z, empty_ch, empty_color, bg, 1.0);
+            }
+        }
+    }
+
+    /// Domain-agnostic local sub-frame box with optional embedded top-left, top-right, and bottom labels.
+    #[allow(clippy::too_many_arguments)]
+    pub fn draw_box(
+        &mut self,
+        x: i32,
+        y: i32,
+        w: u16,
+        h: u16,
+        style: &str,
+        color: Option<Color>,
+        bg: Option<Color>,
+        title: Option<&str>,
+        title_color: Option<Color>,
+        right_title: Option<&str>,
+        right_title_color: Option<Color>,
+        footer: Option<&str>,
+        footer_color: Option<Color>,
+        z: f32,
+    ) {
+        if w < 2 || h < 2 {
+            return;
+        }
+        let (tl, tr, bl, br, hz, vt) = match style {
+            "single" => ("┌", "┐", "└", "┘", "─", "│"),
+            "double" => ("╔", "╗", "╚", "╝", "═", "║"),
+            "heavy" => ("┏", "┓", "┗", "┛", "━", "┃"),
+            _ => ("╭", "╮", "╰", "╯", "─", "│"),
+        };
+        if let Some(fill_bg) = bg {
+            for ry in (y + 1)..(y + h as i32 - 1) {
+                for rx in (x + 1)..(x + w as i32 - 1) {
+                    self.put_z(rx, ry, z, " ", None, Some(fill_bg), 1.0);
+                }
+            }
+        }
+        let x2 = x + w as i32 - 1;
+        let y2 = y + h as i32 - 1;
+        self.put_z(x, y, z, tl, color, bg, 1.0);
+        self.put_z(x2, y, z, tr, color, bg, 1.0);
+        self.put_z(x, y2, z, bl, color, bg, 1.0);
+        self.put_z(x2, y2, z, br, color, bg, 1.0);
+        for rx in (x + 1)..x2 {
+            self.put_z(rx, y, z, hz, color, bg, 1.0);
+            self.put_z(rx, y2, z, hz, color, bg, 1.0);
+        }
+        for ry in (y + 1)..y2 {
+            self.put_z(x, ry, z, vt, color, bg, 1.0);
+            self.put_z(x2, ry, z, vt, color, bg, 1.0);
+        }
+        if let Some(t) = title
+            && !t.is_empty()
+            && w > 4
+        {
+            let max_w = (w as usize).saturating_sub(4);
+            let mut cur_x = x + 2;
+            let mut used = 0usize;
+            for ch in t.chars() {
+                let cw = UnicodeWidthChar::width(ch).unwrap_or(0);
+                if used + cw > max_w {
+                    break;
+                }
+                self.put_z(
+                    cur_x,
+                    y,
+                    z + 0.001,
+                    &ch.to_string(),
+                    title_color.or(color),
+                    bg,
+                    1.0,
+                );
+                cur_x += cw as i32;
+                used += cw;
+            }
+        }
+        if let Some(rt) = right_title
+            && !rt.is_empty()
+            && w > 4
+        {
+            let rtw = UnicodeWidthStr::width(rt);
+            if rtw + 4 <= w as usize {
+                let mut cur_x = x2 - 1 - rtw as i32;
+                for ch in rt.chars() {
+                    let cw = UnicodeWidthChar::width(ch).unwrap_or(0);
+                    self.put_z(
+                        cur_x,
+                        y,
+                        z + 0.001,
+                        &ch.to_string(),
+                        right_title_color.or(color),
+                        bg,
+                        1.0,
+                    );
+                    cur_x += cw as i32;
+                }
+            }
+        }
+        if let Some(ft) = footer
+            && !ft.is_empty()
+            && w > 4
+        {
+            let max_w = (w as usize).saturating_sub(4);
+            let mut cur_x = x + 2;
+            let mut used = 0usize;
+            for ch in ft.chars() {
+                let cw = UnicodeWidthChar::width(ch).unwrap_or(0);
+                if used + cw > max_w {
+                    break;
+                }
+                self.put_z(
+                    cur_x,
+                    y2,
+                    z + 0.001,
+                    &ch.to_string(),
+                    footer_color.or(color),
+                    bg,
+                    1.0,
+                );
+                cur_x += cw as i32;
+                used += cw;
+            }
+        }
+    }
+
     pub fn clear_regions(&mut self) {
         self.regions.clear();
     }
@@ -1414,6 +1795,215 @@ impl UserData for LuaCanvasHandle {
             render_wave_band(&mut buf, &spec);
             Ok(())
         });
+        methods.add_method(
+            "braille_dot",
+            |_, this, (sx, sy, fg, bg, z): (i32, i32, Option<Value>, Option<Value>, Option<f32>)| {
+                let fg_c = fg
+                    .as_ref()
+                    .and_then(|v| parse_lua_color(v, true))
+                    .or(Some(this.theme.text));
+                let bg_c = bg.as_ref().and_then(|v| parse_lua_color(v, false));
+                this.buffer
+                    .lock()
+                    .unwrap()
+                    .braille_dot(sx, sy, fg_c, bg_c, z.unwrap_or(0.0));
+                Ok(())
+            },
+        );
+
+        methods.add_method("plot", |_, this, opts: Table| {
+            crate::lua::api::validate_allowed_keys(
+                "canvas:plot()",
+                &opts,
+                &[
+                    "x", "y", "w", "h", "values", "min", "max", "mode", "color", "gradient", "bg",
+                    "z",
+                ],
+            )?;
+            let x: i32 = opts.get::<Option<i32>>("x")?.unwrap_or(0);
+            let y: i32 = opts.get::<Option<i32>>("y")?.unwrap_or(0);
+            let w: u16 = opts.get::<Option<u16>>("w")?.unwrap_or(0);
+            let h: u16 = opts.get::<Option<u16>>("h")?.unwrap_or(1);
+            let min_opt = opts.get::<Option<f64>>("min")?;
+            let max_opt = opts.get::<Option<f64>>("max")?;
+            let mode: String = opts
+                .get::<Option<String>>("mode")?
+                .unwrap_or_else(|| "braille_area".into());
+            let z: f32 = opts.get::<Option<f32>>("z")?.unwrap_or(0.0);
+            let bg_c = opts
+                .get::<Option<Value>>("bg")?
+                .as_ref()
+                .and_then(|v| parse_lua_color(v, false));
+
+            let mut values = Vec::new();
+            if let Ok(vtbl) = opts.get::<Table>("values") {
+                for v in vtbl.sequence_values::<Value>() {
+                    match v? {
+                        Value::Number(n) => values.push(n),
+                        Value::Integer(i) => values.push(i as f64),
+                        _ => values.push(f64::NAN),
+                    }
+                }
+            }
+
+            let mut colors = Vec::new();
+            if let Ok(gtbl) = opts.get::<Table>("gradient") {
+                for cv in gtbl.sequence_values::<Value>() {
+                    if let Some(c) = parse_lua_color(&cv?, true) {
+                        colors.push(c);
+                    }
+                }
+            }
+            if colors.is_empty() {
+                let single = opts
+                    .get::<Option<Value>>("color")?
+                    .as_ref()
+                    .and_then(|v| parse_lua_color(v, true))
+                    .unwrap_or(this.theme.primary);
+                colors.push(single);
+            }
+
+            this.buffer.lock().unwrap().plot_series(
+                x, y, w, h, &values, min_opt, max_opt, &mode, &colors, bg_c, z,
+            );
+            Ok(())
+        });
+
+        methods.add_method("bar", |_, this, opts: Table| {
+            crate::lua::api::validate_allowed_keys(
+                "canvas:bar()",
+                &opts,
+                &[
+                    "x",
+                    "y",
+                    "w",
+                    "ratio",
+                    "filled_char",
+                    "empty_char",
+                    "color",
+                    "gradient",
+                    "empty_color",
+                    "bg",
+                    "z",
+                ],
+            )?;
+            let x: i32 = opts.get::<Option<i32>>("x")?.unwrap_or(0);
+            let y: i32 = opts.get::<Option<i32>>("y")?.unwrap_or(0);
+            let w: u16 = opts.get::<Option<u16>>("w")?.unwrap_or(0);
+            let ratio: f64 = opts.get::<Option<f64>>("ratio")?.unwrap_or(0.0);
+            let filled_ch: String = opts
+                .get::<Option<String>>("filled_char")?
+                .unwrap_or_else(|| "■".into());
+            let empty_ch: String = opts
+                .get::<Option<String>>("empty_char")?
+                .unwrap_or_else(|| "─".into());
+            let z: f32 = opts.get::<Option<f32>>("z")?.unwrap_or(0.0);
+            let bg_c = opts
+                .get::<Option<Value>>("bg")?
+                .as_ref()
+                .and_then(|v| parse_lua_color(v, false));
+            let empty_c = opts
+                .get::<Option<Value>>("empty_color")?
+                .as_ref()
+                .and_then(|v| parse_lua_color(v, true))
+                .or(Some(this.theme.muted));
+
+            let mut colors = Vec::new();
+            if let Ok(gtbl) = opts.get::<Table>("gradient") {
+                for cv in gtbl.sequence_values::<Value>() {
+                    if let Some(c) = parse_lua_color(&cv?, true) {
+                        colors.push(c);
+                    }
+                }
+            }
+            if colors.is_empty() {
+                let single = opts
+                    .get::<Option<Value>>("color")?
+                    .as_ref()
+                    .and_then(|v| parse_lua_color(v, true))
+                    .unwrap_or(this.theme.primary);
+                colors.push(single);
+            }
+
+            this.buffer.lock().unwrap().draw_bar(
+                x, y, w, ratio, &filled_ch, &empty_ch, &colors, empty_c, bg_c, z,
+            );
+            Ok(())
+        });
+
+        methods.add_method("box", |_, this, opts: Table| {
+            crate::lua::api::validate_allowed_keys(
+                "canvas:box()",
+                &opts,
+                &[
+                    "x",
+                    "y",
+                    "w",
+                    "h",
+                    "style",
+                    "color",
+                    "bg",
+                    "title",
+                    "title_color",
+                    "right_title",
+                    "right_title_color",
+                    "footer",
+                    "footer_color",
+                    "z",
+                ],
+            )?;
+            let x: i32 = opts.get::<Option<i32>>("x")?.unwrap_or(0);
+            let y: i32 = opts.get::<Option<i32>>("y")?.unwrap_or(0);
+            let w: u16 = opts.get::<Option<u16>>("w")?.unwrap_or(0);
+            let h: u16 = opts.get::<Option<u16>>("h")?.unwrap_or(0);
+            let style: String = opts
+                .get::<Option<String>>("style")?
+                .unwrap_or_else(|| "rounded".into());
+            let color = opts
+                .get::<Option<Value>>("color")?
+                .as_ref()
+                .and_then(|v| parse_lua_color(v, true))
+                .or(Some(this.theme.border));
+            let bg = opts
+                .get::<Option<Value>>("bg")?
+                .as_ref()
+                .and_then(|v| parse_lua_color(v, false));
+            let title: Option<String> = opts.get::<Option<String>>("title")?;
+            let title_color = opts
+                .get::<Option<Value>>("title_color")?
+                .as_ref()
+                .and_then(|v| parse_lua_color(v, true));
+            let right_title: Option<String> = opts.get::<Option<String>>("right_title")?;
+            let right_title_color = opts
+                .get::<Option<Value>>("right_title_color")?
+                .as_ref()
+                .and_then(|v| parse_lua_color(v, true));
+            let footer: Option<String> = opts.get::<Option<String>>("footer")?;
+            let footer_color = opts
+                .get::<Option<Value>>("footer_color")?
+                .as_ref()
+                .and_then(|v| parse_lua_color(v, true));
+            let z: f32 = opts.get::<Option<f32>>("z")?.unwrap_or(0.0);
+
+            this.buffer.lock().unwrap().draw_box(
+                x,
+                y,
+                w,
+                h,
+                &style,
+                color,
+                bg,
+                title.as_deref(),
+                title_color,
+                right_title.as_deref(),
+                right_title_color,
+                footer.as_deref(),
+                footer_color,
+                z,
+            );
+            Ok(())
+        });
+
         methods.add_method("region", |_, this, opts: Table| {
             crate::lua::api::validate_allowed_keys(
                 "canvas:region()",

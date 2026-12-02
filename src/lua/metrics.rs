@@ -74,6 +74,7 @@ pub fn snapshot_to_lua(lua: &Lua, snap: &SystemSnapshot) -> mlua::Result<Table> 
     cpu.set("freq_ghz", snap.hardware.cpu.freq_ghz)?;
     cpu.set("usage", snap.hardware.cpu.usage_percent)?;
     cpu.set("temp", snap.hardware.cpu.temp_celsius)?;
+    cpu.set("power_watts", snap.hardware.cpu.power_watts)?;
     let per_core = lua.create_table()?;
     for (i, v) in snap.hardware.cpu.per_core_percent.iter().enumerate() {
         per_core.set(i + 1, *v)?;
@@ -109,6 +110,18 @@ pub fn snapshot_to_lua(lua: &Lua, snap: &SystemSnapshot) -> mlua::Result<Table> 
     mem.set("total", snap.hardware.memory.total_bytes)?;
     mem.set("used", snap.hardware.memory.used_bytes)?;
     mem.set("available", snap.hardware.memory.available_bytes)?;
+    if let Some(a) = snap.hardware.memory.available_bytes {
+        mem.set("available_human", format_bytes(a))?;
+    }
+    mem.set("cached", snap.hardware.memory.cached_bytes)?;
+    if let Some(c) = snap.hardware.memory.cached_bytes {
+        mem.set("cached_human", format_bytes(c))?;
+    }
+    mem.set("free", snap.hardware.memory.free_bytes)?;
+    if let Some(f) = snap.hardware.memory.free_bytes {
+        mem.set("free_human", format_bytes(f))?;
+    }
+    mem.set("buffers", snap.hardware.memory.buffers_bytes)?;
     mem.set("usage", snap.hardware.memory.usage_percent())?;
     mem.set("swap_total", snap.hardware.memory.swap_total_bytes)?;
     mem.set("swap_used", snap.hardware.memory.swap_used_bytes)?;
@@ -153,6 +166,11 @@ pub fn snapshot_to_lua(lua: &Lua, snap: &SystemSnapshot) -> mlua::Result<Table> 
         t.set("busy", g.busy_percent)?;
         t.set("vram_used", g.vram_used_bytes)?;
         t.set("vram_total", g.vram_total_bytes)?;
+        t.set("temp", g.temp_celsius)?;
+        t.set("power_watts", g.power_watts)?;
+        t.set("clock_mhz", g.clock_mhz)?;
+        t.set("vram_clock_mhz", g.vram_clock_mhz)?;
+        t.set("pstate", g.pstate.clone())?;
         gpus.set(i + 1, t)?;
     }
     root.set("gpus", gpus)?;

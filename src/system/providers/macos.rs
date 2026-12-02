@@ -236,6 +236,7 @@ impl SystemProvider for MacOsProvider {
             usage_percent,
             per_core_percent,
             temp_celsius: None,
+            power_watts: None,
             topology: self.static_topology.clone(),
             usage_status: MetricValue::from_option(
                 usage_percent,
@@ -685,6 +686,7 @@ fn detect_macos_gpus(cpu_model: Option<&str>, topo: &CpuTopology) -> Vec<GpuInfo
             busy_percent: None,
             vram_used_bytes: None,
             vram_total_bytes: None,
+            ..Default::default()
         }];
     }
     Vec::new()

@@ -107,6 +107,37 @@ pub fn register_egotop_api(lua: &Lua, state: Arc<Mutex<LuaConfigBundle>>) -> mlu
     {
         let st = Arc::clone(&state);
         egotop.set(
+            "input_cursor",
+            lua.create_function({
+                let st = Arc::clone(&state);
+                move |_, tbl: Table| {
+                    validate_allowed_keys(
+                        "egotop.input_cursor()",
+                        &tbl,
+                        &["style", "blink", "blink_ms", "blink_interval_ms"],
+                    )?;
+                    let mut bundle = st.lock().unwrap();
+                    let mut cur = bundle.config.input_cursor;
+                    if let Ok(Some(style_str)) = tbl.get::<Option<String>>("style") {
+                        cur.style = crate::config::schema::InputCursorStyle::parse(&style_str)
+                            .map_err(mlua::Error::runtime)?;
+                    }
+                    if let Ok(Some(bl)) = tbl.get::<Option<bool>>("blink") {
+                        cur.blink = bl;
+                    }
+                    if let Ok(Some(ms)) = tbl
+                        .get::<Option<u64>>("blink_ms")
+                        .or_else(|_| tbl.get::<Option<u64>>("blink_interval_ms"))
+                    {
+                        cur.blink_interval_ms = ms.clamp(120, 5000);
+                    }
+                    bundle.config.input_cursor = cur;
+                    crate::lua::editor::set_default_input_cursor(cur);
+                    Ok(())
+                }
+            })?,
+        )?;
+        egotop.set(
             "intro",
             lua.create_function(move |_, tbl: Table| {
                 let mut bundle = st.lock().unwrap();

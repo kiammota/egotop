@@ -50,6 +50,7 @@ pub struct CpuSnapshot {
     pub usage_percent: Option<f32>,
     pub per_core_percent: Vec<f32>,
     pub temp_celsius: Option<f32>,
+    pub power_watts: Option<f32>,
     pub topology: CpuTopology,
     pub usage_status: MetricValue<f32>,
     pub temp_status: MetricValue<f32>,
@@ -61,6 +62,9 @@ pub struct MemorySnapshot {
     pub total_bytes: Option<u64>,
     pub used_bytes: Option<u64>,
     pub available_bytes: Option<u64>,
+    pub cached_bytes: Option<u64>,
+    pub free_bytes: Option<u64>,
+    pub buffers_bytes: Option<u64>,
     pub swap_total_bytes: Option<u64>,
     pub swap_used_bytes: Option<u64>,
     pub compressed_bytes: Option<u64>,
@@ -98,7 +102,7 @@ impl DiskInfo {
     }
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Default)]
 pub struct GpuInfo {
     pub name: Option<String>,
     pub driver: Option<String>,
@@ -106,6 +110,11 @@ pub struct GpuInfo {
     pub busy_percent: Option<f32>,
     pub vram_used_bytes: Option<u64>,
     pub vram_total_bytes: Option<u64>,
+    pub temp_celsius: Option<f32>,
+    pub power_watts: Option<f32>,
+    pub clock_mhz: Option<u32>,
+    pub vram_clock_mhz: Option<u32>,
+    pub pstate: Option<String>,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -219,6 +228,9 @@ mod linux_impl {
             total_bytes: Some(total),
             used_bytes: Some(used),
             available_bytes: Some(available),
+            cached_bytes: Some(mem.cached),
+            free_bytes: Some(mem.mem_free),
+            buffers_bytes: Some(mem.buffers),
             swap_total_bytes: (mem.swap_total > 0).then_some(mem.swap_total),
             swap_used_bytes: (mem.swap_total > 0).then_some(swap_used),
             compressed_bytes: None,
@@ -435,6 +447,7 @@ mod linux_impl {
                     .map(|s| s.trim() == "0"),
             };
 
+            let (temp_celsius, power_watts) = read_gpu_hwmon(&dev);
             gpus.push(GpuInfo {
                 name,
                 driver,
@@ -442,6 +455,11 @@ mod linux_impl {
                 busy_percent,
                 vram_used_bytes,
                 vram_total_bytes,
+                temp_celsius,
+                power_watts,
+                clock_mhz: None,
+                vram_clock_mhz: None,
+                pstate: None,
             });
         }
 
@@ -505,3 +523,29 @@ mod linux_impl {
 }
 #[cfg(target_os = "linux")]
 pub use linux_impl::*;
+
+#[cfg(target_os = "linux")]
+fn read_gpu_hwmon(dev: &Path) -> (Option<f32>, Option<f32>) {
+    let hwmon_dir = dev.join("hwmon");
+    let Ok(entries) = fs::read_dir(hwmon_dir) else {
+        return (None, None);
+    };
+    for entry in entries.flatten() {
+        let p = entry.path();
+        let temp = fs::read_to_string(p.join("temp1_input"))
+            .ok()
+            .and_then(|s| s.trim().parse::<f32>().ok())
+            .filter(|&v| v > 0.0 && v < 150_000.0)
+            .map(|v| v / 1000.0);
+        let power = fs::read_to_string(p.join("power1_average"))
+            .or_else(|_| fs::read_to_string(p.join("power1_input")))
+            .ok()
+            .and_then(|s| s.trim().parse::<f32>().ok())
+            .filter(|&v| v > 0.0)
+            .map(|v| v / 1_000_000.0);
+        if temp.is_some() || power.is_some() {
+            return (temp, power);
+        }
+    }
+    (None, None)
+}

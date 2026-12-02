@@ -2,11 +2,12 @@
 //! reload-persistent editor state store, and per-invocation Lua sandbox limits.
 
 use crate::command::completion::fuzzy_score;
+use crate::config::schema::{InputCursorConfig, InputCursorStyle};
 use crate::lua::api::validate_allowed_keys;
 use mlua::{Function, HookTriggers, Lua, RegistryKey, Table, UserData, UserDataMethods, Value};
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::{Arc, Mutex, OnceLock, RwLock};
 use std::time::{Duration, Instant};
 use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
 
@@ -52,6 +53,23 @@ where
     let res = f();
     lua.remove_hook();
     res
+}
+
+static DEFAULT_INPUT_CURSOR: OnceLock<RwLock<InputCursorConfig>> = OnceLock::new();
+
+pub fn set_default_input_cursor(cfg: InputCursorConfig) {
+    let lock = DEFAULT_INPUT_CURSOR.get_or_init(|| RwLock::new(InputCursorConfig::default()));
+    if let Ok(mut g) = lock.write() {
+        *g = cfg;
+    }
+}
+
+pub fn default_input_cursor() -> InputCursorConfig {
+    DEFAULT_INPUT_CURSOR
+        .get_or_init(|| RwLock::new(InputCursorConfig::default()))
+        .read()
+        .map(|g| *g)
+        .unwrap_or_default()
 }
 
 // ── Reload-Persistent Editor State Store ───────────────────────────────────────
@@ -147,6 +165,9 @@ struct LineEditorInner {
     cursor: usize,
     placeholder: String,
     max_len: usize,
+    cursor_style: InputCursorStyle,
+    cursor_blink: bool,
+    cursor_blink_ms: u64,
     on_change: Option<RegistryKey>,
     on_submit: Option<RegistryKey>,
     on_cancel: Option<RegistryKey>,
@@ -255,6 +276,10 @@ impl LuaLineEditor {
         let mut on_change = None;
         let mut on_submit = None;
         let mut on_cancel = None;
+        let def_cur = default_input_cursor();
+        let mut cursor_style = def_cur.style;
+        let mut cursor_blink = def_cur.blink;
+        let mut cursor_blink_ms = def_cur.blink_interval_ms;
 
         if let Some(tbl) = opts {
             validate_allowed_keys(
@@ -268,8 +293,40 @@ impl LuaLineEditor {
                     "on_change",
                     "on_submit",
                     "on_cancel",
+                    "cursor_style",
+                    "cursor_blink",
+                    "cursor_blink_ms",
+                    "cursor",
                 ],
             )?;
+            if let Ok(Some(st)) = tbl.get::<Option<String>>("cursor_style") {
+                cursor_style = InputCursorStyle::parse(&st).map_err(mlua::Error::runtime)?;
+            }
+            if let Ok(Some(b)) = tbl.get::<Option<bool>>("cursor_blink") {
+                cursor_blink = b;
+            }
+            if let Ok(Some(ms)) = tbl.get::<Option<u64>>("cursor_blink_ms") {
+                cursor_blink_ms = ms.clamp(120, 5000);
+            }
+            if let Ok(ct) = tbl.get::<Table>("cursor") {
+                validate_allowed_keys(
+                    "egotop.line_editor().cursor",
+                    &ct,
+                    &["style", "blink", "blink_ms", "blink_interval_ms"],
+                )?;
+                if let Ok(Some(st)) = ct.get::<Option<String>>("style") {
+                    cursor_style = InputCursorStyle::parse(&st).map_err(mlua::Error::runtime)?;
+                }
+                if let Ok(Some(b)) = ct.get::<Option<bool>>("blink") {
+                    cursor_blink = b;
+                }
+                if let Ok(Some(ms)) = ct
+                    .get::<Option<u64>>("blink_ms")
+                    .or_else(|_| ct.get::<Option<u64>>("blink_interval_ms"))
+                {
+                    cursor_blink_ms = ms.clamp(120, 5000);
+                }
+            }
 
             if let Ok(Some(id)) = tbl.get::<Option<String>>("id")
                 && !id.is_empty()
@@ -328,6 +385,9 @@ impl LuaLineEditor {
                 cursor,
                 placeholder,
                 max_len,
+                cursor_style,
+                cursor_blink,
+                cursor_blink_ms,
                 on_change,
                 on_submit,
                 on_cancel,
@@ -360,6 +420,86 @@ impl UserData for LuaLineEditor {
                 .lock()
                 .map_err(|e| mlua::Error::runtime(e.to_string()))?;
             Ok(inner.cursor)
+        });
+
+        methods.add_method("cursor_style", |_, this, ()| {
+            Ok(this.inner.lock().unwrap().cursor_style.as_str().to_string())
+        });
+
+        methods.add_method("cursor_blink", |_, this, ()| {
+            Ok(this.inner.lock().unwrap().cursor_blink)
+        });
+
+        methods.add_method("cursor_blink_ms", |_, this, ()| {
+            Ok(this.inner.lock().unwrap().cursor_blink_ms)
+        });
+
+        methods.add_method("set_cursor", |_, this, opts: Table| {
+            validate_allowed_keys(
+                "line_editor:set_cursor()",
+                &opts,
+                &["style", "blink", "blink_ms", "blink_interval_ms"],
+            )?;
+            let mut inner = this.inner.lock().unwrap();
+            if let Ok(Some(st)) = opts.get::<Option<String>>("style") {
+                inner.cursor_style = InputCursorStyle::parse(&st).map_err(mlua::Error::runtime)?;
+            }
+            if let Ok(Some(b)) = opts.get::<Option<bool>>("blink") {
+                inner.cursor_blink = b;
+            }
+            if let Ok(Some(ms)) = opts
+                .get::<Option<u64>>("blink_ms")
+                .or_else(|_| opts.get::<Option<u64>>("blink_interval_ms"))
+            {
+                inner.cursor_blink_ms = ms.clamp(120, 5000);
+            }
+            Ok(())
+        });
+
+        methods.add_method("cursor_glyph", |_, this, time_secs: Option<f64>| {
+            let inner = this.inner.lock().unwrap();
+            let visible = if !inner.cursor_blink {
+                true
+            } else {
+                let period_s = (inner.cursor_blink_ms.max(120) as f64) / 1000.0;
+                let t = time_secs.unwrap_or_else(|| {
+                    std::time::SystemTime::now()
+                        .duration_since(std::time::UNIX_EPOCH)
+                        .map(|d| d.as_secs_f64())
+                        .unwrap_or(0.0)
+                });
+                ((t / period_s).floor() as u64).is_multiple_of(2)
+            };
+            if visible {
+                Ok(inner.cursor_style.glyph().to_string())
+            } else {
+                Ok(" ".to_string())
+            }
+        });
+
+        methods.add_method("render_value", |_, this, time_secs: Option<f64>| {
+            let inner = this.inner.lock().unwrap();
+            let pos = inner.cursor.min(inner.graphemes.len());
+            let before = inner.graphemes[..pos].concat();
+            let after = inner.graphemes[pos..].concat();
+            let visible = if !inner.cursor_blink {
+                true
+            } else {
+                let period_s = (inner.cursor_blink_ms.max(120) as f64) / 1000.0;
+                let t = time_secs.unwrap_or_else(|| {
+                    std::time::SystemTime::now()
+                        .duration_since(std::time::UNIX_EPOCH)
+                        .map(|d| d.as_secs_f64())
+                        .unwrap_or(0.0)
+                });
+                ((t / period_s).floor() as u64).is_multiple_of(2)
+            };
+            let glyph = if visible {
+                inner.cursor_style.glyph().to_string()
+            } else {
+                " ".to_string()
+            };
+            Ok((before, glyph, after, visible))
         });
 
         methods.add_method("cursor_col", |_, this, ()| {

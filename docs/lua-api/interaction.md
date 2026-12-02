@@ -42,8 +42,10 @@ Each entry on a container's navigation stack is called a **frame** (never "node"
 
 ## Interactive Regions, Editor & Fuzzy
 
+- **Agnostic drawing primitives**: `canvas:braille_dot(sx, sy, fg, bg?, z?)`, `canvas:plot({ x, y, w, h, values, min?, max?, mode = "braille_area"|"braille_line"|"braille_mirror"|"braille_top"|"blocks", color?, gradient?, bg?, z? })`, `canvas:bar({ x, y, w, ratio, filled_char?, empty_char?, color?, gradient?, empty_color?, bg?, z? })`, and `canvas:box({ x, y, w, h, style?, color?, bg?, title?, right_title?, footer?, z? })`.
 - `canvas:region({ id, x, y, w, h, scrollable?, data? })` and `canvas:text_region(id, x, y, text, fg?, bg?, opts?)` (width via `unicode-width`).
-- `egotop.line_editor({ id?, value?, placeholder?, max_len?, on_change?, on_submit?, on_cancel? })`: grapheme-cluster & display-width accurate editor; `id` preserves value/cursor across hot-reloads.
+- `egotop.input_cursor({ style = "block"|"line"|"underline", blink = true|false, blink_ms = 530 })`: sets the global default text input cursor style and blink behavior.
+- `egotop.line_editor({ id?, value?, placeholder?, max_len?, cursor?, cursor_style?, cursor_blink?, cursor_blink_ms?, on_change?, on_submit?, on_cancel? })`: grapheme-cluster & display-width accurate editor with customizable cursor (`ed:cursor_style()`, `ed:cursor_blink()`, `ed:set_cursor(opts)`, `ed:cursor_glyph(t?)`, `ed:render_value(t?)`); `id` preserves value/cursor across hot-reloads.
 - `egotop.fuzzy(query, items, { key?, limit? })`: native Rust fuzzy filter & ranker.
 
 ## Handler `ctx` Allowlist & Sandbox
