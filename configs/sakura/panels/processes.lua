@@ -351,20 +351,60 @@ function list_page.render(canvas, ctx)
     -- Row 0: Interactive Search Bar
     local query = st.editor and st.editor:value() or ""
     local searching = (ctx.capture == "text")
-    local search_line
     if searching then
-        if st.editor and st.editor.render_value then
+        canvas:region({
+            id = "search_bar",
+            x = 0,
+            y = 0,
+            w = w,
+            h = 1,
+            scrollable = false,
+        })
+        if st.editor and st.editor.render_segments then
+            local before, under_cursor, rest, cglyph, vis = st.editor:render_segments(ctx.time)
+            local prefix = "/ "
+            canvas:text(0, 0, prefix, gold, nil)
+            local x = 2
+            local avail = math.max(0, w - x)
+            if avail > 0 then
+                local before_fit = text_win(ctx, before, avail, 0)
+                canvas:text(x, 0, before_fit, gold, nil)
+                x = x + text_w(ctx, before_fit)
+                if x < w then
+                    if under_cursor ~= "" then
+                        local uw = math.max(1, text_w(ctx, under_cursor))
+                        if x + uw <= w then
+                            if vis then
+                                canvas:text(x, 0, under_cursor, "#120F21", gold)
+                            else
+                                canvas:text(x, 0, under_cursor, gold, nil)
+                            end
+                            x = x + uw
+                        end
+                        if x < w and rest ~= "" then
+                            canvas:text(x, 0, text_win(ctx, rest, w - x, 0), gold, nil)
+                        end
+                    else
+                        canvas:text(x, 0, cglyph, gold, nil)
+                    end
+                end
+            end
+        elseif st.editor and st.editor.render_value then
             local before, cglyph, after = st.editor:render_value(ctx.time)
-            search_line = "/ " .. before .. cglyph .. after
+            local line = (after == "") and ("/ " .. before .. cglyph) or ("/ " .. before .. after)
+            canvas:text(0, 0, trunc(line, w), gold, nil)
         else
-            search_line = "/ " .. query .. "▏"
+            canvas:text(0, 0, trunc("/ " .. query .. "▏", w), gold, nil)
         end
-    elseif query ~= "" then
-        search_line = "/ " .. query .. "  (Esc clear)"
     else
-        search_line = "/ Filter (name, PID, user)  [s] sort  [Enter] details"
+        local search_line
+        if query ~= "" then
+            search_line = "/ " .. query .. "  (Esc clear)"
+        else
+            search_line = "/ Filter (name, PID, user)  [s] sort  [Enter] details"
+        end
+        canvas:text_region("search_bar", 0, 0, trunc(search_line, w), muted, nil)
     end
-    canvas:text_region("search_bar", 0, 0, trunc(search_line, w), searching and gold or muted, nil)
 
     -- Adaptive column layout (row 1 = headers, row 2 = separator)
     local show_status = (w >= 46)

@@ -1518,6 +1518,12 @@ fn agnostic_canvas_plot_bar_box_and_custom_input_cursor() {
 
         ed:set_cursor({ style = "block", blink = false })
         assert(ed:cursor_glyph(0.0) == "█")
+
+        ed:set("fi")
+        ed:handle({ type = "key", key = "left", mods = {} })
+        local b2, under2, rest2, g2, vis2 = ed:render_segments(0.6)
+        assert(b2 == "f" and under2 == "i" and rest2 == "" and vis2 == true)
+        assert(ed:value() == "fi")
         "##,
     )
     .exec()

@@ -204,6 +204,8 @@ fn core_large_process_collection_2000_entries_sorts_and_limits_cleanly() {
         processes: procs,
     }));
     let lua = make_lua_with_monitor(mon);
+    let egotop_tbl: Table = lua.globals().get("egotop").unwrap();
+    egotop::lua::editor::register_interaction_helpers(&lua, &egotop_tbl).unwrap();
     lua.load(
         r##"
         local pv = egotop.processes({
@@ -373,6 +375,8 @@ fn lua_api_rejects_invalid_configs_and_propagates_callback_errors_cleanly() {
         )],
     }));
     let lua = make_lua_with_monitor(mon);
+    let egotop_tbl: Table = lua.globals().get("egotop").unwrap();
+    egotop::lua::editor::register_interaction_helpers(&lua, &egotop_tbl).unwrap();
 
     let invalid_cases = [
         r##"egotop.processes({ unknown_key = 1 })"##,
@@ -453,6 +457,11 @@ fn sakura_processes_panel_renders_cleanly_across_resolutions_and_states() {
     ctx.set("state", lua.create_table().unwrap()).unwrap();
     ctx.set("scroll", 0usize).unwrap();
     ctx.set(
+        "set_scroll",
+        lua.create_function(|_, _v: usize| Ok(())).unwrap(),
+    )
+    .unwrap();
+    ctx.set(
         "set_scroll_max",
         lua.create_function(|_, _max: usize| Ok(())).unwrap(),
     )
@@ -471,5 +480,99 @@ fn sakura_processes_panel_renders_cleanly_across_resolutions_and_states() {
         render
             .call::<()>((canvas, ctx.clone()))
             .unwrap_or_else(|e| panic!("sakura processes render failed at {w}x{h}: {e}"));
+    }
+}
+
+#[test]
+fn sakura_processes_filter_cursor_mid_text_has_no_phantom_space() {
+    use mlua::ObjectLike;
+    let mon = Arc::new(ProcessMonitor::with_snapshot(ProcessSnapshot {
+        generation: 1,
+        sampled_at_ms: 100,
+        cpu_ready: true,
+        processes: vec![sample_proc(
+            101,
+            "firefox",
+            Some(12.0),
+            Some(64 * 1024 * 1024),
+            Some("user"),
+            ProcessStatus::Running,
+        )],
+    }));
+    let lua = make_lua_with_monitor(mon);
+    let egotop_tbl: Table = lua.globals().get("egotop").unwrap();
+    egotop::lua::editor::register_interaction_helpers(&lua, &egotop_tbl).unwrap();
+    let pkg: Table = lua.globals().get("package").unwrap();
+    let cur_p: String = pkg.get("path").unwrap_or_default();
+    pkg.set("path", format!("configs/sakura/?.lua;{cur_p}"))
+        .unwrap();
+    let src = std::fs::read_to_string("configs/sakura/panels/processes.lua").unwrap();
+    let module: Table = lua.load(&src).eval().unwrap();
+    let init: mlua::Function = module.get("init").unwrap();
+    let on_event: mlua::Function = module.get("on_event").unwrap();
+    let render: mlua::Function = module.get("render").unwrap();
+
+    let ctx = lua.create_table().unwrap();
+    ctx.set("state", lua.create_table().unwrap()).unwrap();
+    ctx.set("scroll", 0usize).unwrap();
+    ctx.set("capture", "text").unwrap();
+    ctx.set(
+        "set_scroll",
+        lua.create_function(|_, _v: usize| Ok(())).unwrap(),
+    )
+    .unwrap();
+    ctx.set(
+        "set_scroll_max",
+        lua.create_function(|_, _max: usize| Ok(())).unwrap(),
+    )
+    .unwrap();
+    ctx.set(
+        "request_redraw",
+        lua.create_function(|_, ()| Ok(())).unwrap(),
+    )
+    .unwrap();
+    ctx.set(
+        "set_capture",
+        lua.create_function(|_, _mode: String| Ok(())).unwrap(),
+    )
+    .unwrap();
+    init.call::<()>(ctx.clone()).unwrap();
+
+    for ch in ["f", "i"] {
+        let ev = lua.create_table().unwrap();
+        ev.set("type", "text").unwrap();
+        ev.set("text", ch).unwrap();
+        on_event.call::<bool>((ev, ctx.clone())).unwrap();
+    }
+    let left_ev = lua.create_table().unwrap();
+    left_ev.set("type", "key").unwrap();
+    left_ev.set("key", "left").unwrap();
+    left_ev.set("mods", lua.create_table().unwrap()).unwrap();
+    on_event.call::<bool>((left_ev, ctx.clone())).unwrap();
+
+    let st: Table = ctx.get("state").unwrap();
+    let ed: mlua::AnyUserData = st.get("editor").unwrap();
+    let val: String = ed.call_method("value", ()).unwrap();
+    assert_eq!(val, "fi");
+
+    let theme = egotop::ui::theme::Theme::from_config(&egotop::config::ThemeConfig::default());
+    for t in [0.0f64, 0.6f64] {
+        ctx.set("time", t).unwrap();
+        let buf = Arc::new(std::sync::Mutex::new(egotop::lua::CanvasBuffer::new_named(
+            "processes",
+            "",
+            60,
+            10,
+        )));
+        let canvas = egotop::lua::LuaCanvasHandle::new(Arc::clone(&buf), theme.clone());
+        render.call::<()>((canvas, ctx.clone())).unwrap();
+        let guard = buf.lock().unwrap();
+        let row0: String = (0..10)
+            .map(|x| guard.get_cell(x, 0).map_or(" ", |c| c.ch.as_str()))
+            .collect();
+        assert!(
+            row0.starts_with("/ fi"),
+            "expected '/ fi' without phantom space at t={t}, got {row0:?}"
+        );
     }
 }

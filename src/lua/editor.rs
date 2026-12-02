@@ -433,6 +433,38 @@ impl UserData for LuaLineEditor {
             Ok((before, glyph, after, visible))
         });
 
+        methods.add_method("render_segments", |_, this, time_secs: Option<f64>| {
+            let inner = this.inner.lock().unwrap();
+            let before = inner.gap.before_cursor().to_string();
+            let after_full = inner.gap.after_cursor();
+            let (under_cursor, rest) = if after_full.is_empty() {
+                (String::new(), String::new())
+            } else {
+                let mut clusters = split_graphemes(after_full).into_iter();
+                let first = clusters.next().unwrap_or_default();
+                let rem: String = clusters.collect();
+                (first, rem)
+            };
+            let visible = if !inner.cursor_blink {
+                true
+            } else {
+                let period_s = (inner.cursor_blink_ms.max(120) as f64) / 1000.0;
+                let t = time_secs.unwrap_or_else(|| {
+                    std::time::SystemTime::now()
+                        .duration_since(std::time::UNIX_EPOCH)
+                        .map(|d| d.as_secs_f64())
+                        .unwrap_or(0.0)
+                });
+                ((t / period_s).floor() as u64).is_multiple_of(2)
+            };
+            let glyph = if visible {
+                inner.cursor_style.glyph().to_string()
+            } else {
+                " ".to_string()
+            };
+            Ok((before, under_cursor, rest, glyph, visible))
+        });
+
         methods.add_method("cursor_col", |_, this, ()| {
             let inner = this
                 .inner
