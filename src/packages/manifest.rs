@@ -1,6 +1,4 @@
-use crate::packages::identity::{
-    config_dir_name, extract_hash_from_dir_name, normalize_metadata,
-};
+use crate::packages::identity::{config_dir_name, extract_hash_from_dir_name, normalize_metadata};
 use crate::packages::limits::{DEFAULT_SECURITY_LIMITS, PackageSecurityLimits, security_reject};
 use serde::{Deserialize, Serialize};
 use std::fs;

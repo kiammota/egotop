@@ -38,7 +38,11 @@ pub fn parse_hash_file_bytes(bytes: &[u8]) -> Result<String, String> {
     let Some(hex_bytes) = line.strip_prefix(HASH_FILE_PREFIX.as_bytes()) else {
         return Err(hash_malformed_error());
     };
-    if hex_bytes.len() != 64 || !hex_bytes.iter().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f')) {
+    if hex_bytes.len() != 64
+        || !hex_bytes
+            .iter()
+            .all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
+    {
         return Err(hash_malformed_error());
     }
     Ok(String::from_utf8(hex_bytes.to_vec()).expect("verified ASCII hex"))
@@ -125,7 +129,10 @@ fn digest_to_hex(digest: &[u8]) -> String {
     out
 }
 
-fn sha256_reader<R: Read>(mut reader: R, deadline: Option<(Instant, u64)>) -> Result<String, String> {
+fn sha256_reader<R: Read>(
+    mut reader: R,
+    deadline: Option<(Instant, u64)>,
+) -> Result<String, String> {
     let mut hasher = Sha256::new();
     let mut buf = [0u8; 8192];
     loop {
@@ -304,7 +311,11 @@ pub fn sanitize_package_slug(package_name: &str) -> String {
 pub fn extract_hash_from_dir_name(dir_name: &str, package_name: &str) -> Option<String> {
     let prefix = format!("{}-", sanitize_package_slug(package_name));
     let suffix = dir_name.strip_prefix(&prefix)?;
-    if suffix.len() == 64 && suffix.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f')) {
+    if suffix.len() == 64
+        && suffix
+            .bytes()
+            .all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
+    {
         Some(suffix.to_string())
     } else {
         None

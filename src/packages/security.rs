@@ -9,8 +9,7 @@
 
 use crate::packages::limits::{
     DEFAULT_SECURITY_LIMITS, FORBIDDEN_EXECUTABLE_EXTENSIONS, HASH_FILE_NAME,
-    NESTED_ARCHIVE_EXTENSIONS, PackageSecurityLimits, is_allowed_package_rel_path,
-    security_reject,
+    NESTED_ARCHIVE_EXTENSIONS, PackageSecurityLimits, is_allowed_package_rel_path, security_reject,
 };
 use std::collections::BTreeSet;
 use std::fs;

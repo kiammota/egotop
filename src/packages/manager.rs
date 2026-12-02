@@ -131,7 +131,8 @@ pub fn list_installed_configs(
         .and_then(|r| r.active_package);
     let registry = ConfigRegistry::rebuild_from_disk(&paths.configs_dir, prev_active)?;
     if paths.root_dir.is_dir()
-        && (!paths.registry_path.exists() || ConfigRegistry::load_strict(&paths.registry_path).is_ok())
+        && (!paths.registry_path.exists()
+            || ConfigRegistry::load_strict(&paths.registry_path).is_ok())
     {
         let _ = registry.save(&paths.registry_path);
     }
@@ -230,24 +231,21 @@ pub fn inspect_local_modifications(
     let baseline_hash = match baseline {
         Some(rec) if is_valid_sha256_hex(&rec.package_hash) => rec.package_hash.clone(),
         _ => extract_hash_from_dir_name(dir_name, &manifest.package.name).ok_or_else(|| {
-            format!(
-                "Cannot determine baseline package hash from directory name '{dir_name}'"
-            )
+            format!("Cannot determine baseline package hash from directory name '{dir_name}'")
         })?,
     };
 
     let current_hash = compute_package_hash_dir(package_dir)?;
 
     let hash_file_path = package_dir.join(HASH_FILE_NAME);
-    let hash_file_mismatch =
-        if hash_path_exists(&hash_file_path) {
-            match read_and_parse_hash_file(&hash_file_path) {
-                Ok(parsed_hex) => parsed_hex != baseline_hash,
-                Err(_) => true,
-            }
-        } else {
-            false
-        };
+    let hash_file_mismatch = if hash_path_exists(&hash_file_path) {
+        match read_and_parse_hash_file(&hash_file_path) {
+            Ok(parsed_hex) => parsed_hex != baseline_hash,
+            Err(_) => true,
+        }
+    } else {
+        false
+    };
 
     let is_edited = current_hash != baseline_hash || hash_file_mismatch;
 

@@ -226,14 +226,14 @@ pub fn inspect_zip_manifest_and_hash_with_limits(
                 }
                 bytes.extend_from_slice(&chunk[..n]);
             }
-            manifest = Some(PackageManifest::from_toml_bytes_with_limits(&bytes, limits)?);
+            manifest = Some(PackageManifest::from_toml_bytes_with_limits(
+                &bytes, limits,
+            )?);
         } else if stripped == HASH_FILE_NAME {
             let mut bytes = Vec::new();
             let mut chunk = [0u8; 256];
             loop {
-                let n = entry
-                    .read(&mut chunk)
-                    .map_err(|_| hash_malformed_error())?;
+                let n = entry.read(&mut chunk).map_err(|_| hash_malformed_error())?;
                 if n == 0 {
                     break;
                 }
@@ -325,7 +325,10 @@ pub fn publish_configuration(
 
     progress.on_step("Calculating package hash");
     let mut hash_inputs = file_contents.clone();
-    hash_inputs.insert("manifest.toml".to_string(), manifest_toml.as_bytes().to_vec());
+    hash_inputs.insert(
+        "manifest.toml".to_string(),
+        manifest_toml.as_bytes().to_vec(),
+    );
     let package_hash = compute_package_hash_memory(&hash_inputs)?;
     let hash_file_contents = format_hash_file_contents(&package_hash);
 
@@ -836,11 +839,8 @@ pub fn extract_and_verify_zip_with_limits(
     // Step 4: Verify `hash.egotop` strictly and compare against recomputed quarantine hash
     // before any static audit or Lua execution occurs.
     let expected_hash = read_and_parse_hash_file(&canonical_dest.join(HASH_FILE_NAME))?;
-    let computed_hash = compute_package_hash_dir_with_deadline(
-        &canonical_dest,
-        started,
-        limits.max_validation_ms,
-    )?;
+    let computed_hash =
+        compute_package_hash_dir_with_deadline(&canonical_dest, started, limits.max_validation_ms)?;
     if computed_hash != expected_hash {
         return Err(hash_mismatch_error(&expected_hash, &computed_hash));
     }
@@ -1010,9 +1010,7 @@ fn copy_dir_recursive(
             )));
         }
         if !is_allowed_package_rel_path(&rel) {
-            return Err(security_reject(format!(
-                "Unsupported file format '{rel}'."
-            )));
+            return Err(security_reject(format!("Unsupported file format '{rel}'.")));
         }
         if !seen_ci.insert(rel.to_ascii_lowercase()) {
             return Err(security_reject(format!(
@@ -1087,8 +1085,8 @@ pub fn install_from_directory(
         copy_managed_package_tree(source_dir, &staging_dir, &DEFAULT_SECURITY_LIMITS)?;
 
         let lua_path = staging_dir.join("egotop.lua");
-        let lua_src = fs::read_to_string(&lua_path)
-            .map_err(|e| format!("Missing egotop.lua: {e}"))?;
+        let lua_src =
+            fs::read_to_string(&lua_path).map_err(|e| format!("Missing egotop.lua: {e}"))?;
 
         let package_hash = compute_package_hash_dir_with_deadline(
             &staging_dir,
@@ -1184,9 +1182,9 @@ pub fn update_installed_configuration(
     )?;
 
     let (installed, prev_active) = crate::packages::manager::list_installed_configs(paths)?;
-    let existing_same = installed
-        .iter()
-        .find(|r| normalize_metadata(&r.name) == normalize_metadata(&incoming_manifest.package.name));
+    let existing_same = installed.iter().find(|r| {
+        normalize_metadata(&r.name) == normalize_metadata(&incoming_manifest.package.name)
+    });
 
     if let Some(rec) = existing_same {
         let existing_dir = paths.configs_dir.join(&rec.dir_name);
