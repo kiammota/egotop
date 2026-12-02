@@ -15,6 +15,11 @@
 ## Focus
 ![Egotop Focus Configuration](assets/focus.png)
 
+
+## Cyber-Rain (Animation demonstration)
+https://github.com/user-attachments/assets/d714eb83-9146-404a-a188-355f55f4f29d
+
+
 egotop is a system telemetry and dashboard engine written in Rust with an embedded Lua 5.4 runtime. It provides rendering, layout, input handling, and system monitoring infrastructure so that dashboards can be defined entirely in Lua without recompiling the engine.
 
 ## Overview
