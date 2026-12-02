@@ -11,7 +11,7 @@ use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
 use ratatui::style::Color;
 use std::sync::{Arc, Mutex};
-use unicode_width::UnicodeWidthChar;
+use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
 
 #[derive(Debug, Clone)]
 pub struct CanvasCell {
@@ -19,6 +19,22 @@ pub struct CanvasCell {
     pub fg: Option<Color>,
     pub bg: Option<Color>,
     pub intensity: f32,
+}
+
+/// Isolated, clipping, z-buffered cell canvas bound exclusively to a single rendering unit
+/// (a container, the background layer, or an independent animation).
+/// Rectangular clickable region registered in local Canvas coordinates during `render`.
+#[derive(Debug, Clone, PartialEq)]
+pub struct InteractiveRegion {
+    pub id: String,
+    pub x: i32,
+    pub y: i32,
+    pub w: u16,
+    pub h: u16,
+    /// When `true`, hit-testing compares against `local_y + scroll_offset` (content coordinates).
+    /// When `false` (default), coordinates are already screen-local to `inner_rect`.
+    pub scrollable: bool,
+    pub data: Option<serde_json::Value>,
 }
 
 /// Isolated, clipping, z-buffered cell canvas bound exclusively to a single rendering unit
@@ -32,6 +48,7 @@ pub struct CanvasBuffer {
     pub cell_aspect: f64,
     cells: Vec<Option<CanvasCell>>,
     zbuf: Vec<f32>,
+    pub regions: Vec<InteractiveRegion>,
     pub light: LightModel,
     pub field: VectorField,
 }
@@ -56,6 +73,7 @@ impl CanvasBuffer {
             cell_aspect: 0.5,
             cells: vec![None; len],
             zbuf: vec![f32::NEG_INFINITY; len],
+            regions: Vec::new(),
             light: LightModel::default(),
             field: VectorField::default(),
         }
@@ -75,11 +93,45 @@ impl CanvasBuffer {
         let len = (width as usize).saturating_mul(height as usize);
         self.cells = vec![None; len];
         self.zbuf = vec![f32::NEG_INFINITY; len];
+        self.regions.clear();
     }
 
     pub fn begin_frame(&mut self) {
         self.cells.fill(None);
         self.zbuf.fill(f32::NEG_INFINITY);
+        self.regions.clear();
+    }
+
+    /// Registers an interactive clickable region in local Canvas coordinates.
+    pub fn register_region(&mut self, region: InteractiveRegion) {
+        if region.w == 0 || region.h == 0 || region.id.is_empty() {
+            return;
+        }
+        self.regions.push(region);
+    }
+
+    /// Hit-tests local `(x, y)` coordinates against registered regions in reverse draw order
+    /// (topmost / last-drawn wins), applying `scroll_offset` for `scrollable` regions.
+    pub fn hit_test_region(
+        &self,
+        local_x: i32,
+        local_y: i32,
+        scroll_offset: usize,
+    ) -> Option<&InteractiveRegion> {
+        if self.width == 0 || self.height == 0 {
+            return None;
+        }
+        self.regions.iter().rev().find(|r| {
+            let ty = if r.scrollable {
+                local_y.saturating_add(scroll_offset as i32)
+            } else {
+                local_y
+            };
+            local_x >= r.x
+                && local_x < r.x.saturating_add(r.w as i32)
+                && ty >= r.y
+                && ty < r.y.saturating_add(r.h as i32)
+        })
     }
 
     pub fn clear(&mut self, ch: &str, fg: Option<Color>, bg: Option<Color>) {
@@ -1356,6 +1408,85 @@ impl UserData for LuaCanvasHandle {
             render_wave_band(&mut buf, &spec);
             Ok(())
         });
+        methods.add_method("region", |_, this, opts: Table| {
+            crate::lua::api::validate_allowed_keys(
+                "canvas:region()",
+                &opts,
+                &["id", "x", "y", "w", "h", "scrollable", "data"],
+            )?;
+            let id: String = opts.get("id")?;
+            let x: i32 = opts.get("x")?;
+            let y: i32 = opts.get("y")?;
+            let w: u16 = opts.get::<Option<u16>>("w")?.unwrap_or(0);
+            let h: u16 = opts.get::<Option<u16>>("h")?.unwrap_or(1);
+            let scrollable: bool = opts.get::<Option<bool>>("scrollable")?.unwrap_or(false);
+            let data = match opts.get::<Value>("data")? {
+                Value::Nil => None,
+                v => serde_json::to_value(v).ok(),
+            };
+            this.buffer
+                .lock()
+                .unwrap()
+                .register_region(InteractiveRegion {
+                    id,
+                    x,
+                    y,
+                    w,
+                    h,
+                    scrollable,
+                    data,
+                });
+            Ok(())
+        });
+
+        methods.add_method(
+            "text_region",
+            |_,
+             this,
+             (id, x, y, text, fg, bg, opts): (
+                String,
+                i32,
+                i32,
+                String,
+                Option<Value>,
+                Option<Value>,
+                Option<Table>,
+            )| {
+                let fg_c = fg
+                    .as_ref()
+                    .and_then(|v| parse_lua_color(v, true))
+                    .or(Some(this.theme.text));
+                let bg_c = bg.as_ref().and_then(|v| parse_lua_color(v, false));
+                let display_w = UnicodeWidthStr::width(text.as_str()).min(u16::MAX as usize) as u16;
+                let mut scrollable = false;
+                let mut data = None;
+                if let Some(o) = opts {
+                    crate::lua::api::validate_allowed_keys(
+                        "canvas:text_region()",
+                        &o,
+                        &["scrollable", "data", "w", "h"],
+                    )?;
+                    scrollable = o.get::<Option<bool>>("scrollable")?.unwrap_or(false);
+                    data = match o.get::<Value>("data")? {
+                        Value::Nil => None,
+                        v => serde_json::to_value(v).ok(),
+                    };
+                }
+                let mut buf = this.buffer.lock().unwrap();
+                buf.text(x, y, &text, fg_c, bg_c, 1.0);
+                buf.register_region(InteractiveRegion {
+                    id,
+                    x,
+                    y,
+                    w: display_w,
+                    h: 1,
+                    scrollable,
+                    data,
+                });
+                Ok(())
+            },
+        );
+
         methods.add_method("particle_field", |_, this, opts: Table| {
             let mut buf = this.buffer.lock().unwrap();
             let mut palette = Vec::new();

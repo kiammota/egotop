@@ -154,6 +154,16 @@ fn render_placed_container(
     if border.title.is_none() {
         border.title = cont.content.title.clone();
     }
+    let (focused_id, cap_mode) = crate::lua::effects::focused_render_state();
+    let is_focused = focused_id.as_deref() == Some(cont.name.as_str());
+    if is_focused {
+        let fb = ctx.theme.effective_focus_border();
+        border.color = Some(crate::lua::canvas::color_to_hex(fb));
+        if cap_mode == crate::ui::interaction::CaptureMode::Text {
+            let base_title = border.title.clone().unwrap_or_else(|| cont.name.clone());
+            border.title = Some(format!("{base_title} [TEXT]"));
+        }
+    }
     let resolved_style = border.style.unwrap_or(ctx.config.theme.border_type);
     let show_border = border.enabled && resolved_style != BorderStyle::None;
 

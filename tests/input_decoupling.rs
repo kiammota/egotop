@@ -71,9 +71,9 @@ fn dynamic_fps_change_reschedules_immediately_without_stalling() {
     );
 
     let t2 = t1 + Duration::from_millis(20);
-    sched.sync_fps(t2, 1);
     let _ = sched.consume_animation_tick(t2);
     sched.mark_drawn();
+    sched.sync_fps(t2, 1);
     assert_eq!(sched.target_fps(), 1);
     let idle_wait = sched.poll_timeout(t2, t2 + Duration::from_secs(1), Duration::from_millis(100));
     assert!(
@@ -139,6 +139,7 @@ fn scroll_updates_low_fps_lua_component_immediately_without_waiting_for_fps_tick
         update_chunk: None,
         render_chunk: Some(render_fn.dump(false)),
         resize_chunk: None,
+        on_event_chunk: None,
         fields: None,
     };
     let theme = Theme::from_config(&egotop::config::ThemeConfig::default());
@@ -163,11 +164,9 @@ fn scroll_updates_low_fps_lua_component_immediately_without_waiting_for_fps_tick
             .to_string()
     };
 
-    // Baseline first frame at scroll=0
-    inst.update(0.016, 1.0);
-    let baseline = read_line(&inst);
-    assert!(baseline.starts_with("scroll=0"), "got '{baseline}'");
-    let baseline_t = baseline.split_whitespace().nth(1).unwrap().to_string();
+    // Baseline render at scroll=0
+    inst.rerender_immediate();
+    assert!(read_line(&inst).starts_with("scroll=0"));
 
     // User scrolls 4 lines down; only 16ms pass (way below 1000ms 1-FPS threshold).
     let started = Instant::now();
@@ -183,8 +182,8 @@ fn scroll_updates_low_fps_lua_component_immediately_without_waiting_for_fps_tick
         "expected immediate scroll=4 at 1 FPS, got '{rendered}'"
     );
     assert!(
-        rendered.contains(&baseline_t),
-        "rerender_immediate must NOT advance animation time ({baseline_t}), got '{rendered}'"
+        rendered.contains("t=0.00"),
+        "rerender_immediate must NOT advance animation time, got '{rendered}'"
     );
     assert!(
         latency < Duration::from_millis(50),
@@ -251,6 +250,7 @@ fn scroll_is_strictly_isolated_between_multiple_canvases_and_respects_per_canvas
             update_chunk: None,
             render_chunk: Some(render_fn.dump(false)),
             resize_chunk: None,
+            on_event_chunk: None,
             fields: None,
         };
         let theme = egotop::ui::theme::Theme::from_config(&egotop::config::ThemeConfig::default());

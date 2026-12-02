@@ -423,6 +423,7 @@ pub struct InlineLuaScript {
     pub update_chunk: Option<Vec<u8>>,
     pub render_chunk: Option<Vec<u8>>,
     pub resize_chunk: Option<Vec<u8>>,
+    pub on_event_chunk: Option<Vec<u8>>,
     /// JSON-compatible configuration copied into `ctx.state` for isolated callbacks.
     /// Callback bytecode is loaded in a fresh VM, so Lua closure upvalues are not retained.
     pub fields: Option<Vec<String>>,
@@ -465,6 +466,8 @@ pub struct ContainerConfig {
     pub animation: Option<ComponentAnimationConfig>,
     pub refresh_ms: Option<u64>,
     pub inline_lua: Option<InlineLuaScript>,
+    pub focusable: Option<bool>,
+    pub focus_order: Option<i32>,
     /// The single native Canvas owned exclusively by this Container.
     pub canvas: Canvas,
 }
@@ -501,6 +504,8 @@ impl Default for ContainerConfig {
             animation: None,
             refresh_ms: None,
             inline_lua: None,
+            focusable: None,
+            focus_order: None,
             canvas: Canvas::new_for_container("container"),
         }
     }

@@ -1,8 +1,17 @@
--- Responsive Live Process Table for Sakura Dashboard.
--- Consumes Egotop's generic `egotop.processes(...)` API with zero engine-specific coupling.
--- Displays all accessible processes sorted by CPU usage, with adaptive columns and immediate scroll.
+-- Interactive Live Process Table for Sakura Dashboard.
+-- Consumes ONLY Egotop's public Lua APIs (`egotop.processes`, `egotop.line_editor`,
+-- `canvas:region`, `canvas:text_region`, `ctx.set_capture`, `ctx.open`, `ctx.set_scroll`).
+-- Features:
+--   - `/` live search (name, PID, user) via `egotop.line_editor` + `capture = "text"`.
+--   - PID-based row selection (never by index); cleared explicitly if PID exits/filtered.
+--   - Click column headers (or press `s`/`S`) to sort asc/desc with ▲/▼ indicators.
+--   - Click selected row or press Enter to open read-only `process_details` overlay.
+
+local details_page = require("panels.process_details")
 
 local M = {}
+
+local SORT_CYCLE = { "cpu", "memory", "pid", "name", "status" }
 
 local function trunc(s, max_len)
     if not s or max_len <= 0 then
@@ -65,8 +74,65 @@ local function cpu_color(cpu)
     return "#F7A8C4"
 end
 
+local function get_filtered_entries(state)
+    local all = state.proc_view and state.proc_view:get() or {}
+    local query = state.editor and state.editor:value() or ""
+    if query == "" then
+        return all
+    end
+    local q = string.lower(query)
+    local out = {}
+    for i = 1, #all do
+        local p = all[i]
+        local name_match = p.name and string.find(string.lower(p.name), q, 1, true)
+        local pid_match = p.pid and string.find(tostring(p.pid), q, 1, true)
+        local user_match = p.user and string.find(string.lower(p.user), q, 1, true)
+        if name_match or pid_match or user_match then
+            out[#out + 1] = p
+        end
+    end
+    return out
+end
+
+local function find_pid_index(entries, pid)
+    if not pid then
+        return nil
+    end
+    for i = 1, #entries do
+        if entries[i].pid == pid then
+            return i
+        end
+    end
+    return nil
+end
+
+local function toggle_sort(state, field)
+    if state.sort_field == field then
+        state.sort_order = (state.sort_order == "desc") and "asc" or "desc"
+    else
+        state.sort_field = field
+        state.sort_order = (field == "name" or field == "pid" or field == "status") and "asc" or "desc"
+    end
+    if state.proc_view then
+        state.proc_view:set_sort(state.sort_field, state.sort_order)
+    end
+end
+
 function M.init(ctx)
     ctx.state = ctx.state or {}
+    ctx.state.sort_field = ctx.state.sort_field or "cpu"
+    ctx.state.sort_order = ctx.state.sort_order or "desc"
+    ctx.state.view = ctx.state.view or "list"
+    ctx.state.page_scroll = ctx.state.page_scroll or { list = 0, details = 0 }
+    ctx.state.selected_pid = nil
+    ctx.state.details_pid = nil
+    ctx.state.visible_rows = 10
+    if egotop and egotop.line_editor then
+        ctx.state.editor = egotop.line_editor({
+            id = "sakura_proc_search",
+            placeholder = "Press / to filter (name, PID, user)...",
+        })
+    end
     if egotop and egotop.processes then
         ctx.state.proc_view = egotop.processes({
             refresh_interval = 1000,
@@ -80,17 +146,194 @@ function M.init(ctx)
                 "user",
             },
             sort = {
-                field = "cpu",
-                order = "desc",
+                field = ctx.state.sort_field,
+                order = ctx.state.sort_order,
             },
         })
     end
 end
 
+
+local function enter_details_page(st, ctx, pid)
+    st.page_scroll = st.page_scroll or { list = 0, details = 0 }
+    st.page_scroll.list = ctx.scroll or 0
+    st.selected_pid = pid
+    st.details_pid = pid
+    st.view = "details"
+    ctx.set_capture("none")
+    ctx.set_scroll(0)
+    ctx.request_redraw()
+end
+
+local function return_to_list_page(st, ctx)
+    st.page_scroll = st.page_scroll or { list = 0, details = 0 }
+    st.page_scroll.details = ctx.scroll or 0
+    st.view = "list"
+    ctx.set_capture("none")
+    ctx.set_scroll(st.page_scroll.list or 0)
+    ctx.request_redraw()
+end
+
+function M.on_event(ev, ctx)
+    ctx.state = ctx.state or {}
+    if not ctx.state.proc_view and egotop and egotop.processes then
+        M.init(ctx)
+    end
+    local st = ctx.state
+
+    -- 0. Details page active inside this same container (focus never changes)
+    if st.view == "details" then
+        if ev.type == "key" and (ev.key == "esc" or ev.key == "backspace") then
+            return_to_list_page(st, ctx)
+            return true
+        elseif ev.type == "mouse" and ev.kind == "down" and ev.button == "left" and ev.region == "details_back" then
+            return_to_list_page(st, ctx)
+            return true
+        end
+        return false
+    end
+
+    -- 1. Active text capture mode (search input)
+    if ctx.capture == "text" then
+        if ev.type == "key" and ev.key == "enter" then
+            ctx.set_capture("none")
+            ctx.request_redraw()
+            return true
+        elseif ev.type == "key" and ev.key == "esc" then
+            if st.editor then
+                st.editor:clear()
+            end
+            ctx.set_capture("none")
+            ctx.request_redraw()
+            return true
+        elseif st.editor and (ev.type == "text" or ev.type == "paste" or ev.type == "key") then
+            if st.editor:handle(ev) then
+                -- Reset scroll to top on filter change and validate selection
+                ctx.set_scroll(0)
+                local entries = get_filtered_entries(st)
+                if not find_pid_index(entries, st.selected_pid) then
+                    st.selected_pid = nil
+                end
+                ctx.request_redraw()
+            end
+            return true
+        end
+    end
+
+    -- 2. Mouse interactions (header sort, search bar click, row select / open details)
+    if ev.type == "mouse" and ev.kind == "down" and ev.button == "left" then
+        if ev.region == "search_bar" then
+            ctx.set_capture("text")
+            ctx.request_redraw()
+            return true
+        elseif ev.region == "sort_pid" then
+            toggle_sort(st, "pid")
+            ctx.request_redraw()
+            return true
+        elseif ev.region == "sort_name" then
+            toggle_sort(st, "name")
+            ctx.request_redraw()
+            return true
+        elseif ev.region == "sort_cpu" then
+            toggle_sort(st, "cpu")
+            ctx.request_redraw()
+            return true
+        elseif ev.region == "sort_memory" then
+            toggle_sort(st, "memory")
+            ctx.request_redraw()
+            return true
+        elseif ev.region == "sort_status" then
+            toggle_sort(st, "status")
+            ctx.request_redraw()
+            return true
+        elseif ev.region and string.sub(ev.region, 1, 4) == "pid:" then
+            local pid = tonumber(string.sub(ev.region, 5))
+            if pid then
+                if st.selected_pid == pid or (ev.clicks and ev.clicks >= 2) then
+                    st.selected_pid = pid
+                    enter_details_page(st, ctx, pid)
+                else
+                    st.selected_pid = pid
+                end
+                ctx.request_redraw()
+                return true
+            end
+        end
+        return false
+    end
+
+    -- 3. Keyboard navigation & shortcuts (full mouse parity)
+    if ev.type == "text" then
+        if ev.text == "/" then
+            ctx.set_capture("text")
+            ctx.request_redraw()
+            return true
+        elseif ev.text == "s" then
+            local cur_idx = 1
+            for i = 1, #SORT_CYCLE do
+                if SORT_CYCLE[i] == st.sort_field then
+                    cur_idx = i
+                    break
+                end
+            end
+            local next_field = SORT_CYCLE[(cur_idx % #SORT_CYCLE) + 1]
+            toggle_sort(st, next_field)
+            ctx.request_redraw()
+            return true
+        elseif ev.text == "S" then
+            toggle_sort(st, st.sort_field)
+            ctx.request_redraw()
+            return true
+        end
+    elseif ev.type == "key" then
+        local entries = get_filtered_entries(st)
+        local total = #entries
+        if total == 0 then
+            st.selected_pid = nil
+            return false
+        end
+
+        local cur_idx = find_pid_index(entries, st.selected_pid)
+        local vis = math.max(1, st.visible_rows or 10)
+        local target_idx = nil
+
+        if ev.key == "down" then
+            target_idx = cur_idx and math.min(total, cur_idx + 1) or 1
+        elseif ev.key == "up" then
+            target_idx = cur_idx and math.max(1, cur_idx - 1) or 1
+        elseif ev.key == "pagedown" then
+            target_idx = cur_idx and math.min(total, cur_idx + vis) or math.min(total, vis)
+        elseif ev.key == "pageup" then
+            target_idx = cur_idx and math.max(1, cur_idx - vis) or 1
+        elseif ev.key == "home" then
+            target_idx = 1
+        elseif ev.key == "end" then
+            target_idx = total
+        elseif ev.key == "enter" and st.selected_pid then
+            enter_details_page(st, ctx, st.selected_pid)
+            return true
+        end
+
+        if target_idx then
+            st.selected_pid = entries[target_idx].pid
+            local scroll = ctx.scroll or 0
+            if target_idx - 1 < scroll then
+                ctx.set_scroll(target_idx - 1)
+            elseif target_idx - 1 >= scroll + vis then
+                ctx.set_scroll(math.max(0, target_idx - vis))
+            end
+            ctx.request_redraw()
+            return true
+        end
+    end
+
+    return false
+end
+
 function M.render(canvas, ctx)
     local w = canvas.width
     local h = canvas.height
-    if w < 24 or h < 3 then
+    if w < 24 or h < 4 then
         return
     end
 
@@ -98,24 +341,48 @@ function M.render(canvas, ctx)
     if not ctx.state.proc_view and egotop and egotop.processes then
         M.init(ctx)
     end
-    local view = ctx.state.proc_view
-    if not view then
+    local st = ctx.state
+    if st.view == "details" then
+        details_page.render(canvas, ctx, st.details_pid or st.selected_pid)
+        return
+    end
+    if not st.proc_view then
         canvas:text(0, 0, "Process monitor unavailable", "#A989AA")
         return
     end
 
-    local entries = view:get()
-    local meta = view:meta()
+    local entries = get_filtered_entries(st)
+    local meta = st.proc_view:meta()
     local total = #entries
+
+    -- Clear selection explicitly if PID exited or was filtered out
+    if st.selected_pid and not find_pid_index(entries, st.selected_pid) then
+        st.selected_pid = nil
+    end
 
     local pink = "#F7A8C4"
     local cyan = "#9CE0F6"
     local mint = "#8AD8C4"
+    local gold = "#F8D090"
     local text = "#F8EAF2"
     local muted = "#C2A6C0"
     local sep_col = "#6D4C6E"
+    local sel_bg = "#3A2242"
 
-    -- Adaptive column layout based on available terminal width
+    -- Row 0: Interactive Search Bar
+    local query = st.editor and st.editor:value() or ""
+    local searching = (ctx.capture == "text")
+    local search_line
+    if searching then
+        search_line = "/ " .. query .. "▌"
+    elseif query ~= "" then
+        search_line = "/ " .. query .. "  (Esc clear)"
+    else
+        search_line = "/ Filter (name, PID, user)  [s] sort  [Enter] details"
+    end
+    canvas:text_region("search_bar", 0, 0, trunc(search_line, w), searching and gold or muted, nil)
+
+    -- Adaptive column layout (row 1 = headers, row 2 = separator)
     local show_status = (w >= 46)
     local pid_w = 7
     local cpu_w = 7
@@ -130,19 +397,24 @@ function M.render(canvas, ctx)
     local x_mem = x_cpu + cpu_w + 1
     local x_status = x_mem + mem_w + 1
 
-    -- Header row (y = 0)
-    canvas:text(x_pid, 0, string.format("%7s", "PID"), pink)
-    canvas:text(x_name, 0, trunc("PROCESS", name_w), pink)
-    canvas:text(x_cpu, 0, string.format("%6s", "CPU"), pink)
-    canvas:text(x_mem, 0, string.format("%9s", "MEMORY"), pink)
-    if show_status then
-        canvas:text(x_status, 0, trunc("STATUS", status_w), pink)
+    local function col_label(base, field)
+        if st.sort_field == field then
+            return base .. (st.sort_order == "asc" and "▲" or "▼")
+        end
+        return base
     end
 
-    -- Separator row (y = 1)
-    canvas:text(0, 1, string.rep("─", w), sep_col)
+    canvas:text_region("sort_pid", x_pid, 1, string.format("%7s", col_label("PID", "pid")), st.sort_field == "pid" and gold or pink, nil)
+    canvas:text_region("sort_name", x_name, 1, trunc(col_label("PROCESS", "name"), name_w), st.sort_field == "name" and gold or pink, nil)
+    canvas:text_region("sort_cpu", x_cpu, 1, string.format("%6s", col_label("CPU", "cpu")), st.sort_field == "cpu" and gold or pink, nil)
+    canvas:text_region("sort_memory", x_mem, 1, string.format("%9s", col_label("MEMORY", "memory")), st.sort_field == "memory" and gold or pink, nil)
+    if show_status then
+        canvas:text_region("sort_status", x_status, 1, trunc(col_label("STATUS", "status"), status_w), st.sort_field == "status" and gold or pink, nil)
+    end
 
-    local body_top = 2
+    canvas:text(0, 2, string.rep("─", w), sep_col)
+
+    local body_top = 3
     local body_avail = math.max(0, h - body_top)
     if body_avail == 0 then
         return
@@ -150,13 +422,15 @@ function M.render(canvas, ctx)
 
     if total == 0 then
         if ctx.set_scroll_max then ctx.set_scroll_max(0) end
-        canvas:text(0, body_top, "Collecting processes...", muted)
+        st.visible_rows = body_avail
+        local empty_msg = (query ~= "") and "No processes match filter" or "Collecting processes..."
+        canvas:text(0, body_top, trunc(empty_msg, w), muted)
         return
     end
 
-    -- Reserve bottom row for scroll/status footer when rows exceed available height
     local needs_scroll = total > body_avail
     local visible_rows = needs_scroll and math.max(1, body_avail - 1) or body_avail
+    st.visible_rows = visible_rows
     local max_scroll = math.max(0, total - visible_rows)
     if ctx.set_scroll_max then
         ctx.set_scroll_max(needs_scroll and max_scroll or 0)
@@ -169,20 +443,34 @@ function M.render(canvas, ctx)
             break
         end
         local y = body_top + i
-        canvas:text(x_pid, y, string.format("%7d", p.pid or 0), cyan)
-        canvas:text(x_name, y, trunc(p.name or "?", name_w), text)
-        canvas:text(x_cpu, y, fmt_cpu(p.cpu), cpu_color(p.cpu))
-        canvas:text(x_mem, y, string.format("%9s", trunc(fmt_mem(p), mem_w - 1)), mint)
-        if show_status then
-            canvas:text(x_status, y, trunc(p.status or "unknown", status_w), status_color(p.status))
+        local is_sel = (st.selected_pid == p.pid)
+        local row_bg = is_sel and sel_bg or nil
+        if is_sel then
+            canvas:fill(0, y, w, 1, " ", text, sel_bg)
         end
+        canvas:text(x_pid, y, string.format("%7d", p.pid or 0), is_sel and gold or cyan, row_bg)
+        canvas:text(x_name, y, trunc(p.name or "?", name_w), text, row_bg)
+        canvas:text(x_cpu, y, fmt_cpu(p.cpu), cpu_color(p.cpu), row_bg)
+        canvas:text(x_mem, y, string.format("%9s", trunc(fmt_mem(p), mem_w - 1)), mint, row_bg)
+        if show_status then
+            canvas:text(x_status, y, trunc(p.status or "unknown", status_w), status_color(p.status), row_bg)
+        end
+        canvas:region({
+            id = "pid:" .. tostring(p.pid),
+            x = 0,
+            y = y,
+            w = w,
+            h = 1,
+            scrollable = false,
+            data = p.pid,
+        })
     end
 
     if needs_scroll then
         local first_v = scroll + 1
         local last_v = math.min(total, scroll + visible_rows)
         local cpu_note = (meta and not meta.cpu_ready) and " │ sampling CPU..." or ""
-        local footer = string.format("↑/↓ scroll (%d-%d/%d procs)%s", first_v, last_v, total, cpu_note)
+        local footer = string.format("↑/↓ (%d-%d/%d procs)%s", first_v, last_v, total, cpu_note)
         canvas:text(0, h - 1, trunc(footer, w), "#A989AA")
     end
 end

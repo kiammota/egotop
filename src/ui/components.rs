@@ -116,6 +116,76 @@ impl ComponentAnimationStore {
         }
     }
 
+    /// Re-renders ONLY the specified container's Lua canvas(es) immediately (dirty-only redraw).
+    pub fn refresh_container_canvas(&mut self, container_id: &str) {
+        let prefix = format!("{container_id}::node::");
+        for (key, state) in self.states.iter_mut() {
+            if (key == container_id || key.starts_with(&prefix))
+                && let ComponentAnimState::LuaCanvas(lua_state) = state
+            {
+                lua_state.instance.rerender_immediate();
+            }
+        }
+    }
+
+    /// Hit-tests local `(x, y)` coordinates against interactive regions registered by `container_id`.
+    pub fn hit_test_container_region(
+        &self,
+        container_id: &str,
+        local_x: i32,
+        local_y: i32,
+        scroll_offset: usize,
+    ) -> Option<crate::lua::canvas::InteractiveRegion> {
+        if let Some(ComponentAnimState::LuaCanvas(st)) = self.states.get(container_id)
+            && let Some(r) = st.instance.hit_test_region(local_x, local_y, scroll_offset)
+        {
+            return Some(r);
+        }
+        let prefix = format!("{container_id}::node::");
+        for (key, state) in &self.states {
+            if key.starts_with(&prefix)
+                && let ComponentAnimState::LuaCanvas(st) = state
+                && let Some(r) = st.instance.hit_test_region(local_x, local_y, scroll_offset)
+            {
+                return Some(r);
+            }
+        }
+        None
+    }
+
+    /// Dispatches an interaction event to the single `on_event` handler of `container_id`.
+    pub fn dispatch_event_for_container(
+        &mut self,
+        container_id: &str,
+        ev: &crate::lua::effects::LuaInteractionEvent,
+        focused: bool,
+        capture: crate::ui::interaction::CaptureMode,
+    ) -> crate::lua::effects::LuaEventDispatchOutcome {
+        if let Some(ComponentAnimState::LuaCanvas(st)) = self.states.get_mut(container_id) {
+            let out = st.instance.dispatch_event(ev, focused, capture);
+            if out.handled_by_script {
+                return out;
+            }
+        }
+        let prefix = format!("{container_id}::node::");
+        let mut node_keys: Vec<String> = self
+            .states
+            .keys()
+            .filter(|k| k.starts_with(&prefix))
+            .cloned()
+            .collect();
+        node_keys.sort();
+        for key in node_keys {
+            if let Some(ComponentAnimState::LuaCanvas(st)) = self.states.get_mut(&key) {
+                let out = st.instance.dispatch_event(ev, focused, capture);
+                if out.handled_by_script {
+                    return out;
+                }
+            }
+        }
+        crate::lua::effects::LuaEventDispatchOutcome::default()
+    }
+
     pub fn canvas_overlay(&self, name: &str) -> Option<&LuaCanvasState> {
         self.canvas_overlays.get(name)
     }
@@ -222,6 +292,7 @@ impl ComponentAnimationStore {
                         .to_string();
                     (sname, None)
                 };
+
                 let needs_recreate = match self.states.get(&cont.name) {
                     Some(ComponentAnimState::LuaCanvas(st)) => st.script_key != script_key,
                     _ => true,

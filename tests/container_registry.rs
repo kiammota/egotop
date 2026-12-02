@@ -315,6 +315,7 @@ fn complete_runtime_configuration_round_trips_through_write_serializer() {
         update_chunk: Some(bytecode.clone()),
         render_chunk: Some(bytecode.clone()),
         resize_chunk: Some(bytecode),
+        on_event_chunk: None,
         fields: None,
     });
     cfg.container_styles.insert(

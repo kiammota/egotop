@@ -1,12 +1,9 @@
-# egotop
-<div align="center">
+# Egotop
 
 [![Rust Edition](https://img.shields.io/badge/Rust-2024%20Edition-orange.svg)](Cargo.toml)
 [![Lua](https://img.shields.io/badge/Lua-5.4%20Embedded-blue.svg)](Cargo.toml)
 [![Platforms](https://img.shields.io/badge/Platform-Linux%20%7C%20macOS-lightgrey.svg)](docs/platform-compatibility.md)
-[![License: GPL-2.0](https://img.shields.io/badge/License-GPL--2.0-blue.svg)](LICENSE)
-
-</div>
+[![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE)
 
 **Egotop** is a programmable terminal dashboard and system telemetry engine built with **Rust** and **Lua 5.4**. Rust handles terminal I/O, decoupled real-time input, native cross-platform metric collection, automatic tiling layout, and compositing; **Lua** is the single language for defining layouts, themes, panels, procedural backgrounds, and startup animations—without recompiling Rust.
 
@@ -161,7 +158,7 @@ registry:start({ "welcome", "telemetry" })
 Start at the **[Documentation Hub](docs/README.md)** or jump directly to a section:
 
 - **Getting Started**: [Installation](docs/getting-started/installation.md) · [First Configuration](docs/getting-started/first-configuration.md) · [Project Structure](docs/getting-started/project-structure.md)
-- **Lua API Reference**: [API Index](docs/lua-api/README.md) · [Engine & Config](docs/lua-api/engine.md) · [Containers & Mosaic](docs/lua-api/containers.md) · [Components & Nodes](docs/lua-api/components.md) · [Canvas & Drawing](docs/lua-api/canvas.md) · [Metrics & Snapshots](docs/lua-api/metrics.md) · [Process Monitoring](docs/lua-api/processes.md) · [Backgrounds](docs/lua-api/backgrounds.md) · [Animations](docs/lua-api/animations.md) · [Themes](docs/lua-api/themes.md) · [Events & Input](docs/lua-api/events.md)
+- **Lua API Reference**: [API Index](docs/lua-api/README.md) · [Engine & Config](docs/lua-api/engine.md) · [Containers & Mosaic](docs/lua-api/containers.md) · [Components & Nodes](docs/lua-api/components.md) · [Canvas & Drawing](docs/lua-api/canvas.md) · [Metrics & Snapshots](docs/lua-api/metrics.md) · [Process Monitoring](docs/lua-api/processes.md) · [Backgrounds](docs/lua-api/backgrounds.md) · [Animations](docs/lua-api/animations.md) · [Themes](docs/lua-api/themes.md) · [Interactivity](docs/lua-api/interaction.md) · [Events & Input](docs/lua-api/events.md)
 - **Guides**: [Building Layouts](docs/guides/building-layouts.md) · [Working with Metrics](docs/guides/working-with-metrics.md) · [Creating Animations](docs/guides/creating-animations.md) · [Styling & Themes](docs/guides/styling.md) · [Performance](docs/guides/performance.md)
 - **Examples**: [Progressive Examples (1–9)](docs/examples/README.md)
 - **Platform Support**: [Linux](docs/platform-support/linux.md) · [macOS](docs/platform-support/macos.md) · [Compatibility Matrix](docs/platform-compatibility.md)

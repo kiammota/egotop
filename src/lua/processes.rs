@@ -379,29 +379,43 @@ impl UserData for LuaProcessView {
             let mut out_idx = 0usize;
             let mut matched = 0usize;
 
-            for proc_info in refs {
-                if let Some(ref key) = inner.lua_filter {
-                    let pred: Function = lua.registry_value(key)?;
-                    let full_tbl = process_to_lua_table(lua, proc_info, VALID_PROCESS_FIELDS)?;
-                    let keep: bool = pred.call(full_tbl)?;
-                    if !keep {
-                        continue;
+            let pred_fn: Option<Function> = match inner.lua_filter {
+                Some(ref key) => Some(lua.registry_value(key)?),
+                None => None,
+            };
+
+            let eval_result: mlua::Result<()> = crate::lua::editor::run_with_invocation_limits(
+                lua,
+                crate::lua::editor::FILTER_INSTRUCTION_BUDGET,
+                crate::lua::editor::INVOCATION_WALL_TIMEOUT_MS,
+                || {
+                    for proc_info in refs {
+                        if let Some(ref pred) = pred_fn {
+                            let full_tbl =
+                                process_to_lua_table(lua, proc_info, VALID_PROCESS_FIELDS)?;
+                            let keep: bool = pred.call(full_tbl)?;
+                            if !keep {
+                                continue;
+                            }
+                        }
+                        matched += 1;
+                        if let Some(lim) = inner.limit
+                            && out_idx >= lim
+                        {
+                            continue;
+                        }
+                        out_idx += 1;
+                        let row = process_to_lua_table(
+                            lua,
+                            proc_info,
+                            &inner.fields.iter().map(String::as_str).collect::<Vec<_>>(),
+                        )?;
+                        result.set(out_idx, row)?;
                     }
-                }
-                matched += 1;
-                if let Some(lim) = inner.limit
-                    && out_idx >= lim
-                {
-                    continue;
-                }
-                out_idx += 1;
-                let row = process_to_lua_table(
-                    lua,
-                    proc_info,
-                    &inner.fields.iter().map(String::as_str).collect::<Vec<_>>(),
-                )?;
-                result.set(out_idx, row)?;
-            }
+                    Ok(())
+                },
+            );
+            eval_result?;
 
             inner.last_matched_count = matched;
             if inner.lua_filter.is_none() {

@@ -6,7 +6,10 @@ pub use diagnostics::{CheckSeverity, ColorCapability, DiagnosticFinding, Termina
 
 use crossterm::{
     cursor,
-    event::{DisableMouseCapture, EnableMouseCapture},
+    event::{
+        DisableBracketedPaste, DisableMouseCapture, EnableBracketedPaste, EnableMouseCapture,
+        KeyboardEnhancementFlags, PopKeyboardEnhancementFlags, PushKeyboardEnhancementFlags,
+    },
     execute,
     style::ResetColor,
     terminal::{EnterAlternateScreen, LeaveAlternateScreen, disable_raw_mode, enable_raw_mode},
@@ -16,6 +19,7 @@ use std::io::{self, Stdout};
 use std::sync::atomic::{AtomicBool, Ordering};
 
 static TERMINAL_ACTIVE: AtomicBool = AtomicBool::new(false);
+static KITTY_KEYBOARD_ACTIVE: AtomicBool = AtomicBool::new(false);
 static TERMINATION_REQUESTED: AtomicBool = AtomicBool::new(false);
 #[cfg(unix)]
 static SIGNAL_HANDLERS_INSTALLED: AtomicBool = AtomicBool::new(false);
@@ -39,10 +43,25 @@ impl TerminalGuard {
             stdout,
             EnterAlternateScreen,
             EnableMouseCapture,
+            EnableBracketedPaste,
             cursor::Hide
         ) {
             let _ = restore_terminal();
             return Err(error);
+        }
+
+        if crossterm::terminal::supports_keyboard_enhancement().unwrap_or(false) {
+            if execute!(
+                stdout,
+                PushKeyboardEnhancementFlags(
+                    KeyboardEnhancementFlags::DISAMBIGUATE_ESCAPE_CODES
+                        | KeyboardEnhancementFlags::REPORT_EVENT_TYPES
+                )
+            )
+            .is_ok()
+            {
+                KITTY_KEYBOARD_ACTIVE.store(true, Ordering::SeqCst);
+            }
         }
 
         let backend = CrosstermBackend::new(stdout);
@@ -105,8 +124,12 @@ pub fn restore_terminal() -> io::Result<()> {
     if TERMINAL_ACTIVE.swap(false, Ordering::SeqCst) {
         let _ = disable_raw_mode();
         let mut stdout = io::stdout();
+        if KITTY_KEYBOARD_ACTIVE.swap(false, Ordering::SeqCst) {
+            let _ = execute!(stdout, PopKeyboardEnhancementFlags);
+        }
         let _ = execute!(
             stdout,
+            DisableBracketedPaste,
             DisableMouseCapture,
             ResetColor,
             cursor::Show,

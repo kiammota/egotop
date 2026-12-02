@@ -126,6 +126,40 @@ pub fn reset_canvas_scroll(owner_id: &str) {
     }
 }
 
+/// Sets the isolated scroll offset for a single Canvas/Container (`owner_id`), clamped to its max.
+pub fn set_canvas_scroll(owner_id: &str, offset: usize) {
+    if let Ok(mut reg) = scroll_registry().write() {
+        let entry = reg.canvases.entry(owner_id.to_string()).or_default();
+        entry.offset = offset.min(entry.max_scroll);
+    }
+}
+
+#[derive(Debug, Default, Clone)]
+struct FocusRenderSnapshot {
+    focused_id: Option<String>,
+    capture: crate::ui::interaction::CaptureMode,
+}
+
+static FOCUS_RENDER_SNAP: OnceLock<RwLock<FocusRenderSnapshot>> = OnceLock::new();
+
+pub fn publish_focus_render_state(
+    focused_id: Option<String>,
+    capture: crate::ui::interaction::CaptureMode,
+) {
+    let lock = FOCUS_RENDER_SNAP.get_or_init(|| RwLock::new(FocusRenderSnapshot::default()));
+    if let Ok(mut g) = lock.write() {
+        g.focused_id = focused_id;
+        g.capture = capture;
+    }
+}
+
+pub fn focused_render_state() -> (Option<String>, crate::ui::interaction::CaptureMode) {
+    let lock = FOCUS_RENDER_SNAP.get_or_init(|| RwLock::new(FocusRenderSnapshot::default()));
+    lock.read()
+        .map(|g| (g.focused_id.clone(), g.capture))
+        .unwrap_or((None, crate::ui::interaction::CaptureMode::None))
+}
+
 /// Resets all per-Canvas scroll states (e.g. on terminal resize or configuration reload).
 pub fn reset_all_canvas_scrolls() {
     if let Ok(mut reg) = scroll_registry().write() {
@@ -478,7 +512,12 @@ impl LuaCanvasInstance {
         }
 
         if let Ok(Value::Function(update_fn)) = fx.get::<Value>("update")
-            && let Err(e) = update_fn.call::<()>((step_dt, inner.elapsed, ctx.clone()))
+            && let Err(e) = crate::lua::editor::run_with_invocation_limits(
+                &inner.lua,
+                crate::lua::editor::RENDER_INSTRUCTION_BUDGET,
+                crate::lua::editor::INVOCATION_WALL_TIMEOUT_MS,
+                || update_fn.call::<()>((step_dt, inner.elapsed, ctx.clone())),
+            )
         {
             inner.last_error = Some(e.to_string());
             return;
@@ -493,7 +532,12 @@ impl LuaCanvasInstance {
             LuaCanvasHandle::new(Arc::clone(&self.canvas_buf), self.theme_snapshot.clone());
 
         if let Ok(Value::Function(render_fn)) = fx.get::<Value>("render")
-            && let Err(e) = render_fn.call::<()>((canvas_handle, ctx))
+            && let Err(e) = crate::lua::editor::run_with_invocation_limits(
+                &inner.lua,
+                crate::lua::editor::RENDER_INSTRUCTION_BUDGET,
+                crate::lua::editor::INVOCATION_WALL_TIMEOUT_MS,
+                || render_fn.call::<()>((canvas_handle, ctx)),
+            )
         {
             inner.last_error = Some(e.to_string());
         }
@@ -531,6 +575,7 @@ impl LuaCanvasInstance {
 
         if !inner.init_called {
             inner.init_called = true;
+            inner.accum_dt = 0.0;
             if let Ok(Value::Function(init_fn)) = fx.get::<Value>("init")
                 && let Err(e) = init_fn.call::<()>(ctx.clone())
             {
@@ -548,7 +593,12 @@ impl LuaCanvasInstance {
             LuaCanvasHandle::new(Arc::clone(&self.canvas_buf), self.theme_snapshot.clone());
 
         if let Ok(Value::Function(render_fn)) = fx.get::<Value>("render")
-            && let Err(e) = render_fn.call::<()>((canvas_handle, ctx))
+            && let Err(e) = crate::lua::editor::run_with_invocation_limits(
+                &inner.lua,
+                crate::lua::editor::RENDER_INSTRUCTION_BUDGET,
+                crate::lua::editor::INVOCATION_WALL_TIMEOUT_MS,
+                || render_fn.call::<()>((canvas_handle, ctx)),
+            )
         {
             inner.last_error = Some(e.to_string());
         }
@@ -599,6 +649,7 @@ impl LuaCanvasInstance {
             ("update", &inline.update_chunk),
             ("render", &inline.render_chunk),
             ("resize", &inline.resize_chunk),
+            ("on_event", &inline.on_event_chunk),
         ] {
             if let Err(e) = load_bc(k, b) {
                 init_err = Some(e);
@@ -783,6 +834,17 @@ fn build_script_ctx(
     ctx.set("time", elapsed)?;
     ctx.set("elapsed", elapsed)?;
     ctx.set("fps", fps)?;
+    let (foc_id, cap_mode) = focused_render_state();
+    let is_focused = foc_id.as_deref() == Some(owner_name);
+    ctx.set("focused", is_focused)?;
+    ctx.set(
+        "capture",
+        if is_focused {
+            cap_mode.as_str()
+        } else {
+            "none"
+        },
+    )?;
     ctx.set("scroll", canvas_scroll(owner_name))?;
     let owner_key = owner_name.to_string();
     let set_scroll_max_fn = lua.create_function(move |_, max_val: usize| {
@@ -801,6 +863,332 @@ fn build_script_ctx(
 
 /// Hosts a Lua effect module (`effects.<name>`) behind EgoTop's `BackgroundEffect` trait,
 /// rendering strictly onto the background's exclusive `CanvasBuffer` at its configured FPS.
+
+/// Normalized interaction event delivered to a container's `M.on_event(ev, ctx)` callback.
+#[derive(Debug, Clone)]
+pub enum LuaInteractionEvent {
+    Focus,
+    Blur,
+    Text(String),
+    Paste(String),
+    Key {
+        key: String,
+        mods: crate::terminal::input::NormalizedMods,
+        repeat: bool,
+    },
+    Mouse {
+        kind: &'static str,
+        button: &'static str,
+        x: i32,
+        y: i32,
+        mods: crate::terminal::input::NormalizedMods,
+        clicks: u8,
+        delta_y: i32,
+        region: Option<String>,
+        region_data: Option<serde_json::Value>,
+    },
+}
+
+/// Safe allowlisted actions queued by a Lua `on_event` handler for execution by `App`.
+#[derive(Debug, Clone, PartialEq)]
+pub enum LuaHandlerAction {
+    SetCapture(crate::ui::interaction::CaptureMode),
+    Focus(String),
+    RequestRedraw,
+    SetScroll(usize),
+    RunCommand(String),
+}
+
+/// Outcome of invoking a container's Lua `on_event(ev, ctx)` handler.
+#[derive(Debug, Clone, Default)]
+pub struct LuaEventDispatchOutcome {
+    pub handled_by_script: bool,
+    pub consumed: bool,
+    pub actions: Vec<LuaHandlerAction>,
+    pub error: Option<String>,
+}
+
+/// Validates that `cmd` is inside the v1 `ctx.run_command` allowlist (`:colorscheme` or `:layout` ONLY).
+pub fn validate_allowlisted_run_command(cmd: &str) -> Result<String, String> {
+    let trimmed = cmd.trim();
+    let stripped = trimmed.strip_prefix(':').unwrap_or(trimmed).trim();
+    let mut parts = stripped.split_whitespace();
+    let head = parts.next().unwrap_or("").to_ascii_lowercase();
+    match head.as_str() {
+        "colorscheme" | "layout" => {
+            if parts.next().is_none() {
+                Err(format!("ctx.run_command(':{head}') requires an argument"))
+            } else {
+                Ok(format!(":{stripped}"))
+            }
+        }
+        other => Err(format!(
+            "Command ':{other}' is not permitted in ctx.run_command(); v1 allowlist is strictly :colorscheme and :layout"
+        )),
+    }
+}
+
+impl LuaCanvasInstance {
+    /// Hit-tests local `(x, y)` coordinates against interactive regions registered during render.
+    pub fn hit_test_region(
+        &self,
+        local_x: i32,
+        local_y: i32,
+        scroll_offset: usize,
+    ) -> Option<crate::lua::canvas::InteractiveRegion> {
+        self.canvas_buf
+            .lock()
+            .ok()?
+            .hit_test_region(local_x, local_y, scroll_offset)
+            .cloned()
+    }
+
+    /// Invokes `M.on_event(ev, ctx)` under strict per-invocation instruction & wall-clock limits.
+    pub fn dispatch_event(
+        &mut self,
+        ev: &LuaInteractionEvent,
+        focused: bool,
+        capture: crate::ui::interaction::CaptureMode,
+    ) -> LuaEventDispatchOutcome {
+        let Some(inner) = self.inner.as_mut() else {
+            return LuaEventDispatchOutcome::default();
+        };
+        let Ok(fx) = inner.lua.registry_value::<Table>(&inner.module_key) else {
+            return LuaEventDispatchOutcome::default();
+        };
+        let Ok(st) = inner.lua.registry_value::<Table>(&inner.state_key) else {
+            return LuaEventDispatchOutcome::default();
+        };
+
+        // Ensure M.init(ctx) ran at least once before first event
+        if !inner.init_called {
+            inner.init_called = true;
+            if let Ok(Value::Function(init_fn)) = fx.get::<Value>("init") {
+                if let Ok(init_ctx) = build_script_ctx(
+                    &self.owner_name,
+                    &self.owner_description,
+                    &self.theme_snapshot,
+                    &inner.lua,
+                    inner.width,
+                    inner.height,
+                    0.0,
+                    inner.elapsed,
+                    inner.fps,
+                    Some(st.clone()),
+                ) {
+                    let _ = crate::lua::editor::run_with_invocation_limits(
+                        &inner.lua,
+                        crate::lua::editor::HANDLER_INSTRUCTION_BUDGET,
+                        crate::lua::editor::INVOCATION_WALL_TIMEOUT_MS,
+                        || init_fn.call::<()>(init_ctx),
+                    );
+                }
+            }
+        }
+
+        let Ok(Value::Function(on_event_fn)) = fx.get::<Value>("on_event") else {
+            return LuaEventDispatchOutcome::default();
+        };
+
+        let actions: Arc<Mutex<Vec<LuaHandlerAction>>> = Arc::new(Mutex::new(Vec::new()));
+        let Ok(ctx) = build_script_ctx(
+            &self.owner_name,
+            &self.owner_description,
+            &self.theme_snapshot,
+            &inner.lua,
+            inner.width,
+            inner.height,
+            0.0,
+            inner.elapsed,
+            inner.fps,
+            Some(st),
+        ) else {
+            return LuaEventDispatchOutcome::default();
+        };
+
+        let _ = ctx.set("focused", focused);
+        let _ = ctx.set("capture", capture.as_str());
+
+        // Allowlisted action callbacks
+        {
+            let q = Arc::clone(&actions);
+            let _ = ctx.set(
+                "set_capture",
+                inner
+                    .lua
+                    .create_function(move |_, mode: String| {
+                        let parsed = crate::ui::interaction::CaptureMode::parse(&mode)
+                            .map_err(mlua::Error::runtime)?;
+                        q.lock().unwrap().push(LuaHandlerAction::SetCapture(parsed));
+                        Ok(())
+                    })
+                    .unwrap(),
+            );
+        }
+        {
+            let q = Arc::clone(&actions);
+            let _ = ctx.set(
+                "focus",
+                inner
+                    .lua
+                    .create_function(move |_, target: String| {
+                        q.lock().unwrap().push(LuaHandlerAction::Focus(target));
+                        Ok(())
+                    })
+                    .unwrap(),
+            );
+        }
+        {
+            let q = Arc::clone(&actions);
+            let _ = ctx.set(
+                "request_redraw",
+                inner
+                    .lua
+                    .create_function(move |_, ()| {
+                        q.lock().unwrap().push(LuaHandlerAction::RequestRedraw);
+                        Ok(())
+                    })
+                    .unwrap(),
+            );
+        }
+        {
+            let q = Arc::clone(&actions);
+            let owner = self.owner_name.clone();
+            let _ = ctx.set(
+                "set_scroll",
+                inner
+                    .lua
+                    .create_function(move |_, offset: usize| {
+                        set_canvas_scroll(&owner, offset);
+                        q.lock().unwrap().push(LuaHandlerAction::SetScroll(offset));
+                        Ok(())
+                    })
+                    .unwrap(),
+            );
+        }
+        {
+            let q = Arc::clone(&actions);
+            let _ = ctx.set(
+                "run_command",
+                inner
+                    .lua
+                    .create_function(move |_, cmd: String| {
+                        let validated =
+                            validate_allowlisted_run_command(&cmd).map_err(mlua::Error::runtime)?;
+                        q.lock()
+                            .unwrap()
+                            .push(LuaHandlerAction::RunCommand(validated));
+                        Ok(())
+                    })
+                    .unwrap(),
+            );
+        }
+
+        // Build event Lua table
+        let Ok(ev_tbl) = build_lua_event_table(&inner.lua, ev) else {
+            return LuaEventDispatchOutcome::default();
+        };
+
+        let call_res = crate::lua::editor::run_with_invocation_limits(
+            &inner.lua,
+            crate::lua::editor::HANDLER_INSTRUCTION_BUDGET,
+            crate::lua::editor::INVOCATION_WALL_TIMEOUT_MS,
+            || on_event_fn.call::<Value>((ev_tbl, ctx)),
+        );
+
+        let collected = actions.lock().unwrap().clone();
+        match call_res {
+            Ok(Value::Boolean(true)) => LuaEventDispatchOutcome {
+                handled_by_script: true,
+                consumed: true,
+                actions: collected,
+                error: None,
+            },
+            Ok(_) => LuaEventDispatchOutcome {
+                handled_by_script: true,
+                consumed: false,
+                actions: collected,
+                error: None,
+            },
+            Err(e) => {
+                let msg = e.to_string();
+                inner.last_error = Some(msg.clone());
+                LuaEventDispatchOutcome {
+                    handled_by_script: true,
+                    consumed: false,
+                    actions: Vec::new(),
+                    error: Some(msg),
+                }
+            }
+        }
+    }
+}
+
+fn build_lua_event_table(lua: &Lua, ev: &LuaInteractionEvent) -> mlua::Result<Table> {
+    let t = lua.create_table()?;
+    match ev {
+        LuaInteractionEvent::Focus => {
+            t.set("type", "focus")?;
+        }
+        LuaInteractionEvent::Blur => {
+            t.set("type", "blur")?;
+        }
+        LuaInteractionEvent::Text(text) => {
+            t.set("type", "text")?;
+            t.set("text", text.as_str())?;
+        }
+        LuaInteractionEvent::Paste(text) => {
+            t.set("type", "paste")?;
+            t.set("text", text.as_str())?;
+        }
+        LuaInteractionEvent::Key { key, mods, repeat } => {
+            t.set("type", "key")?;
+            t.set("key", key.as_str())?;
+            t.set("repeat", *repeat)?;
+            let mt = lua.create_table()?;
+            mt.set("ctrl", mods.ctrl)?;
+            mt.set("alt", mods.alt)?;
+            mt.set("shift", mods.shift)?;
+            mt.set("super", mods.super_key)?;
+            t.set("mods", mt)?;
+        }
+        LuaInteractionEvent::Mouse {
+            kind,
+            button,
+            x,
+            y,
+            mods,
+            clicks,
+            delta_y,
+            region,
+            region_data,
+        } => {
+            t.set("type", "mouse")?;
+            t.set("kind", *kind)?;
+            t.set("button", *button)?;
+            t.set("x", *x)?;
+            t.set("y", *y)?;
+            t.set("clicks", *clicks)?;
+            t.set("delta_y", *delta_y)?;
+            if let Some(r) = region {
+                t.set("region", r.as_str())?;
+            }
+            if let Some(d) = region_data
+                && let Ok(lv) = mlua::LuaSerdeExt::to_value(lua, d)
+            {
+                t.set("region_data", lv)?;
+            }
+            let mt = lua.create_table()?;
+            mt.set("ctrl", mods.ctrl)?;
+            mt.set("alt", mods.alt)?;
+            mt.set("shift", mods.shift)?;
+            mt.set("super", mods.super_key)?;
+            t.set("mods", mt)?;
+        }
+    }
+    Ok(t)
+}
+
 pub struct LuaEffectAdapter {
     spec: LuaEffectSpec,
     host: LuaCanvasInstance,

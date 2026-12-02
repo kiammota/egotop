@@ -50,6 +50,9 @@ pub struct TerminalDiagnostics {
     pub colorterm: Option<String>,
     pub width: u16,
     pub height: u16,
+    pub kitty_keyboard_supported: bool,
+    pub bracketed_paste_supported: bool,
+    pub sgr_mouse_supported: bool,
     pub findings: Vec<DiagnosticFinding>,
 }
 
@@ -162,6 +165,36 @@ impl TerminalDiagnostics {
             });
         }
 
+        let kitty_keyboard_supported =
+            crossterm::terminal::supports_keyboard_enhancement().unwrap_or(false);
+        let bracketed_paste_supported = !matches!(term.as_deref(), Some("dumb"));
+        let sgr_mouse_supported = !matches!(term.as_deref(), Some("dumb"));
+        findings.push(DiagnosticFinding {
+            severity: CheckSeverity::Info,
+            label: "Keyboard Protocol".to_string(),
+            detail: if kitty_keyboard_supported {
+                "Kitty keyboard protocol (enhanced)".to_string()
+            } else {
+                "Legacy VT/xterm (fallback)".to_string()
+            },
+        });
+        findings.push(DiagnosticFinding {
+            severity: CheckSeverity::Info,
+            label: "Bracketed Paste / SGR Mouse".to_string(),
+            detail: format!(
+                "paste={}, sgr_mouse={}",
+                if bracketed_paste_supported {
+                    "enabled"
+                } else {
+                    "fallback"
+                },
+                if sgr_mouse_supported {
+                    "enabled"
+                } else {
+                    "disabled"
+                }
+            ),
+        });
         Self {
             color_capability,
             utf8_supported,
@@ -170,6 +203,9 @@ impl TerminalDiagnostics {
             colorterm,
             width,
             height,
+            kitty_keyboard_supported,
+            bracketed_paste_supported,
+            sgr_mouse_supported,
             findings,
         }
     }

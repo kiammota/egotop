@@ -163,6 +163,8 @@ registry:register("processes", egotop.container({
     },
 }))
 
+
+
 -- 2-column layout: Arch Logo + System Info on the left, Live Telemetry + Processes on the right
 registry:layout(egotop.mosaic({
     padding = 1,

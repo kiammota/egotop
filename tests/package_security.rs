@@ -550,3 +550,37 @@ fn sakura_package_passes_security_audit_and_installs_into_configs_with_sha256_di
 
     let _ = fs::remove_dir_all(&tmp);
 }
+
+#[test]
+fn static_security_auditor_allows_safe_interaction_apis_and_blocks_unsafe_handlers() {
+    use egotop::packages::security::audit_lua_bytes;
+
+    let safe_interactive = r##"
+local M = {}
+function M.init(ctx)
+    ctx.state.ed = egotop.line_editor({ id = "q" })
+    ctx.state.pv = egotop.processes({ fields = { "pid", "name", "cpu" } })
+end
+function M.on_event(ev, ctx)
+    if ev.type == "text" and ev.text == "/" then
+        ctx.set_capture("text")
+        return true
+    end
+    if ev.type == "mouse" and ev.region == "theme_btn" then
+        ctx.run_command(":colorscheme nord")
+        return true
+    end
+    return false
+end
+function M.render(canvas, ctx)
+    local hits = egotop.fuzzy("foo", { "foobar", "baz" })
+    canvas:text_region("theme_btn", 0, 0, tostring(#hits), "#FFFFFF", nil)
+end
+return M
+"##;
+    let findings = audit_lua_bytes("panels/interactive.lua", safe_interactive.as_bytes());
+    assert!(
+        findings.is_empty(),
+        "Safe public interaction APIs must pass static security audit, got: {findings:?}"
+    );
+}

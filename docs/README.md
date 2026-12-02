@@ -22,6 +22,7 @@ Welcome to the official Egotop documentation. Every function signature, paramete
 - [Backgrounds & Effects](lua-api/backgrounds.md) — `egotop.background`, background effects, and isolated effect modules.
 - [Animations & Intros](lua-api/animations.md) — `egotop.intro`, animation runtime helpers (`tween`, `timeline`, `parallel`, `reveal`), and built-in animations.
 - [Themes](lua-api/themes.md) — `egotop.theme`, palette schema, borders, and writing custom themes.
+- [Keyboard & Mouse Interactivity](lua-api/interaction.md) — focus model, `M.on_event`, interactive regions, `egotop.line_editor`, `egotop.fuzzy`, stateful pages.
 - [Events, Scroll & Commands](lua-api/events.md) — decoupled input architecture, `ctx.scroll` / `ctx.set_scroll_max`, keybindings, and `:` commands.
 
 ## Practical Guides

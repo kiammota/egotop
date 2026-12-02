@@ -369,6 +369,7 @@ pub fn register_sys_api(lua: &Lua, egotop: &Table) -> mlua::Result<()> {
     egotop.set("sys", read.clone())?;
     egotop.set("metrics", read)?;
     crate::lua::processes::register_process_api(lua, egotop)?;
+    crate::lua::editor::register_interaction_helpers(lua, egotop)?;
     Ok(())
 }
 

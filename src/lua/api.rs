@@ -630,19 +630,27 @@ pub fn register_egotop_api(lua: &Lua, state: Arc<Mutex<LuaConfigBundle>>) -> mlu
                     "update",
                     "render",
                     "on_render",
+                    "on_event",
                     "resize",
+                    "focusable",
+                    "focus_order",
                 ],
             )?;
-            for cb_key in ["init", "update", "render", "on_render", "resize"] {
+            for cb_key in [
+                "init",
+                "update",
+                "render",
+                "on_render",
+                "on_event",
+                "resize",
+            ] {
                 let v = tbl.get::<Value>(cb_key)?;
-
                 if !matches!(v, Value::Nil | Value::Function(_)) {
                     return Err(mlua::Error::runtime(format!(
                         "egotop.container().{cb_key} must be a function"
                     )));
                 }
             }
-
             tbl.set("__egotop_container", true)?;
             Ok(tbl)
         })?,
@@ -677,18 +685,19 @@ fn parse_mosaic_node(
                 "egotop.mosaic()",
                 &tbl,
                 &[
-                    "__egotop_mosaic",
                     "id",
                     "direction",
-                    "default_direction",
                     "split",
                     "ratio",
-                    "default_ratio",
                     "children",
                     "padding",
                     "gap",
                     "min_container_width",
                     "cell_aspect",
+                    "__egotop_mosaic",
+                    "default_ratio",
+                    "default_direction",
+                    "containers",
                 ],
             )?;
             if let Ok(id) = tbl.get::<String>("id") {
@@ -795,6 +804,7 @@ fn build_mosaic_chain(
 
 /// Strictly validates that every string key in a Lua options table belongs to `allowed`.
 /// Rejects unknown or misspelled fields immediately with a clear, actionable error message.
+
 fn finite_clamp_f32(v: f32, lo: f32, hi: f32, fallback: f32) -> f32 {
     if v.is_nan() {
         fallback
@@ -1115,6 +1125,9 @@ pub fn apply_theme_table(tbl: &Table, cfg: &mut ThemeConfig) {
     }
     if let Ok(v) = tbl.get::<String>("danger") {
         cfg.danger = v;
+    }
+    if let Ok(v) = tbl.get::<String>("focus_border") {
+        cfg.focus_border = Some(v);
     }
     if let Ok(v) = tbl.get::<String>("border_type")
         && let Ok(parsed) = parse_border_style(&v)
@@ -1545,7 +1558,10 @@ fn parse_container_table(tbl: &Table, index: usize) -> mlua::Result<ContainerCon
             "update",
             "render",
             "on_render",
+            "on_event",
             "resize",
+            "focusable",
+            "focus_order",
         ],
     )?;
     let mut c = ContainerConfig::default();
@@ -1750,13 +1766,26 @@ fn parse_container_table(tbl: &Table, index: usize) -> mlua::Result<ContainerCon
     let init_fn = callback("init", None);
     let update_fn = callback("update", None);
     let render_fn = callback("render", Some("on_render"));
+    if let Ok(Some(v)) = tbl.get::<Option<bool>>("focusable") {
+        c.focusable = Some(v);
+    }
+    if let Ok(Some(v)) = tbl.get::<Option<i32>>("focus_order") {
+        c.focus_order = Some(v);
+    }
     let resize_fn = callback("resize", None);
-    if init_fn.is_some() || update_fn.is_some() || render_fn.is_some() || resize_fn.is_some() {
+    let on_event_fn = callback("on_event", None);
+    if init_fn.is_some()
+        || update_fn.is_some()
+        || render_fn.is_some()
+        || resize_fn.is_some()
+        || on_event_fn.is_some()
+    {
         c.inline_lua = Some(InlineLuaScript {
             init_chunk: init_fn.map(|f| f.dump(false)),
             update_chunk: update_fn.map(|f| f.dump(false)),
             render_chunk: render_fn.map(|f| f.dump(false)),
             resize_chunk: resize_fn.map(|f| f.dump(false)),
+            on_event_chunk: on_event_fn.map(|f| f.dump(false)),
             fields: c.content.fields.clone(),
         });
         c.kind = ComponentKind::Canvas;

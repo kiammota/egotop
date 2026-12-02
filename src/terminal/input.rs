@@ -1,15 +1,176 @@
-use crossterm::event::{self, Event, KeyEvent, KeyEventKind, MouseEvent};
+use crossterm::event::{self, Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers, MouseEvent};
 use std::time::{Duration, Instant};
 
 /// Maximum number of queued terminal events drained in a single non-blocking pass.
 /// Prevents an adversarial input storm from starving rendering while preserving FIFO order.
 const MAX_DRAIN_PER_PASS: usize = 256;
 
+/// Maximum UTF-8 bytes accepted in a single bracketed paste event (64 KiB).
+pub const MAX_PASTE_BYTES: usize = 64 * 1024;
+
 #[derive(Debug, Clone)]
 pub enum InputEvent {
     Key(KeyEvent),
     Mouse(MouseEvent),
+    Paste(String),
+    FocusLost,
     Resize(u16, u16),
+}
+
+/// Modifier flags exposed uniformly to Lua key/mouse events.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct NormalizedMods {
+    pub ctrl: bool,
+    pub alt: bool,
+    pub shift: bool,
+    pub super_key: bool,
+}
+
+impl NormalizedMods {
+    pub fn from_crossterm(m: KeyModifiers) -> Self {
+        Self {
+            ctrl: m.contains(KeyModifiers::CONTROL),
+            alt: m.contains(KeyModifiers::ALT),
+            shift: m.contains(KeyModifiers::SHIFT),
+            super_key: m.contains(KeyModifiers::SUPER),
+        }
+    }
+
+    pub fn has_command_mod(self) -> bool {
+        self.ctrl || self.alt || self.super_key
+    }
+}
+
+/// Strictly context-independent normalized keyboard/paste event:
+/// - Any printable `KeyCode::Char(ch)` without ctrl/alt/super ALWAYS produces `Text`.
+/// - Structural keys and keys with ctrl/alt/super ALWAYS produce `Key`.
+/// - A single keypress NEVER produces both `Text` and `Key`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum NormalizedKeyInput {
+    Text(String),
+    Key {
+        key: String,
+        mods: NormalizedMods,
+        repeat: bool,
+    },
+}
+
+/// Normalizes a crossterm `KeyEvent` according to the context-independent spec rule.
+pub fn normalize_key_event(ev: &KeyEvent) -> Option<NormalizedKeyInput> {
+    let mods = NormalizedMods::from_crossterm(ev.modifiers);
+    let repeat = ev.kind == KeyEventKind::Repeat;
+
+    match ev.code {
+        KeyCode::Char(ch) if !mods.has_command_mod() && !ch.is_control() => {
+            Some(NormalizedKeyInput::Text(ch.to_string()))
+        }
+        KeyCode::Char(' ') => Some(NormalizedKeyInput::Key {
+            key: "space".to_string(),
+            mods,
+            repeat,
+        }),
+        KeyCode::Char(ch) => Some(NormalizedKeyInput::Key {
+            key: ch.to_lowercase().to_string(),
+            mods,
+            repeat,
+        }),
+        KeyCode::Enter => Some(NormalizedKeyInput::Key {
+            key: "enter".into(),
+            mods,
+            repeat,
+        }),
+        KeyCode::Esc => Some(NormalizedKeyInput::Key {
+            key: "esc".into(),
+            mods,
+            repeat,
+        }),
+        KeyCode::Tab => Some(NormalizedKeyInput::Key {
+            key: "tab".into(),
+            mods,
+            repeat,
+        }),
+        KeyCode::BackTab => Some(NormalizedKeyInput::Key {
+            key: "backtab".into(),
+            mods: NormalizedMods {
+                shift: true,
+                ..mods
+            },
+            repeat,
+        }),
+        KeyCode::Backspace => Some(NormalizedKeyInput::Key {
+            key: "backspace".into(),
+            mods,
+            repeat,
+        }),
+        KeyCode::Delete => Some(NormalizedKeyInput::Key {
+            key: "delete".into(),
+            mods,
+            repeat,
+        }),
+        KeyCode::Insert => Some(NormalizedKeyInput::Key {
+            key: "insert".into(),
+            mods,
+            repeat,
+        }),
+        KeyCode::Left => Some(NormalizedKeyInput::Key {
+            key: "left".into(),
+            mods,
+            repeat,
+        }),
+        KeyCode::Right => Some(NormalizedKeyInput::Key {
+            key: "right".into(),
+            mods,
+            repeat,
+        }),
+        KeyCode::Up => Some(NormalizedKeyInput::Key {
+            key: "up".into(),
+            mods,
+            repeat,
+        }),
+        KeyCode::Down => Some(NormalizedKeyInput::Key {
+            key: "down".into(),
+            mods,
+            repeat,
+        }),
+        KeyCode::Home => Some(NormalizedKeyInput::Key {
+            key: "home".into(),
+            mods,
+            repeat,
+        }),
+        KeyCode::End => Some(NormalizedKeyInput::Key {
+            key: "end".into(),
+            mods,
+            repeat,
+        }),
+        KeyCode::PageUp => Some(NormalizedKeyInput::Key {
+            key: "pageup".into(),
+            mods,
+            repeat,
+        }),
+        KeyCode::PageDown => Some(NormalizedKeyInput::Key {
+            key: "pagedown".into(),
+            mods,
+            repeat,
+        }),
+        KeyCode::F(n) => Some(NormalizedKeyInput::Key {
+            key: format!("f{n}"),
+            mods,
+            repeat,
+        }),
+        _ => None,
+    }
+}
+
+/// Truncates a pasted string cleanly on a UTF-8 char boundary to at most `MAX_PASTE_BYTES`.
+pub fn clamp_paste_payload(raw: String) -> String {
+    if raw.len() <= MAX_PASTE_BYTES {
+        return raw;
+    }
+    let mut end = MAX_PASTE_BYTES;
+    while end > 0 && !raw.is_char_boundary(end) {
+        end -= 1;
+    }
+    raw[..end].to_string()
 }
 
 /// Polls for a single input event up to `timeout`.
@@ -22,8 +183,12 @@ pub fn poll_event(timeout: Duration) -> std::io::Result<Option<InputEvent>> {
 
 fn read_single_filtered_event() -> std::io::Result<Option<InputEvent>> {
     match event::read()? {
-        Event::Key(key) if key.kind == KeyEventKind::Press => Ok(Some(InputEvent::Key(key))),
+        Event::Key(key) if matches!(key.kind, KeyEventKind::Press | KeyEventKind::Repeat) => {
+            Ok(Some(InputEvent::Key(key)))
+        }
         Event::Mouse(mouse) => Ok(Some(InputEvent::Mouse(mouse))),
+        Event::Paste(text) => Ok(Some(InputEvent::Paste(clamp_paste_payload(text)))),
+        Event::FocusLost => Ok(Some(InputEvent::FocusLost)),
         Event::Resize(w, h) => Ok(Some(InputEvent::Resize(w, h))),
         _ => Ok(None),
     }
@@ -106,10 +271,7 @@ impl InputRenderScheduler {
         }
         self.target_fps = clamped;
         self.frame_budget = Duration::from_secs_f64(1.0 / (clamped as f64));
-        let max_next = now + self.frame_budget;
-        if self.next_anim_tick > max_next {
-            self.next_anim_tick = max_next;
-        }
+        self.next_anim_tick = now + self.frame_budget;
     }
 
     /// Marks that an input event mutated UI state and requires an immediate redraw,

@@ -2,6 +2,7 @@ pub mod animation_runtime;
 pub mod api;
 pub mod builtins;
 pub mod canvas;
+pub mod editor;
 pub mod effects;
 pub mod fonts;
 pub mod metrics;

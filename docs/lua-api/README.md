@@ -17,6 +17,7 @@ Egotop embeds **Lua 5.4** (`mlua`) and exposes the global `egotop` table. Lua de
 | [Backgrounds & Effects](backgrounds.md) | `egotop.background`, background effects, and isolated effect modules |
 | [Animations & Intros](animations.md) | `egotop.intro`, animation runtime helpers (`tween`, `timeline`, `parallel`, `reveal`) |
 | [Themes](themes.md) | `egotop.theme`, palette schema, borders, glyphs, and custom theme modules |
+| [Keyboard & Mouse Interactivity](interaction.md) | Focus model, `M.on_event`, `canvas:region`, `egotop.line_editor`, `egotop.fuzzy`, stateful pages |
 | [Events, Scroll & Commands](events.md) | Decoupled input, `ctx.scroll`, `ctx.set_scroll_max`, keybindings, and `:` commands |
 
 ## Core Architectural Rules

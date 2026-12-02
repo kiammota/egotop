@@ -15,11 +15,16 @@ pub struct Theme {
     pub muted: Color,
     pub border: Color,
     pub danger: Color,
+    pub focus_border: Option<Color>,
     pub border_type: BorderType,
     pub borders: BorderChars,
 }
 
 impl Theme {
+    pub fn effective_focus_border(&self) -> Color {
+        self.focus_border.unwrap_or(self.primary)
+    }
+
     pub fn from_config(cfg: &ThemeConfig) -> Self {
         let mut base = preset_theme(&cfg.name);
 
@@ -49,6 +54,11 @@ impl Theme {
         }
         if !cfg.danger.is_empty() {
             base.danger = parse_color(&cfg.danger, base.danger);
+        }
+        if let Some(ref fb) = cfg.focus_border
+            && !fb.is_empty()
+        {
+            base.focus_border = Some(parse_color(fb, base.primary));
         }
 
         base.set_border_style(cfg.border_type);
@@ -113,6 +123,7 @@ pub fn preset_theme(name: &str) -> Theme {
             muted: Color::Rgb(118, 104, 150),
             border: Color::Rgb(180, 40, 140),
             danger: Color::Rgb(255, 68, 85),
+            focus_border: None,
             border_type: BorderType::Rounded,
             borders: BorderChars::from_style(BorderStyle::Rounded),
         },
@@ -127,6 +138,7 @@ pub fn preset_theme(name: &str) -> Theme {
             muted: Color::Rgb(129, 161, 193),
             border: Color::Rgb(76, 86, 106),
             danger: Color::Rgb(191, 97, 106),
+            focus_border: None,
             border_type: BorderType::Rounded,
             borders: BorderChars::from_style(BorderStyle::Rounded),
         },
@@ -141,6 +153,7 @@ pub fn preset_theme(name: &str) -> Theme {
             muted: Color::Rgb(140, 96, 32),
             border: Color::Rgb(160, 100, 0),
             danger: Color::Rgb(255, 70, 50),
+            focus_border: None,
             border_type: BorderType::Plain,
             borders: BorderChars::from_style(BorderStyle::Plain),
         },
@@ -155,6 +168,7 @@ pub fn preset_theme(name: &str) -> Theme {
             muted: Color::Rgb(98, 114, 164),
             border: Color::Rgb(189, 147, 249),
             danger: Color::Rgb(255, 85, 85),
+            focus_border: None,
             border_type: BorderType::Rounded,
             borders: BorderChars::from_style(BorderStyle::Rounded),
         },
@@ -169,6 +183,7 @@ pub fn preset_theme(name: &str) -> Theme {
             muted: Color::Rgb(95, 125, 107),
             border: Color::Rgb(31, 122, 76),
             danger: Color::Rgb(255, 85, 85),
+            focus_border: None,
             border_type: BorderType::Rounded,
             borders: BorderChars::from_style(BorderStyle::Rounded),
         },

@@ -305,6 +305,8 @@ pub struct ThemeConfig {
     pub muted: String,
     pub border: String,
     pub danger: String,
+    #[serde(default)]
+    pub focus_border: Option<String>,
     pub border_type: BorderStyle,
     pub borders: BorderCharsConfig,
 }
@@ -323,6 +325,7 @@ impl Default for ThemeConfig {
             muted: "#5F7D6B".to_string(),
             border: "#1F7A4C".to_string(),
             danger: "#FF5555".to_string(),
+            focus_border: None,
             border_type: BorderStyle::Rounded,
             borders: BorderCharsConfig::default(),
         }

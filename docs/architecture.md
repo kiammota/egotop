@@ -113,3 +113,7 @@ The ownership invariants are enforced directly by Rust types and module privacy 
 2. **Watch and debounce**: `src/runtime/watcher.rs` and `src/runtime/debouncer.rs` watch `~/.config/egotop/` and trigger full reloads through `ConfigurationRuntime`.
 3. **Last-known-good protection**: On syntax, schema, or semantic validation errors, the runtime records structured diagnostics and keeps the previous valid configuration active.
 4. **State cleanup**: When a Container is removed, hidden, replaced, or reloaded, `ComponentAnimationStore::update_all` prunes all inactive container and `<container>::node::<index>` animation states so no stale rendering state remains.
+
+## Interactivity & Focus Architecture
+
+Focus, text capture, pointer capture, stateful pages, and handler circuit-breakers are owned in Rust (`src/ui/interaction.rs`), while Lua panels implement `M.on_event(ev, ctx)` and register local-coordinate regions via `canvas:region` / `canvas:text_region`. See [docs/specs/interaction.md](specs/interaction.md) and [docs/lua-api/interaction.md](lua-api/interaction.md).

@@ -439,6 +439,10 @@ fn sakura_processes_panel_renders_cleanly_across_resolutions_and_states() {
         ],
     }));
     let lua = make_lua_with_monitor(Arc::clone(&mon));
+    let pkg: Table = lua.globals().get("package").unwrap();
+    let cur_p: String = pkg.get("path").unwrap_or_default();
+    pkg.set("path", format!("configs/sakura/?.lua;{cur_p}"))
+        .unwrap();
     let src = std::fs::read_to_string("configs/sakura/panels/processes.lua")
         .expect("configs/sakura/panels/processes.lua must exist");
     let module: Table = lua.load(&src).eval().expect("eval sakura processes.lua");
@@ -455,19 +459,15 @@ fn sakura_processes_panel_renders_cleanly_across_resolutions_and_states() {
     .unwrap();
     init.call::<()>(ctx.clone()).expect("init sakura processes");
 
+    let theme = egotop::ui::theme::Theme::from_config(&egotop::config::ThemeConfig::default());
     for (w, h) in [(32u16, 8u16), (56u16, 12u16), (90u16, 20u16)] {
-        let canvas = lua.create_table().unwrap();
-        canvas.set("width", w).unwrap();
-        canvas.set("height", h).unwrap();
-        canvas
-            .set(
-                "text",
-                lua.create_function(
-                    |_, (_c, _x, _y, _s, _col): (Table, i32, i32, String, Option<String>)| Ok(()),
-                )
-                .unwrap(),
-            )
-            .unwrap();
+        let buf = Arc::new(std::sync::Mutex::new(egotop::lua::CanvasBuffer::new_named(
+            "processes",
+            "",
+            w,
+            h,
+        )));
+        let canvas = egotop::lua::LuaCanvasHandle::new(buf, theme.clone());
         render
             .call::<()>((canvas, ctx.clone()))
             .unwrap_or_else(|e| panic!("sakura processes render failed at {w}x{h}: {e}"));

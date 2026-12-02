@@ -429,7 +429,7 @@ pub fn render_scatter_points(buf: &mut CanvasBuffer, spec: &ScatterPointsSpec) {
         let base = spec.seed.wrapping_add((i as u32).wrapping_mul(53));
         let u = spec.u_min + hash_f32(base.wrapping_add(11)) * u_span;
         let v = spec.v_min + hash_f32(base.wrapping_add(29)) * v_span;
-        let phase = hash_f32(base.wrapping_add(47)) * 6.283;
+        let phase = hash_f32(base.wrapping_add(47)) * std::f32::consts::TAU;
         let pulse = 0.5 + 0.5 * (spec.time * spec.pulse_speed + phase).sin();
         if pulse < spec.threshold {
             continue;
@@ -1058,7 +1058,7 @@ pub fn render_particle_field(buf: &mut CanvasBuffer, spec: &ParticleFieldSpec) {
         let depth = hash_f32(base.wrapping_add(1));
         let u0 = hash_f32(base.wrapping_add(2));
         let v0 = hash_f32(base.wrapping_add(3));
-        let phase = hash_f32(base.wrapping_add(4)) * 6.283;
+        let phase = hash_f32(base.wrapping_add(4)) * std::f32::consts::TAU;
         let speed_var = 0.65 + hash_f32(base.wrapping_add(5)) * 0.70;
 
         let depth_scale = 0.42 + depth * 0.85;

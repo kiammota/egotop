@@ -21,6 +21,7 @@ tests/
 ├── invalid-configs/                 # Intentionally broken Lua configs (8 categories)
 ├── fixtures/                        # Valid & edge-case Lua configuration fixtures
 ├── input_decoupling.rs              # Decoupled immediate input & scroll bounds tests
+├── interaction_system.rs            # Focus, ABNT2 text/key/paste, regions, line_editor, fuzzy, stateful pages, sandbox
 ├── process_monitoring.rs            # Non-blocking Rust process monitor + egotop.processes() Lua API tests
 ├── platform_compatibility.rs        # Cross-platform Linux/macOS provider & official panel render tests
 ├── node_canvas_architecture.rs      # Native node-based Canvas tiling & rendering tests
@@ -71,6 +72,7 @@ tests/
 | `egotop.container_styles(styles)` | Yes | — | Yes | Covered (`api_functions`) |
 | `egotop.sys()` / `egotop.metrics()` | Yes | Yes | Yes | Covered (`api_functions`, `canvas_and_metrics`, `regressions`) |
 | `egotop.processes(options)` & `LuaProcessView` | Yes | Yes | Yes | Covered (`process_monitoring`) |
+| `egotop.line_editor`, `egotop.fuzzy`, `canvas:region`, `M.on_event`, stateful pages | Yes | Yes | Yes | Covered (`interaction_system`, `package_security`) |
 | `egotop.math.*` (11 helpers) | Yes | — | Yes | Covered (`api_functions`, `canvas_and_metrics`) |
 | `Canvas` UserData (7 fields + 33 methods) | Yes | Yes | Yes | Covered (`canvas_and_metrics`, `fuzz_and_properties`) |
 | VM Sandbox (hooks, memory limit, `os`/`io`, isolation) | Yes | Yes | Yes | Covered (`runtime_isolation`, `package_security`) |

@@ -72,6 +72,7 @@ pub struct App {
     fps: f32,
     status_toast: Option<(String, Instant)>,
     command_preview_backup: Option<CommandPreviewBackup>,
+    interaction: crate::ui::interaction::InteractionState,
 }
 
 #[derive(Clone)]
@@ -231,6 +232,7 @@ impl App {
                 })
                 .map(|m| (m, Instant::now() + Duration::from_secs(4))),
             command_preview_backup: None,
+            interaction: crate::ui::interaction::InteractionState::new(),
         }
     }
 
@@ -256,6 +258,10 @@ impl App {
             // 1. Drain any immediately ready keyboard/mouse/resize events first (zero latency).
             pending_events.clear();
             let _ = poll_and_drain_events(Duration::ZERO, &mut pending_events)?;
+            crate::lua::effects::publish_focus_render_state(
+                self.interaction.focused().map(str::to_string),
+                self.interaction.capture(),
+            );
             let mut batch_changed = false;
             for ev in pending_events.drain(..) {
                 if self.handle_input_event(ev, &mut guard, &mut last_sys_refresh)? {
@@ -462,6 +468,7 @@ impl App {
                     crate::lua::effects::reset_viewport_scroll();
                     self.effect.resize(w, h, &self.config.background);
                 }
+                InputEvent::Paste(_) | InputEvent::FocusLost => {}
                 InputEvent::Mouse(mouse) => match mouse.kind {
                     MouseEventKind::Moved | MouseEventKind::Drag(_) => {
                         self.startup_cursor.pos = Some((mouse.column, mouse.row));
@@ -515,6 +522,18 @@ impl App {
                 true
             }
             InputEvent::Mouse(mouse) => self.handle_mouse(mouse, viewport, guard)?,
+            InputEvent::FocusLost => {
+                self.interaction.clear_pointer_owner();
+                false
+            }
+            InputEvent::Paste(text) => {
+                if let Some(focused) = self.interaction.focused().map(str::to_string) {
+                    let ev = crate::lua::effects::LuaInteractionEvent::Paste(text);
+                    self.dispatch_container_event(&focused, &ev, 0)
+                } else {
+                    false
+                }
+            }
             InputEvent::Key(key) => {
                 if self
                     .lua_anim
@@ -547,7 +566,7 @@ impl App {
         Ok(changed)
     }
 
-    fn container_at_point(&self, viewport: Rect, col: u16, row: u16) -> Option<String> {
+    fn placed_at_point(&self, viewport: Rect, col: u16, row: u16) -> Option<(String, Rect, bool)> {
         let layout = compute_dashboard_layout(viewport, &self.config, self.view_mode);
         layout
             .containers
@@ -556,7 +575,155 @@ impl App {
                 let r = placed.outer_rect;
                 col >= r.x && col < r.right() && row >= r.y && row < r.bottom()
             })
-            .map(|placed| placed.name.clone())
+            .map(|placed| {
+                (
+                    placed.name.clone(),
+                    placed.inner_rect,
+                    crate::ui::interaction::InteractionState::is_container_focusable(
+                        &placed.config,
+                    ),
+                )
+            })
+    }
+
+    fn focus_candidates(&self, viewport: Rect) -> Vec<crate::ui::interaction::FocusCandidate> {
+        let layout = compute_dashboard_layout(viewport, &self.config, self.view_mode);
+        layout
+            .containers
+            .iter()
+            .enumerate()
+            .filter(|(_, p)| {
+                crate::ui::interaction::InteractionState::is_container_focusable(&p.config)
+            })
+            .map(|(idx, p)| crate::ui::interaction::FocusCandidate {
+                id: p.name.clone(),
+                focus_order: p.config.focus_order,
+                layout_index: idx,
+                outer_rect: p.outer_rect,
+                inner_rect: p.inner_rect,
+            })
+            .collect()
+    }
+
+    fn apply_focus_transition(
+        &mut self,
+        transition: crate::ui::interaction::FocusTransition,
+        depth: u8,
+    ) {
+        if depth > crate::ui::interaction::MAX_FOCUS_REENTRY_DEPTH {
+            return;
+        }
+        if let Some(blurred) = transition.blurred {
+            self.dispatch_container_event(
+                &blurred,
+                &crate::lua::effects::LuaInteractionEvent::Blur,
+                depth + 1,
+            );
+            self.anim_store.refresh_container_canvas(&blurred);
+        }
+        if let Some(focused) = transition.focused {
+            crate::lua::effects::set_active_scroll_canvas(Some(focused.clone()));
+            self.dispatch_container_event(
+                &focused,
+                &crate::lua::effects::LuaInteractionEvent::Focus,
+                depth + 1,
+            );
+            self.anim_store.refresh_container_canvas(&focused);
+        }
+        crate::lua::effects::publish_focus_render_state(
+            self.interaction.focused().map(str::to_string),
+            self.interaction.capture(),
+        );
+    }
+
+    fn dispatch_container_event(
+        &mut self,
+        container_id: &str,
+        ev: &crate::lua::effects::LuaInteractionEvent,
+        depth: u8,
+    ) -> bool {
+        if self.interaction.is_handler_disabled(container_id) {
+            return false;
+        }
+        let is_focused = self.interaction.focused() == Some(container_id);
+        let cap = if is_focused {
+            self.interaction.capture()
+        } else {
+            crate::ui::interaction::CaptureMode::None
+        };
+        let outcome =
+            self.anim_store
+                .dispatch_event_for_container(container_id, ev, is_focused, cap);
+
+        if let Some(err) = outcome.error {
+            let tripped = self.interaction.record_handler_error(container_id);
+            if tripped {
+                self.set_toast(format!(
+                    "Handler '{container_id}' disabled after 5 errors: {err}"
+                ));
+            } else {
+                self.set_toast(format!("Handler error ({container_id}): {err}"));
+            }
+            return false;
+        }
+
+        if outcome.handled_by_script {
+            self.interaction.record_handler_success(container_id);
+        }
+
+        let mut needs_redraw = false;
+        for action in outcome.actions {
+            match action {
+                crate::lua::effects::LuaHandlerAction::SetCapture(mode) => {
+                    if self.interaction.focused() == Some(container_id) {
+                        self.interaction.set_capture(mode);
+                        needs_redraw = true;
+                    }
+                }
+                crate::lua::effects::LuaHandlerAction::Focus(target) => {
+                    if self.config.ui.containers.iter().any(|c| {
+                        c.name == target
+                            && crate::ui::interaction::InteractionState::is_container_focusable(c)
+                    }) {
+                        let tr = self.interaction.set_focus(Some(target));
+                        self.apply_focus_transition(tr, depth + 1);
+                        needs_redraw = true;
+                    }
+                }
+                crate::lua::effects::LuaHandlerAction::RequestRedraw
+                | crate::lua::effects::LuaHandlerAction::SetScroll(_) => {
+                    needs_redraw = true;
+                }
+                crate::lua::effects::LuaHandlerAction::RunCommand(cmd_str) => {
+                    if let Ok(parsed) = crate::command::parse_command(&cmd_str) {
+                        match parsed {
+                            ParsedCommand::Colorscheme(Some(name)) => {
+                                let key = name.trim().to_ascii_lowercase();
+                                if let Some(entry) = self.themes_map.get(&key).cloned() {
+                                    self.apply_theme_entry(&entry);
+                                    needs_redraw = true;
+                                }
+                            }
+                            ParsedCommand::Layout(Some(LayoutSelection::View(mode))) => {
+                                self.view_mode = mode;
+                                needs_redraw = true;
+                            }
+                            _ => {}
+                        }
+                    }
+                }
+            }
+        }
+
+        if needs_redraw || outcome.consumed {
+            crate::lua::effects::publish_focus_render_state(
+                self.interaction.focused().map(str::to_string),
+                self.interaction.capture(),
+            );
+            self.anim_store.refresh_container_canvas(container_id);
+        }
+
+        outcome.consumed
     }
 
     fn handle_mouse(
@@ -566,32 +733,134 @@ impl App {
         guard: &TerminalGuard,
     ) -> Result<bool> {
         if !self.customizer.open {
-            match mouse.kind {
-                MouseEventKind::ScrollUp => {
-                    if let Some(target) = self.container_at_point(viewport, mouse.column, mouse.row)
-                    {
-                        crate::lua::effects::set_active_scroll_canvas(Some(target.clone()));
-                        crate::lua::effects::adjust_canvas_scroll(&target, -1);
-                        return Ok(true);
-                    }
+            if matches!(mouse.kind, MouseEventKind::Moved) {
+                return Ok(false);
+            }
+            let mods = crate::terminal::input::NormalizedMods::from_crossterm(mouse.modifiers);
+
+            if matches!(mouse.kind, MouseEventKind::Drag(_) | MouseEventKind::Up(_)) {
+                let Some(owner) = self.interaction.pointer_owner().map(str::to_string) else {
                     return Ok(false);
+                };
+                let (kind, btn) = match mouse.kind {
+                    MouseEventKind::Drag(MouseButton::Left) => ("drag", "left"),
+                    MouseEventKind::Drag(MouseButton::Right) => ("drag", "right"),
+                    MouseEventKind::Drag(MouseButton::Middle) => ("drag", "middle"),
+                    MouseEventKind::Up(MouseButton::Left) => ("up", "left"),
+                    MouseEventKind::Up(MouseButton::Right) => ("up", "right"),
+                    MouseEventKind::Up(MouseButton::Middle) => ("up", "middle"),
+                    _ => ("up", "none"),
+                };
+                let layout = compute_dashboard_layout(viewport, &self.config, self.view_mode);
+                let inner = layout
+                    .containers
+                    .iter()
+                    .find(|p| p.name == owner)
+                    .map(|p| p.inner_rect)
+                    .unwrap_or(viewport);
+                let lx = mouse.column as i32 - inner.x as i32;
+                let ly = mouse.row as i32 - inner.y as i32;
+                let scroll = crate::lua::effects::canvas_scroll(&owner);
+                let hit = self
+                    .anim_store
+                    .hit_test_container_region(&owner, lx, ly, scroll);
+                if matches!(mouse.kind, MouseEventKind::Up(_)) {
+                    self.interaction.clear_pointer_owner();
                 }
-                MouseEventKind::ScrollDown => {
-                    if let Some(target) = self.container_at_point(viewport, mouse.column, mouse.row)
-                    {
-                        crate::lua::effects::set_active_scroll_canvas(Some(target.clone()));
-                        crate::lua::effects::adjust_canvas_scroll(&target, 1);
-                        return Ok(true);
+                let ev = crate::lua::effects::LuaInteractionEvent::Mouse {
+                    kind,
+                    button: btn,
+                    x: lx,
+                    y: ly,
+                    mods,
+                    clicks: 1,
+                    delta_y: 0,
+                    region: hit.as_ref().map(|r| r.id.clone()),
+                    region_data: hit.and_then(|r| r.data),
+                };
+                let _ = self.dispatch_container_event(&owner, &ev, 0);
+                return Ok(true);
+            }
+
+            if matches!(
+                mouse.kind,
+                MouseEventKind::ScrollUp | MouseEventKind::ScrollDown
+            ) {
+                let delta_y = if matches!(mouse.kind, MouseEventKind::ScrollUp) {
+                    -1
+                } else {
+                    1
+                };
+                if let Some((target, inner, _)) =
+                    self.placed_at_point(viewport, mouse.column, mouse.row)
+                {
+                    let lx = mouse.column as i32 - inner.x as i32;
+                    let ly = mouse.row as i32 - inner.y as i32;
+                    let scroll = crate::lua::effects::canvas_scroll(&target);
+                    let hit = self
+                        .anim_store
+                        .hit_test_container_region(&target, lx, ly, scroll);
+                    let ev = crate::lua::effects::LuaInteractionEvent::Mouse {
+                        kind: "scroll",
+                        button: if delta_y < 0 { "up" } else { "down" },
+                        x: lx,
+                        y: ly,
+                        mods,
+                        clicks: 1,
+                        delta_y,
+                        region: hit.as_ref().map(|r| r.id.clone()),
+                        region_data: hit.and_then(|r| r.data),
+                    };
+                    if !self.dispatch_container_event(&target, &ev, 0) {
+                        crate::lua::effects::adjust_canvas_scroll(&target, delta_y);
+                        self.anim_store.refresh_container_canvas(&target);
                     }
-                    return Ok(false);
+                    return Ok(true);
                 }
-                MouseEventKind::Down(MouseButton::Left) => {
-                    if let Some(target) = self.container_at_point(viewport, mouse.column, mouse.row)
-                    {
-                        crate::lua::effects::set_active_scroll_canvas(Some(target));
-                    }
+                return Ok(false);
+            }
+
+            if let MouseEventKind::Down(btn) = mouse.kind {
+                let btn_name = match btn {
+                    MouseButton::Left => "left",
+                    MouseButton::Right => "right",
+                    MouseButton::Middle => "middle",
+                };
+                let Some((target, inner, focusable)) =
+                    self.placed_at_point(viewport, mouse.column, mouse.row)
+                else {
+                    let tr = self.interaction.set_focus(None);
+                    self.apply_focus_transition(tr, 0);
+                    return Ok(true);
+                };
+
+                if focusable && self.interaction.focused() != Some(target.as_str()) {
+                    let tr = self.interaction.set_focus(Some(target.clone()));
+                    self.apply_focus_transition(tr, 0);
                 }
-                _ => {}
+                self.interaction.set_pointer_owner(Some(target.clone()));
+                let lx = mouse.column as i32 - inner.x as i32;
+                let ly = mouse.row as i32 - inner.y as i32;
+                let clicks =
+                    self.interaction
+                        .record_click(&target, btn_name, lx, ly, Instant::now());
+                let scroll = crate::lua::effects::canvas_scroll(&target);
+                let hit = self
+                    .anim_store
+                    .hit_test_container_region(&target, lx, ly, scroll);
+                let ev = crate::lua::effects::LuaInteractionEvent::Mouse {
+                    kind: "down",
+                    button: btn_name,
+                    x: lx,
+                    y: ly,
+                    mods,
+                    clicks,
+                    delta_y: 0,
+                    region: hit.as_ref().map(|r| r.id.clone()),
+                    region_data: hit.and_then(|r| r.data),
+                };
+                let _ = self.dispatch_container_event(&target, &ev, 0);
+                return Ok(true);
             }
         }
         if self.customizer.open {
@@ -1018,12 +1287,83 @@ impl App {
         &mut self,
         key: KeyEvent,
         guard: &mut TerminalGuard,
-        _viewport: Rect,
+        viewport: Rect,
         last_sys_refresh: &mut Instant,
     ) -> Result<()> {
+        // Priority 1: Reserved global chords (Ctrl+C quit, Ctrl+L force redraw)
         if key.modifiers.contains(KeyModifiers::CONTROL) && key.code == KeyCode::Char('c') {
             self.should_quit = true;
             return Ok(());
+        }
+        if key.modifiers.contains(KeyModifiers::CONTROL) && key.code == KeyCode::Char('l') {
+            let _ = guard.terminal.clear();
+            return Ok(());
+        }
+
+        let norm = crate::terminal::input::normalize_key_event(&key);
+
+        // Priorities 10 & 11: Text capture & focused container on_event
+        if let Some(focused) = self.interaction.focused().map(str::to_string) {
+            let in_text_capture =
+                self.interaction.capture() == crate::ui::interaction::CaptureMode::Text;
+            if let Some(ref nk) = norm {
+                let lua_ev = match nk {
+                    crate::terminal::input::NormalizedKeyInput::Text(t) => {
+                        crate::lua::effects::LuaInteractionEvent::Text(t.clone())
+                    }
+                    crate::terminal::input::NormalizedKeyInput::Key {
+                        key: k,
+                        mods,
+                        repeat,
+                    } => crate::lua::effects::LuaInteractionEvent::Key {
+                        key: k.clone(),
+                        mods: *mods,
+                        repeat: *repeat,
+                    },
+                };
+                if self.dispatch_container_event(&focused, &lua_ev, 0) {
+                    return Ok(());
+                }
+                if in_text_capture {
+                    if key.code == KeyCode::Esc {
+                        self.interaction
+                            .set_capture(crate::ui::interaction::CaptureMode::None);
+                        crate::lua::effects::publish_focus_render_state(
+                            self.interaction.focused().map(str::to_string),
+                            self.interaction.capture(),
+                        );
+                        self.anim_store.refresh_container_canvas(&focused);
+                    }
+                    return Ok(());
+                }
+            }
+        }
+
+        // Priority 13: Tab / Shift+Tab & Alt+Arrows focus navigation
+        if key.code == KeyCode::Tab || key.code == KeyCode::BackTab {
+            {
+                let cands = self.focus_candidates(viewport);
+                let forward =
+                    key.code == KeyCode::Tab && !key.modifiers.contains(KeyModifiers::SHIFT);
+                let tr = self.interaction.cycle_focus(&cands, forward);
+                self.apply_focus_transition(tr, 0);
+                return Ok(());
+            }
+        }
+        if key.modifiers.contains(KeyModifiers::ALT) {
+            let dir = match key.code {
+                KeyCode::Left => Some(crate::ui::interaction::FocusDirection::Left),
+                KeyCode::Right => Some(crate::ui::interaction::FocusDirection::Right),
+                KeyCode::Up => Some(crate::ui::interaction::FocusDirection::Up),
+                KeyCode::Down => Some(crate::ui::interaction::FocusDirection::Down),
+                _ => None,
+            };
+            if let Some(d) = dir {
+                let cands = self.focus_candidates(viewport);
+                let tr = self.interaction.focus_directional(&cands, d);
+                self.apply_focus_transition(tr, 0);
+                return Ok(());
+            }
         }
 
         match key.code {
@@ -1318,7 +1658,6 @@ impl App {
                     }
                 }
             },
-
             ParsedCommand::Layout(None) => {
                 self.customizer.open_tab(CustomizerTab::Layout);
             }
