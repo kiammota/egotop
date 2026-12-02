@@ -120,7 +120,9 @@ pub fn install_command(
                             "Activated configuration: {}@{}",
                             outcome.record.name, outcome.record.version
                         )),
-                        Err(err) => ui.step_warn(&format!("Installed, but activation skipped: {err}")),
+                        Err(err) => {
+                            ui.step_warn(&format!("Installed, but activation skipped: {err}"))
+                        }
                     }
                 }
                 ui.success("Installed successfully!");

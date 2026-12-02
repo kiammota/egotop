@@ -84,8 +84,7 @@ pub fn publish_command(
             let mut stderr = io::stderr();
             match publisher_manifest.complete_missing_interactively(&mut reader, &mut stderr) {
                 Ok(updated) => {
-                    if updated
-                        && let Err(err) = publisher_manifest.save(&paths.user_manifest_path)
+                    if updated && let Err(err) = publisher_manifest.save(&paths.user_manifest_path)
                     {
                         ui.error(&err);
                         return Ok(1);

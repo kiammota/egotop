@@ -65,8 +65,8 @@ mod egotop_app_launch {
         }
 
         let pkg_paths = PackagePaths::default_paths();
-        let active_profile = resolve_config_source(&pkg_paths, cli.config.as_deref())
-            .map_err(anyhow::Error::msg)?;
+        let active_profile =
+            resolve_config_source(&pkg_paths, cli.config.as_deref()).map_err(anyhow::Error::msg)?;
 
         // Activate isolated resource root when launching an external or --config directory profile.
         match &active_profile {

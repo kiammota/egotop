@@ -51,7 +51,9 @@ pub fn run_doctor(ui: &CliLogger, config_arg: Option<&str>) -> Result<i32> {
                 }
                 // Force diagnose_configuration to evaluate this explicit path rather than
                 // an unrelated registry.toml sitting in the same directory.
-                paths.registry_path = paths.root_dir.join(".egotop-explicit-path-no-registry.toml");
+                paths.registry_path = paths
+                    .root_dir
+                    .join(".egotop-explicit-path-no-registry.toml");
                 None
             }
         },
