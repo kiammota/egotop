@@ -4,8 +4,9 @@ use crate::packages::archive::{
     is_official_dependency_available, next_temp_suffix,
 };
 use crate::packages::identity::{
-    compute_package_hash_dir_with_deadline, config_dir_name, hash_mismatch_error,
-    hash_missing_error, read_and_parse_hash_file,
+    compute_package_hash_dir, compute_package_hash_dir_with_deadline, config_dir_name,
+    fork_dir_name, format_hash_file_contents, hash_mismatch_error, hash_missing_error,
+    is_managed_rel_path, read_and_parse_hash_file, sha256_bytes,
 };
 use crate::packages::limits::{DEFAULT_SECURITY_LIMITS, HASH_FILE_NAME};
 use crate::packages::manager::{
@@ -13,17 +14,17 @@ use crate::packages::manager::{
     resolve_installed_config,
 };
 use crate::packages::manifest::{
-    CURRENT_EGOTOP_VERSION, ConfigRegistry, InstalledConfigRecord, OriginKind, PackageManifest,
-    PackageOrigin, VersionPin, check_egotop_compatibility, save_origin_metadata,
+    CURRENT_EGOTOP_VERSION, ConfigRegistry, ForkMetadata, InstalledConfigRecord, OriginKind,
+    PackageManifest, PackageOrigin, VersionPin, check_egotop_compatibility, save_origin_metadata,
 };
 use crate::packages::remote::{
     FetchedPayload, RemoteStagingDir, checkout_git_ref, fetch_remote_source, run_git,
 };
 use crate::packages::security::audit_package_directory_with_limits;
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::time::Instant;
+use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct GitChangeSummary {
@@ -102,7 +103,7 @@ pub fn select_update_targets(
     }
 
     let mut selected = Vec::new();
-    let mut seen_hashes = BTreeSet::new();
+    let mut seen_dirs = BTreeSet::new();
     for query in targets {
         let rec = match resolve_installed_config(paths, query)? {
             ProfileResolution::Found(r) => r,
@@ -133,7 +134,7 @@ pub fn select_update_targets(
                 ));
             }
         };
-        if seen_hashes.insert(rec.package_hash.clone()) {
+        if seen_dirs.insert(rec.dir_name.clone()) {
             selected.push(rec);
         }
     }
@@ -852,4 +853,744 @@ where
         let _ = fs::remove_dir_all(&install_staging);
     }
     result
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct LocalChangeSummary {
+    pub modified: Vec<String>,
+    pub added: Vec<String>,
+    pub removed: Vec<String>,
+    pub hash_file_modified: bool,
+    pub fallback_edited: bool,
+}
+
+impl LocalChangeSummary {
+    pub fn is_empty(&self) -> bool {
+        self.modified.is_empty()
+            && self.added.is_empty()
+            && self.removed.is_empty()
+            && !self.hash_file_modified
+            && !self.fallback_edited
+    }
+
+    pub fn format_lines(&self) -> Vec<String> {
+        let mut lines = Vec::new();
+        for f in &self.added {
+            lines.push(format!("+ {f}"));
+        }
+        for f in &self.modified {
+            lines.push(format!("~ {f}"));
+        }
+        for f in &self.removed {
+            lines.push(format!("- {f}"));
+        }
+        if self.hash_file_modified {
+            lines.push("~ hash.egotop".to_string());
+        }
+        if lines.is_empty() && self.fallback_edited {
+            lines.push("~ local file(s) differ from installed baseline".to_string());
+        }
+        lines
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BatchUpdatePolicy {
+    ForkModified,
+    ReplaceAll,
+    Abort,
+}
+
+#[derive(Debug, Clone)]
+pub struct ForkCreationOutcome {
+    pub fork_id: String,
+    pub fork_record: InstalledConfigRecord,
+    pub fork_dir: PathBuf,
+    pub file_count: usize,
+}
+
+#[derive(Debug)]
+pub struct PreparedRemoteUpdate {
+    pub record: InstalledConfigRecord,
+    pub staged_dir: PathBuf,
+    pub _staging: RemoteStagingDir,
+    pub upstream_hash: String,
+    pub new_origin: PackageOrigin,
+    pub upstream_changes: GitChangeSummary,
+    pub is_edited: bool,
+    pub local_changes: LocalChangeSummary,
+    pub file_count: usize,
+}
+
+#[derive(Debug)]
+pub struct PreparedUpdateBatch {
+    pub explicit_target: bool,
+    pub pending: Vec<PreparedRemoteUpdate>,
+    pub up_to_date: Vec<(InstalledConfigRecord, String)>,
+    pub skipped_local: Vec<(InstalledConfigRecord, String)>,
+    pub skipped_forks: Vec<(InstalledConfigRecord, String)>,
+}
+
+impl PreparedUpdateBatch {
+    pub fn modified_updates(&self) -> Vec<&PreparedRemoteUpdate> {
+        self.pending.iter().filter(|u| u.is_edited).collect()
+    }
+}
+
+#[derive(Debug, Default)]
+pub struct BatchExecutionReport {
+    pub forks_created: Vec<ForkCreationOutcome>,
+    pub updates_applied: Vec<UpdateResult>,
+    pub discarded_modified: Vec<InstalledConfigRecord>,
+    pub aborted: bool,
+}
+
+struct StagingCleanupGuard {
+    path: PathBuf,
+    active: bool,
+}
+
+impl StagingCleanupGuard {
+    fn new(path: PathBuf) -> Self {
+        Self { path, active: true }
+    }
+
+    fn disarm(&mut self) {
+        self.active = false;
+    }
+}
+
+impl Drop for StagingCleanupGuard {
+    fn drop(&mut self) {
+        if self.active && self.path.exists() {
+            let _ = fs::remove_dir_all(&self.path);
+        }
+    }
+}
+
+fn collect_managed_file_digests(root: &Path) -> BTreeMap<String, String> {
+    fn walk(root: &Path, cur: &Path, out: &mut BTreeMap<String, String>) {
+        let Ok(entries) = fs::read_dir(cur) else {
+            return;
+        };
+        for entry in entries.flatten() {
+            let path = entry.path();
+            let name = entry.file_name().to_string_lossy().to_string();
+            if name.starts_with('.') {
+                continue;
+            }
+            if path.is_dir() {
+                walk(root, &path, out);
+            } else if path.is_file() {
+                let rel = path
+                    .strip_prefix(root)
+                    .unwrap_or(&path)
+                    .to_string_lossy()
+                    .replace('\\', "/");
+                if is_managed_rel_path(&rel)
+                    && let Ok(bytes) = fs::read(&path)
+                {
+                    out.insert(rel, sha256_bytes(&bytes));
+                }
+            }
+        }
+    }
+    let mut map = BTreeMap::new();
+    walk(root, root, &mut map);
+    map
+}
+
+fn diff_managed_dirs(
+    base_dir: &Path,
+    current_dir: &Path,
+    hash_file_modified: bool,
+) -> LocalChangeSummary {
+    let base_map = collect_managed_file_digests(base_dir);
+    let cur_map = collect_managed_file_digests(current_dir);
+
+    let mut summary = LocalChangeSummary {
+        hash_file_modified,
+        ..Default::default()
+    };
+
+    for (rel, cur_digest) in &cur_map {
+        match base_map.get(rel) {
+            None => summary.added.push(rel.clone()),
+            Some(base_digest) if base_digest != cur_digest => summary.modified.push(rel.clone()),
+            Some(_) => {}
+        }
+    }
+    for rel in base_map.keys() {
+        if !cur_map.contains_key(rel) {
+            summary.removed.push(rel.clone());
+        }
+    }
+    if summary.is_empty() {
+        summary.fallback_edited = true;
+    }
+    summary
+}
+
+fn allocate_unique_fork_dir(
+    packages_dir: &Path,
+    fork_hash: &str,
+) -> Result<(String, PathBuf), String> {
+    let base_id = fork_dir_name(fork_hash);
+    let base_path = packages_dir.join(&base_id);
+    if !base_path.exists() {
+        return Ok((base_id, base_path));
+    }
+    for seq in 2..=9999 {
+        let cand = format!("{base_id}-{seq}");
+        let path = packages_dir.join(&cand);
+        if !path.exists() {
+            return Ok((cand, path));
+        }
+    }
+    Err(format!(
+        "Exhausted unique fork directory names for hash '{fork_hash}'"
+    ))
+}
+
+/// Atomically creates an independent local fork (`forked-<package-hash>`) from an installed
+/// (typically locally modified) package directory without mutating the source package.
+pub fn create_local_fork(
+    paths: &PackagePaths,
+    source_record: &InstalledConfigRecord,
+) -> Result<ForkCreationOutcome, String> {
+    let source_dir = paths.packages_dir.join(&source_record.dir_name);
+    if !source_dir.is_dir() {
+        return Err(format!(
+            "Cannot fork '{}': source directory '{}' does not exist",
+            source_record.name,
+            source_dir.display()
+        ));
+    }
+
+    fs::create_dir_all(&paths.packages_dir).map_err(|e| {
+        format!(
+            "Cannot create packages directory '{}': {e}",
+            paths.packages_dir.display()
+        )
+    })?;
+
+    let staging_dir = paths
+        .packages_dir
+        .join(format!(".fork-tmp-{}", next_temp_suffix()));
+    let mut staging_guard = StagingCleanupGuard::new(staging_dir.clone());
+
+    fs::create_dir_all(&staging_dir).map_err(|e| format!("Cannot create fork staging dir: {e}"))?;
+    copy_managed_package_tree(&source_dir, &staging_dir, &DEFAULT_SECURITY_LIMITS)?;
+
+    let manifest = PackageManifest::load_from_path(&staging_dir.join("manifest.toml"))?;
+    check_egotop_compatibility(&manifest.egotop.min_version, CURRENT_EGOTOP_VERSION)?;
+
+    // Enforce static security audit on the fork snapshot before committing it.
+    audit_package_directory_with_limits(&staging_dir, &DEFAULT_SECURITY_LIMITS)?.into_result()?;
+
+    let fork_hash = compute_package_hash_dir(&staging_dir)?;
+    let hash_contents = format_hash_file_contents(&fork_hash);
+    fs::write(staging_dir.join(HASH_FILE_NAME), hash_contents)
+        .map_err(|e| format!("Failed writing fork hash.egotop: {e}"))?;
+
+    let file_count = count_regular_files(&staging_dir);
+    let (fork_id, fork_final_dir) = allocate_unique_fork_dir(&paths.packages_dir, &fork_hash)?;
+
+    let now_secs = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0);
+
+    let fork_meta = ForkMetadata {
+        fork_id: fork_id.clone(),
+        parent_name: source_record.name.clone(),
+        parent_version: source_record.version.clone(),
+        parent_package_hash: source_record.package_hash.clone(),
+        parent_dir_name: source_record.dir_name.clone(),
+        parent_origin_url: source_record.origin.as_ref().map(|o| o.source_url.clone()),
+        parent_version_pin: source_record.origin.as_ref().map(|o| o.version_pin.clone()),
+        parent_commit: source_record
+            .origin
+            .as_ref()
+            .and_then(|o| o.resolved_commit.clone()),
+        created_at_secs: now_secs,
+    };
+
+    let fork_origin = PackageOrigin {
+        kind: OriginKind::LocalFork,
+        source_url: source_record
+            .origin
+            .as_ref()
+            .map(|o| o.source_url.clone())
+            .unwrap_or_else(|| source_record.dir_name.clone()),
+        display_source: Some(fork_id.clone()),
+        repository: source_record
+            .origin
+            .as_ref()
+            .and_then(|o| o.repository.clone()),
+        subpath: source_record
+            .origin
+            .as_ref()
+            .and_then(|o| o.subpath.clone()),
+        version_pin: source_record
+            .origin
+            .as_ref()
+            .map(|o| o.version_pin.clone())
+            .unwrap_or(VersionPin::Latest),
+        resolved_commit: source_record
+            .origin
+            .as_ref()
+            .and_then(|o| o.resolved_commit.clone()),
+        upstream_package_hash: Some(fork_hash.clone()),
+        fork: Some(fork_meta),
+    };
+
+    fs::rename(&staging_dir, &fork_final_dir).map_err(|e| {
+        format!(
+            "Failed finalizing local fork '{}': {e}",
+            fork_final_dir.display()
+        )
+    })?;
+    staging_guard.disarm();
+
+    if let Err(err) = save_origin_metadata(&fork_final_dir, &fork_origin) {
+        let _ = fs::remove_dir_all(&fork_final_dir);
+        return Err(err);
+    }
+
+    let prev_active = ConfigRegistry::load_or_default(&paths.registry_path)
+        .ok()
+        .and_then(|r| r.active_package);
+    let registry = ConfigRegistry::rebuild_from_disk(&paths.packages_dir, prev_active)?;
+    registry.save(&paths.registry_path)?;
+
+    let fork_record = InstalledConfigRecord {
+        name: manifest.package.name,
+        version: manifest.package.version,
+        authors: manifest.package.authors,
+        description: manifest.package.description,
+        license: manifest.package.license,
+        package_hash: fork_hash,
+        dir_name: fork_id.clone(),
+        origin: Some(fork_origin),
+    };
+
+    Ok(ForkCreationOutcome {
+        fork_id,
+        fork_record,
+        fork_dir: fork_final_dir,
+        file_count,
+    })
+}
+
+fn validate_clean_staged_upstream(staged_dir: &Path) -> Result<(PackageManifest, usize), String> {
+    let manifest = PackageManifest::load_from_path(&staged_dir.join("manifest.toml"))?;
+    check_egotop_compatibility(&manifest.egotop.min_version, CURRENT_EGOTOP_VERSION)?;
+    audit_package_directory_with_limits(staged_dir, &DEFAULT_SECURITY_LIMITS)?.into_result()?;
+    for dep in &manifest.dependencies.official {
+        if !is_official_dependency_available(dep) {
+            return Err(format!("Missing official dependency '{dep}'"));
+        }
+    }
+    let lua_path = staged_dir.join("egotop.lua");
+    let lua_src = fs::read_to_string(&lua_path)
+        .map_err(|e| format!("Upstream package missing egotop.lua: {e}"))?;
+    load_lua_config_str(&lua_src, "egotop.lua", Some(staged_dir))
+        .map_err(|e| format!("Upstream package Lua validation failed: {e}"))?;
+    Ok((manifest, count_regular_files(staged_dir)))
+}
+
+/// Phase 1 of `egotop -u`: pre-fetches and validates all upstream updates in isolated temporary
+/// workspaces without touching `~/.config/egotop/packages/`, detecting any locally modified packages
+/// that risk being overwritten so the caller can decide before making any changes on disk.
+pub fn prepare_update_batch(
+    paths: &PackagePaths,
+    targets: &[String],
+    rev_override: Option<&str>,
+) -> Result<PreparedUpdateBatch, String> {
+    let records = select_update_targets(paths, targets)?;
+    let explicit_target = !targets.is_empty();
+    let mut batch = PreparedUpdateBatch {
+        explicit_target,
+        pending: Vec::new(),
+        up_to_date: Vec::new(),
+        skipped_local: Vec::new(),
+        skipped_forks: Vec::new(),
+    };
+
+    for record in records {
+        if record.is_fork() {
+            let reason = format!(
+                "local fork '{}' is independent and never updated automatically",
+                record.fork_id().unwrap_or(&record.dir_name)
+            );
+            if explicit_target {
+                return Err(format!(
+                    "Configuration '{}' ({}) is an independent local fork and cannot be updated from upstream.",
+                    record.name,
+                    record.fork_id().unwrap_or(&record.dir_name)
+                ));
+            }
+            batch.skipped_forks.push((record, reason));
+            continue;
+        }
+
+        let Some(origin) = record.origin.clone() else {
+            let reason = format!(
+                "Configuration '{}' has no recorded remote origin.",
+                record.name
+            );
+            if explicit_target {
+                return Err(reason);
+            }
+            batch.skipped_local.push((record, reason));
+            continue;
+        };
+
+        if !origin.is_remote_updatable() {
+            let reason = format!(
+                "Configuration '{}' was installed from a local source ({}) and cannot be updated remotely.",
+                record.name, origin.source_url
+            );
+            if explicit_target {
+                return Err(reason);
+            }
+            batch.skipped_local.push((record, reason));
+            continue;
+        }
+
+        let installed_dir = paths.packages_dir.join(&record.dir_name);
+        let edit_status = inspect_local_modifications(&installed_dir, Some(&record))?;
+
+        match origin.kind {
+            OriginKind::Git => {
+                if rev_override.is_none() {
+                    match &origin.version_pin {
+                        VersionPin::Commit(c) => {
+                            batch.up_to_date.push((
+                                record,
+                                format!(
+                                    "pinned to commit {} (pass --rev <ref> to switch)",
+                                    &c[..c.len().min(10)]
+                                ),
+                            ));
+                            continue;
+                        }
+                        VersionPin::Tag(t) if origin.resolved_commit.is_some() => {
+                            batch.up_to_date.push((
+                                record,
+                                format!("pinned to tag '{t}' (pass --rev <ref> to upgrade)"),
+                            ));
+                            continue;
+                        }
+                        _ => {}
+                    }
+                }
+
+                let repo_url = origin.repository.as_deref().unwrap_or(&origin.source_url);
+                let target_ref_storage: Option<String> =
+                    rev_override
+                        .map(str::to_string)
+                        .or_else(|| match &origin.version_pin {
+                            VersionPin::Branch(b) => Some(b.clone()),
+                            VersionPin::Tag(t) => Some(t.clone()),
+                            VersionPin::Commit(c) => Some(c.clone()),
+                            VersionPin::Latest => None,
+                        });
+
+                let ws = RemoteStagingDir::create("egotop-preflight-git")?;
+                let target_repo = ws.path().join("upstream");
+                let (new_commit, new_pin) =
+                    checkout_git_ref(repo_url, &target_repo, target_ref_storage.as_deref())?;
+
+                if rev_override.is_none()
+                    && origin.resolved_commit.as_deref() == Some(new_commit.as_str())
+                {
+                    batch.up_to_date.push((
+                        record,
+                        format!(
+                            "already up to date at {} [{}]",
+                            origin.version_pin.label(),
+                            &new_commit[..new_commit.len().min(10)]
+                        ),
+                    ));
+                    continue;
+                }
+
+                let upstream_pkg_dir = resolve_pkg_subdir(&target_repo, origin.subpath.as_deref())?;
+                let staged_dir = ws.path().join("staged_pkg");
+                fs::create_dir_all(&staged_dir)
+                    .map_err(|e| format!("Cannot create staging dir: {e}"))?;
+                copy_managed_package_tree(
+                    &upstream_pkg_dir,
+                    &staged_dir,
+                    &DEFAULT_SECURITY_LIMITS,
+                )?;
+
+                let started = Instant::now();
+                let upstream_hash = compute_package_hash_dir_with_deadline(
+                    &staged_dir,
+                    started,
+                    DEFAULT_SECURITY_LIMITS.max_validation_ms,
+                )?;
+                let hp = staged_dir.join(HASH_FILE_NAME);
+                if hp.exists() {
+                    let expected = read_and_parse_hash_file(&hp)?;
+                    if upstream_hash != expected {
+                        return Err(hash_mismatch_error(&expected, &upstream_hash));
+                    }
+                }
+
+                let (_, file_count) = validate_clean_staged_upstream(&staged_dir)?;
+
+                let upstream_changes = match origin.resolved_commit.as_deref() {
+                    Some(base_commit) if base_commit != new_commit => compute_git_diff_summary(
+                        repo_url,
+                        base_commit,
+                        &new_commit,
+                        origin.subpath.as_deref(),
+                    )
+                    .unwrap_or_default(),
+                    _ => GitChangeSummary::default(),
+                };
+
+                let local_changes = if edit_status.is_edited {
+                    if let Some(base_commit) = origin.resolved_commit.as_deref() {
+                        let base_repo = ws.path().join("base");
+                        if checkout_git_ref(repo_url, &base_repo, Some(base_commit)).is_ok()
+                            && let Ok(base_pkg) =
+                                resolve_pkg_subdir(&base_repo, origin.subpath.as_deref())
+                        {
+                            diff_managed_dirs(
+                                &base_pkg,
+                                &installed_dir,
+                                edit_status.hash_file_mismatch,
+                            )
+                        } else {
+                            LocalChangeSummary {
+                                hash_file_modified: edit_status.hash_file_mismatch,
+                                fallback_edited: true,
+                                ..Default::default()
+                            }
+                        }
+                    } else {
+                        LocalChangeSummary {
+                            hash_file_modified: edit_status.hash_file_mismatch,
+                            fallback_edited: true,
+                            ..Default::default()
+                        }
+                    }
+                } else {
+                    LocalChangeSummary::default()
+                };
+
+                let new_origin = PackageOrigin {
+                    kind: OriginKind::Git,
+                    source_url: origin.source_url.clone(),
+                    display_source: origin.display_source.clone(),
+                    repository: origin.repository.clone(),
+                    subpath: origin.subpath.clone(),
+                    version_pin: new_pin,
+                    resolved_commit: Some(new_commit),
+                    upstream_package_hash: Some(upstream_hash.clone()),
+                    fork: None,
+                };
+
+                batch.pending.push(PreparedRemoteUpdate {
+                    record,
+                    staged_dir,
+                    _staging: ws,
+                    upstream_hash,
+                    new_origin,
+                    upstream_changes,
+                    is_edited: edit_status.is_edited,
+                    local_changes,
+                    file_count,
+                });
+            }
+            OriginKind::DirectZip | OriginKind::DirectHosted => {
+                if rev_override.is_some() {
+                    return Err(format!(
+                        "'--rev' cannot be used with non-Git remote package '{}'",
+                        record.name
+                    ));
+                }
+
+                let fetched = fetch_remote_source(&origin.source_url, None)?;
+                let ws = RemoteStagingDir::create("egotop-preflight-http")?;
+                let staged_dir = ws.path().join("staged_pkg");
+                let started = Instant::now();
+
+                let upstream_hash = match &fetched.payload {
+                    FetchedPayload::ZipArchive { zip_path } => {
+                        let (_m, h) = extract_and_verify_zip_with_limits(
+                            zip_path,
+                            &staged_dir,
+                            &DEFAULT_SECURITY_LIMITS,
+                        )?;
+                        h
+                    }
+                    FetchedPayload::Directory {
+                        discovered,
+                        require_hash_file,
+                        ..
+                    } => {
+                        let pkg = discovered
+                            .first()
+                            .ok_or_else(|| "Remote directory returned no packages".to_string())?;
+                        fs::create_dir_all(&staged_dir)
+                            .map_err(|e| format!("Cannot create staging dir: {e}"))?;
+                        copy_managed_package_tree(
+                            &pkg.abs_dir,
+                            &staged_dir,
+                            &DEFAULT_SECURITY_LIMITS,
+                        )?;
+                        let h = compute_package_hash_dir_with_deadline(
+                            &staged_dir,
+                            started,
+                            DEFAULT_SECURITY_LIMITS.max_validation_ms,
+                        )?;
+                        let hp = staged_dir.join(HASH_FILE_NAME);
+                        if hp.exists() {
+                            let expected = read_and_parse_hash_file(&hp)?;
+                            if h != expected {
+                                return Err(hash_mismatch_error(&expected, &h));
+                            }
+                        } else if *require_hash_file {
+                            return Err(hash_missing_error());
+                        }
+                        h
+                    }
+                };
+
+                let baseline_upstream = origin
+                    .upstream_package_hash
+                    .as_deref()
+                    .unwrap_or(&record.package_hash);
+                if upstream_hash == baseline_upstream {
+                    batch
+                        .up_to_date
+                        .push((record, "already up to date (hash unchanged)".to_string()));
+                    continue;
+                }
+
+                let (_, file_count) = validate_clean_staged_upstream(&staged_dir)?;
+
+                let local_changes = if edit_status.is_edited {
+                    LocalChangeSummary {
+                        hash_file_modified: edit_status.hash_file_mismatch,
+                        fallback_edited: true,
+                        ..Default::default()
+                    }
+                } else {
+                    LocalChangeSummary::default()
+                };
+
+                let new_origin = PackageOrigin {
+                    kind: origin.kind.clone(),
+                    source_url: origin.source_url.clone(),
+                    display_source: origin.display_source.clone(),
+                    repository: origin.repository.clone(),
+                    subpath: origin.subpath.clone(),
+                    version_pin: origin.version_pin.clone(),
+                    resolved_commit: None,
+                    upstream_package_hash: Some(upstream_hash.clone()),
+                    fork: None,
+                };
+
+                batch.pending.push(PreparedRemoteUpdate {
+                    record,
+                    staged_dir,
+                    _staging: ws,
+                    upstream_hash,
+                    new_origin,
+                    upstream_changes: GitChangeSummary::default(),
+                    is_edited: edit_status.is_edited,
+                    local_changes,
+                    file_count,
+                });
+            }
+            OriginKind::LocalFork
+            | OriginKind::LocalDir
+            | OriginKind::LocalZip
+            | OriginKind::PublishedArchive => unreachable!(),
+        }
+    }
+
+    Ok(batch)
+}
+
+/// Phase 2 of `egotop -u`: executes an approved `BatchUpdatePolicy` transactionally.
+/// - `Abort` leaves the filesystem completely untouched.
+/// - `ForkModified` creates all independent local forks FIRST (with rollback if any fork fails)
+///   and only then atomically updates all original packages to upstream.
+/// - `ReplaceAll` atomically updates all originals, discarding local changes.
+pub fn execute_update_batch(
+    paths: &PackagePaths,
+    batch: PreparedUpdateBatch,
+    policy: BatchUpdatePolicy,
+) -> Result<BatchExecutionReport, String> {
+    let mut report = BatchExecutionReport::default();
+    if policy == BatchUpdatePolicy::Abort {
+        report.aborted = true;
+        return Ok(report);
+    }
+
+    if policy == BatchUpdatePolicy::ForkModified {
+        for upd in &batch.pending {
+            if !upd.is_edited {
+                continue;
+            }
+            match create_local_fork(paths, &upd.record) {
+                Ok(fork_out) => report.forks_created.push(fork_out),
+                Err(err) => {
+                    for created in &report.forks_created {
+                        let _ = fs::remove_dir_all(&created.fork_dir);
+                    }
+                    let prev_active = ConfigRegistry::load_or_default(&paths.registry_path)
+                        .ok()
+                        .and_then(|r| r.active_package);
+                    if let Ok(rebuilt) =
+                        ConfigRegistry::rebuild_from_disk(&paths.packages_dir, prev_active)
+                    {
+                        let _ = rebuilt.save(&paths.registry_path);
+                    }
+                    return Err(format!(
+                        "Update aborted safely because forking '{}' failed: {err}",
+                        upd.record.name
+                    ));
+                }
+            }
+        }
+    } else if policy == BatchUpdatePolicy::ReplaceAll {
+        for upd in &batch.pending {
+            if upd.is_edited {
+                report.discarded_modified.push(upd.record.clone());
+            }
+        }
+    }
+
+    for upd in batch.pending {
+        let tmp_dir = paths
+            .packages_dir
+            .join(format!(".update-tmp-{}", next_temp_suffix()));
+        let mut guard = StagingCleanupGuard::new(tmp_dir.clone());
+        fs::create_dir_all(&tmp_dir)
+            .map_err(|e| format!("Cannot create staging directory: {e}"))?;
+        copy_managed_package_tree(&upd.staged_dir, &tmp_dir, &DEFAULT_SECURITY_LIMITS)?;
+
+        let res = validate_and_swap_staged_update(
+            paths,
+            &upd.record,
+            &tmp_dir,
+            upd.new_origin,
+            &upd.upstream_hash,
+            upd.upstream_changes,
+            false,
+        )?;
+        guard.disarm();
+        report.updates_applied.push(res);
+    }
+
+    Ok(report)
 }

@@ -62,6 +62,8 @@ pub use security::{
     audit_package_directory, audit_package_directory_with_limits,
 };
 pub use update::{
-    ConflictResolution, GitChangeSummary, UpdateResult, select_update_targets,
+    BatchExecutionReport, BatchUpdatePolicy, ConflictResolution, ForkCreationOutcome,
+    GitChangeSummary, LocalChangeSummary, PreparedRemoteUpdate, PreparedUpdateBatch, UpdateResult,
+    create_local_fork, execute_update_batch, prepare_update_batch, select_update_targets,
     update_installed_remote_record,
 };

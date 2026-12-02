@@ -813,27 +813,45 @@ egotop.config({ name = theme.title .. ':' .. accent })
     git_cmd(Some(&work), &["tag", "v1.1.0"]);
     git_cmd(Some(&work), &["push", "origin", "main", "--tags"]);
 
-    // Run `egotop -u`: non-conflicting 3-way merge MUST succeed and preserve user edit!
-    let upd_out = sb
+    // 1. CLI `egotop -u --non-interactive` MUST refuse to touch locally modified packages safely.
+    let cli_refuse = sb
         .cmd_env()
         .args(["-u", "--non-interactive"])
         .output()
         .unwrap();
+    assert_eq!(cli_refuse.status.code(), Some(1));
+    let refuse_stderr = String::from_utf8_lossy(&cli_refuse.stderr);
     assert!(
-        upd_out.status.success(),
-        "stderr: {}",
-        String::from_utf8_lossy(&upd_out.stderr)
-    );
-    let upd_stderr = String::from_utf8_lossy(&upd_out.stderr);
-    assert!(upd_stderr.contains("+ extras.lua"), "stderr: {upd_stderr}");
-    assert!(
-        upd_stderr.contains("themes/old_name.lua => themes/new_name.lua"),
-        "stderr: {upd_stderr}"
+        refuse_stderr.contains("You have locally modified packages that may be overwritten during this update."),
+        "stderr: {refuse_stderr}"
     );
     assert!(
-        upd_stderr.contains("- obsolete.txt"),
-        "stderr: {upd_stderr}"
+        refuse_stderr.contains("~ egotop.lua"),
+        "must identify locally modified files, stderr: {refuse_stderr}"
     );
+    assert!(v1_installed_dir.is_dir(), "original dir must remain untouched");
+
+    // 2. Direct library 3-way merge preserves non-conflicting local edits & applies add/modify/rename/remove.
+    let direct_merge = update_installed_remote_record(
+        &sb.paths,
+        rec_v1,
+        None,
+        false,
+        true,
+        |_conflicted, _changes| Ok(ConflictResolution::Abort),
+    )
+    .unwrap();
+    let upd_changes = match direct_merge {
+        egotop::packages::UpdateResult::Updated { changes, .. } => changes,
+        other => panic!("expected Updated, got {other:?}"),
+    };
+    assert!(upd_changes.added.contains(&"extras.lua".to_string()));
+    assert!(
+        upd_changes
+            .renamed
+            .contains(&("themes/old_name.lua".to_string(), "themes/new_name.lua".to_string()))
+    );
+    assert!(upd_changes.removed.contains(&"obsolete.txt".to_string()));
 
     let (installed_after, active_after) = list_installed_configs(&sb.paths).unwrap();
     assert_eq!(installed_after.len(), 1);
