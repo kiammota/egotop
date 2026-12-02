@@ -46,12 +46,12 @@ Given two files in a package root:
   ```
   Raw SHA-256: `25ece250fa4b7290ec26b828810d0e553832791f0da2ee76ac994e6e23aae4d9`
 
-- `manifest.toml` (`140` bytes, LF terminated):
+- `manifest.toml` (`179` bytes, LF terminated):
   ```toml
   [package]
   name = "golden"
   version = "1.0.0"
-  author = "Egotop"
+  authors = ["Egotop"]
   description = "Golden test package"
   license = "MIT"
 
@@ -61,18 +61,18 @@ Given two files in a package root:
   [dependencies]
   official = []
   ```
-  Raw SHA-256: `e07ae98b19d14c443f302633419e10df5a00ffdec24b93394e4b8fc1f5fa4274`
+  Raw SHA-256: `003d4cb30746822f024e6e4d3960a074a06ab840a9904dc79795159c7c95b613`
 
 - Bytewise-sorted canonical list:
   ```text
   25ece250fa4b7290ec26b828810d0e553832791f0da2ee76ac994e6e23aae4d9  egotop.lua
-  e07ae98b19d14c443f302633419e10df5a00ffdec24b93394e4b8fc1f5fa4274  manifest.toml
+  003d4cb30746822f024e6e4d3960a074a06ab840a9904dc79795159c7c95b613  manifest.toml
   ```
   (with trailing `\n` on the last line)
 
 - Resulting `hash.egotop` content:
   ```text
-  sha256:374482e0c9366743f9567a16007464b7c8e4b2c9d0d8522680caaa636ef8e987
+  sha256:6e2ce6d6957a33b86f6b603ee71e292254fa97b42432a3104f19d2cb7f9dbb24
   ```
 
 ---

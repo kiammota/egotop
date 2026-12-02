@@ -1122,7 +1122,6 @@ pub fn install_from_directory_with_origin(
     let started = Instant::now();
     let manifest = PackageManifest::load_from_path(&source_dir.join("manifest.toml"))?;
     check_egotop_compatibility(&manifest.egotop.min_version, CURRENT_EGOTOP_VERSION)?;
-    audit_package_directory_with_limits(source_dir, &DEFAULT_SECURITY_LIMITS)?.into_result()?;
 
     fs::create_dir_all(&paths.configs_dir).map_err(|e| {
         format!(

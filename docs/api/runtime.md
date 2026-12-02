@@ -77,7 +77,8 @@ Egotop follows Unix CLI conventions: at most one operation may be selected per i
 | Operation | Targets | Description |
 | --- | --- | --- |
 | *(none)* | `0` | Launch interactive TUI dashboard (requires TTY stdin & stdout). |
-| `-i`, `--install` | `>= 1` | Install package(s) from `.zip`/directory path or `~/.config/egotop-publishes/`. |
+| `-i`, `--install` | `>= 1` | Install package(s) from `.zip`/dir path, published archive, Git/GitHub URL, or remote URL. |
+| `-u`, `--update` | `>= 0` | Update installed remote/Git configuration(s) (all when TARGET omitted). |
 | `-r`, `--remove` | `>= 1` | Remove installed configuration(s). |
 | `-l`, `--list` | `0` | List installed configurations. |
 | `-d`, `--doctor` | `0` | Diagnose Egotop and active (or `-c`) configuration. Exits `0` on warnings only (`[EDITED]` is not a failure), `1` on failures. |
@@ -98,9 +99,10 @@ Egotop follows Unix CLI conventions: at most one operation may be selected per i
 | `-p`, `--page <1..=3>` | Dashboard only | Select initial page. |
 | `--startup <normal\|cursor>` | Dashboard only | Override configured startup mode. |
 | `--no-intro` | Dashboard only | Skip configured startup intro. |
-| `-f`, `--force` | `-i` (`--install`) only | Overwrite existing locally `[EDITED]` package when updating. |
+| `-f`, `--force` | `-i`, `-u` | Overwrite existing locally `[EDITED]` package when updating/reinstalling. |
+| `--rev <REF>` | `-i`, `-u` | Pin or switch Git branch, tag, or commit reference. |
 | `--no-activate` | `-i` (`--install`) only | Install package(s) without activating them. |
-| `--non-interactive` | `--publish` only | Fail instead of prompting when publisher metadata is incomplete. |
+| `--non-interactive` | `--publish`, `-i`, `-u` | Fail instead of prompting interactively when input or conflict resolution is needed. |
 | `-q`, `--quiet` | `-l`, `-i`, `-r`, `-d`, `--publish`, `--activate`, `--check-config`, `--list-fonts` | Names only for `-l`; suppress progress/info elsewhere. Never suppresses errors. |
 | `--color <auto\|always\|never>` | Any | Precedence: `--color` > non-empty `NO_COLOR` > `TERM=dumb` > stdout TTY. |
 

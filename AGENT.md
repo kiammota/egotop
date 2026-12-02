@@ -35,10 +35,10 @@ Global borders live in `Config.border`. A container with no local `border` inher
 | `src/main.rs` | Binary entry point; delegates to `egotop::cli::run()`. |
 | `src/lib.rs` | Crate root declaring all application modules. |
 | `src/app.rs` | Main app state, event loop, rendering orchestration, commands, and runtime integration. |
-| `src/cli/` | Flat Unix-style `clap` CLI (`parser.rs`, `target.rs`, `ui.rs`), package ops (`-i`, `-r`, `-l`, `--publish`, `--activate`), config inspection/validation (`--show-config`, `--config-path`, `--check-config`, `--print-default-config`), fonts, doctor (`-d`), contexts, and TTY launch guard. |
+| `src/cli/` | Flat Unix-style `clap` CLI (`parser.rs`, `target.rs`, `ui.rs`, `selector.rs`, `install.rs`, `update.rs`), package ops (`-i`, `-u`, `-r`, `-l`, `--publish`, `--activate`), config inspection/validation (`--show-config`, `--config-path`, `--check-config`, `--print-default-config`), fonts, doctor (`-d`), contexts, and TTY launch guard. |
 | `src/command/` | Interactive command registry, parser, and completion. |
 | `src/config/` | Native `Config` schema, Lua-only config loader, active/isolated resource path context, theme and animation data models. |
-| `src/packages/` | Configuration Core & package manager: canonical `hash.egotop` SHA-256 integrity (`compute_package_hash`), `manifest.toml` & `registry.toml`, dependency discovery, atomic ZIP publish/install, isolated profiles, `:config`/`:configs off` runtime switching & rollback. |
+| `src/packages/` | Configuration Core & package manager: canonical `hash.egotop` SHA-256 integrity (`compute_package_hash`), `manifest.toml` (`[package].authors`), `.egotop-origin.toml` & `registry.toml`, remote Git/HTTP fetch & package discovery (`remote.rs`), smart 3-way merge updates (`update.rs`), atomic ZIP publish/install, isolated profiles, `:config`/`:configs off` runtime switching & rollback. |
 | `src/lua/` | Public Lua API (`egotop.text`, `egotop.animation`, `egotop.container`, etc.), embedded modules, VM setup, canvas primitives, effects, animation runtime, metrics, fonts, serialization. |
 | `src/runtime/` | Resource registry, Lua-only parse/validation pipeline, diagnostics, last-known-good state, file watcher, debouncer, reload coordinator. |
 | `src/system/` | System snapshot collection and Linux/desktop/session helpers. |

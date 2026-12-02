@@ -47,7 +47,7 @@ Every published and installed configuration contains its own validated `manifest
 [package]
 name = "matrix"
 version = "1.0.0"
-author = "Kiam"
+authors = ["Kiam"]
 description = "A Matrix-inspired Egotop configuration."
 license = "MIT"
 
@@ -58,7 +58,7 @@ min_version = "0.1.0"
 official = ["effects.matrix"]
 ```
 
-User publishing defaults live separately in `~/.config/egotop/manifest.toml`. Running `egotop --publish <name>` interactively prompts on stderr only for missing fields (unless `--non-interactive` is passed) and saves them for future publishes.
+User publishing defaults live separately in `~/.config/egotop/manifest.toml`. Running `egotop --publish <name>` interactively prompts on stderr only for missing fields (unless `--non-interactive` is passed) and saves them for future publishes. Installed configurations store origin metadata in hidden `.egotop-origin.toml` (mirrored into `registry.toml`) so remote packages remain updatable across independent origins even when package names match.
 
 ## Packaging & Security Boundaries
 
@@ -74,7 +74,8 @@ User publishing defaults live separately in `~/.config/egotop/manifest.toml`. Ru
 | `egotop --activate <name\|name@version\|hash\|original>` | Validate and activate an installed configuration (or `original` to restore user config). |
 | `egotop --show-config` / `--config-path` / `--check-config` | Inspect, locate, or validate the active or `-c` Lua configuration. |
 | `egotop --publish <name>` | Discover dependencies, generate `hash.egotop`, verify integrity, and publish `<name>-<version>.zip` to `~/.config/egotop-publishes/` (uses active or `-c` source). |
-| `egotop -i <target>...` | Atomically install `.zip` path(s), package dir(s), or published package name(s); accepts `-f` (`--force`) and `--no-activate`. |
+| `egotop -i <target>...` | Atomically install `.zip` path(s), package/repo dir(s), published package name(s), Git/GitHub URLs (`@ref`, `/tree/<ref>/<subpath>`, `/releases/tag/<tag>`, `/releases/latest`), or direct remote `.zip`/hosted URLs; opens a multi-select prompt when a repository contains multiple packages. Accepts `--rev <REF>`, `-f` (`--force`), `--no-activate`, and `--non-interactive`. |
+| `egotop -u [target]...` | Update all (or named) remote/Git installed packages, respecting branch/tag/commit pins, showing upstream diffs (`+ added`, `~ modified`, `-> renamed`, `- removed`), and performing an isolated Git 3-way merge that preserves local `[EDITED]` changes or prompts on conflict. Accepts `--rev <REF>`, `-f`, and `--non-interactive`. |
 | `egotop -d [-c <name\|path>]` | Diagnose Egotop installation, registry consistency, manifest, compatibility, integrity (`EDITED`), security audit, and Lua loading. |
 | `egotop -r <name>...` | Safely remove installed configuration(s) (restoring `original` first if active; never touches original config or published ZIPs). |
 

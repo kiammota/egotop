@@ -55,7 +55,7 @@ SystemProvider          Container -> Canvas          Decoupled Input
 - **Immediate Input & Scrolling**: Keyboard, mouse, and scroll events are processed independently of the configured Lua visual FPS.
 - **Procedural Backgrounds & Intros**: Dedicated `egotop.background({ effect = ... })` and `egotop.intro({ script = ... })` pipelines with 33 Canvas drawing, lighting, heightfield, and particle methods.
 - **Live Hot-Reload & Diagnostics**: Automatic file watching with syntax/runtime validation and last-known-good fallback.
-- **Shareable Configuration Packages**: `egotop --publish`, `egotop -i`, `egotop -l` / `--activate`, `egotop -d`, `egotop -r`, and in-app `:config` switching (see `configs/sakura/` for a complete showcase).
+- **Shareable Configuration Packages**: `egotop --publish`, `egotop -i` (local `.zip`/dir, GitHub/Git URLs, or direct remote URLs with interactive multi-package discovery), `egotop -u` (smart Git 3-way merge updates), `egotop -l` / `--activate`, `egotop -d`, `egotop -r`, and in-app `:config` switching (see `configs/sakura/` and `configs/focus/`).
 
 ---
 
