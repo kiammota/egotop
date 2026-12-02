@@ -1,10 +1,11 @@
 use egotop::lua::load_lua_config_str;
 use egotop::packages::{
-    DEFAULT_SECURITY_LIMITS, InstallResolution, PackageManifest, PackagePaths,
+    ConfigRegistry, DEFAULT_SECURITY_LIMITS, InstallResolution, PackageManifest, PackagePaths,
     PackageSecurityLimits, SecurityCategory, activate_configuration, audit_lua_bytes,
-    audit_package_directory, compute_identity_hash, compute_package_integrity_hash,
+    audit_package_directory, compute_package_hash_dir, compute_package_hash_memory,
     diagnose_configuration, extract_and_verify_zip, extract_and_verify_zip_with_limits,
-    inspect_local_modifications, install_configuration, install_from_zip_path, sha256_bytes,
+    format_hash_file_contents, inspect_local_modifications, install_configuration,
+    install_from_zip_path, parse_hash_file_bytes, read_and_parse_hash_file,
     update_installed_configuration,
 };
 use std::collections::BTreeMap;
@@ -27,18 +28,7 @@ fn build_valid_package_zip(
     version: &str,
     author: &str,
     files: &[(&str, &[u8])],
-) -> PackageManifest {
-    let lua_src = files
-        .iter()
-        .find(|(rel, _)| *rel == "egotop.lua")
-        .map(|(_, b)| std::str::from_utf8(b).unwrap())
-        .unwrap_or("egotop.config({ name = \"sample\" })");
-    let identity_hash = compute_identity_hash(name, version, author, lua_src);
-    let mut file_hashes = BTreeMap::new();
-    for (rel, bytes) in files {
-        file_hashes.insert((*rel).to_string(), sha256_bytes(bytes));
-    }
-    let integrity_hash = compute_package_integrity_hash(&file_hashes);
+) -> (PackageManifest, String) {
     let manifest = PackageManifest {
         package: egotop::packages::PackageSection {
             name: name.into(),
@@ -48,18 +38,20 @@ fn build_valid_package_zip(
             license: "MIT".into(),
         },
         egotop: Default::default(),
-        identity: egotop::packages::IdentitySection {
-            algorithm: "sha256".into(),
-            hash: identity_hash,
-        },
-        integrity: egotop::packages::IntegritySection {
-            algorithm: "sha256".into(),
-            hash: integrity_hash,
-            files: file_hashes,
-        },
         dependencies: Default::default(),
     };
     let manifest_toml = manifest.to_toml_string().unwrap();
+
+    let mut hash_entries = BTreeMap::new();
+    hash_entries.insert(
+        "manifest.toml".to_string(),
+        manifest_toml.as_bytes().to_vec(),
+    );
+    for (rel, bytes) in files {
+        hash_entries.insert((*rel).to_string(), bytes.to_vec());
+    }
+    let package_hash = compute_package_hash_memory(&hash_entries).unwrap();
+    let hash_file = format_hash_file_contents(&package_hash);
 
     let file = File::create(zip_path).unwrap();
     let mut writer = ZipWriter::new(file);
@@ -68,12 +60,16 @@ fn build_valid_package_zip(
         .start_file(format!("{name}/manifest.toml"), opts)
         .unwrap();
     writer.write_all(manifest_toml.as_bytes()).unwrap();
+    writer
+        .start_file(format!("{name}/hash.egotop"), opts)
+        .unwrap();
+    writer.write_all(hash_file.as_bytes()).unwrap();
     for (rel, bytes) in files {
         writer.start_file(format!("{name}/{rel}"), opts).unwrap();
         writer.write_all(bytes).unwrap();
     }
     writer.finish().unwrap();
-    manifest
+    (manifest, package_hash)
 }
 
 // ── 1. EDITED Local Modification Detection ────────────────────────────────────
@@ -96,27 +92,58 @@ fn edited_lifecycle_modify_add_remove_restore_activate_and_protect_on_update() {
         &[("egotop.lua", orig_lua), ("notes.txt", orig_note)],
     );
 
-    // Install unmodified
+    // Install unmodified -> NOT EDITED
     let InstallResolution::Installed(inst) = install_from_zip_path(&paths, &zip_path).unwrap()
     else {
         panic!("expected Installed");
     };
     let st0 = inspect_local_modifications(&inst.install_dir, Some(&inst.record)).unwrap();
     assert!(!st0.is_edited);
-    assert_eq!(st0.installed_integrity_hash, st0.current_integrity_hash);
+    assert_eq!(st0.baseline_hash, st0.current_hash);
+    assert!(!st0.hash_file_mismatch);
     let ctx0 = activate_configuration(&paths, "demo").unwrap();
     assert!(!ctx0.display_label().contains("[EDITED]"));
 
-    // Modify a Lua file -> EDITED, still usable without SHA error!
+    // Touch mtime & change permissions only -> NOT EDITED!
     let lua_path = inst.install_dir.join("egotop.lua");
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let orig_perm = fs::metadata(&lua_path).unwrap().permissions();
+        let mut rw = orig_perm.clone();
+        rw.set_mode(0o640);
+        fs::set_permissions(&lua_path, rw).unwrap();
+        let st_perm = inspect_local_modifications(&inst.install_dir, Some(&inst.record)).unwrap();
+        assert!(!st_perm.is_edited, "chmod alone must never mark EDITED");
+        fs::set_permissions(&lua_path, orig_perm).unwrap();
+    }
+    let f = fs::OpenOptions::new().write(true).open(&lua_path).unwrap();
+    let _ = f.set_modified(
+        std::time::SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(1_700_000_000),
+    );
+    drop(f);
+    assert!(
+        !inspect_local_modifications(&inst.install_dir, Some(&inst.record))
+            .unwrap()
+            .is_edited,
+        "mtime change alone must never mark EDITED"
+    );
+
+    // Dotfiles in installed directory are excluded from hash calculation identically
+    let hidden_ds = inst.install_dir.join(".DS_Store");
+    fs::write(&hidden_ds, b"finder").unwrap();
+    assert!(
+        !inspect_local_modifications(&inst.install_dir, Some(&inst.record))
+            .unwrap()
+            .is_edited
+    );
+    fs::remove_file(&hidden_ds).unwrap();
+
+    // Modify a Lua file -> EDITED, still selectable without error!
     fs::write(&lua_path, b"egotop.config({ name = \"demo_custom\" })\n").unwrap();
     let st_mod = inspect_local_modifications(&inst.install_dir, Some(&inst.record)).unwrap();
     assert!(st_mod.is_edited);
-    assert_eq!(st_mod.modified_files, vec!["egotop.lua"]);
-    assert_ne!(
-        st_mod.installed_integrity_hash,
-        st_mod.current_integrity_hash
-    );
+    assert_ne!(st_mod.baseline_hash, st_mod.current_hash);
     let ctx_mod = activate_configuration(&paths, "demo").unwrap();
     assert!(ctx_mod.display_label().contains("[EDITED]"));
     let doc = diagnose_configuration(&paths, Some("demo"));
@@ -141,12 +168,28 @@ fn edited_lifecycle_modify_add_remove_restore_activate_and_protect_on_update() {
     let st_restored = inspect_local_modifications(&inst.install_dir, Some(&inst.record)).unwrap();
     assert!(!st_restored.is_edited);
 
+    // Alter root `hash.egotop` -> EDITED even though managed files match baseline
+    let hash_file = inst.install_dir.join("hash.egotop");
+    let orig_hash_bytes = fs::read(&hash_file).unwrap();
+    fs::write(&hash_file, format!("sha256:{}\n", "f".repeat(64))).unwrap();
+    let st_hf = inspect_local_modifications(&inst.install_dir, Some(&inst.record)).unwrap();
+    assert!(st_hf.is_edited);
+    assert!(st_hf.hash_file_mismatch);
+    fs::write(&hash_file, orig_hash_bytes).unwrap();
+    assert!(
+        !inspect_local_modifications(&inst.install_dir, Some(&inst.record))
+            .unwrap()
+            .is_edited
+    );
+
     // Add a new managed file -> EDITED
     let extra = inst.install_dir.join("extra.txt");
     fs::write(&extra, b"user added note").unwrap();
-    let st_add = inspect_local_modifications(&inst.install_dir, Some(&inst.record)).unwrap();
-    assert!(st_add.is_edited);
-    assert_eq!(st_add.added_files, vec!["extra.txt"]);
+    assert!(
+        inspect_local_modifications(&inst.install_dir, Some(&inst.record))
+            .unwrap()
+            .is_edited
+    );
     fs::remove_file(&extra).unwrap();
     assert!(
         !inspect_local_modifications(&inst.install_dir, Some(&inst.record))
@@ -157,9 +200,11 @@ fn edited_lifecycle_modify_add_remove_restore_activate_and_protect_on_update() {
     // Remove an original file -> EDITED
     let note_path = inst.install_dir.join("notes.txt");
     fs::remove_file(&note_path).unwrap();
-    let st_rm = inspect_local_modifications(&inst.install_dir, Some(&inst.record)).unwrap();
-    assert!(st_rm.is_edited);
-    assert_eq!(st_rm.removed_files, vec!["notes.txt"]);
+    assert!(
+        inspect_local_modifications(&inst.install_dir, Some(&inst.record))
+            .unwrap()
+            .is_edited
+    );
 
     // Explicit force update overwrites EDITED state cleanly
     update_installed_configuration(&paths, &zip_path, true).unwrap();
@@ -173,10 +218,10 @@ fn edited_lifecycle_modify_add_remove_restore_activate_and_protect_on_update() {
     let _ = fs::remove_dir_all(&tmp);
 }
 
-// ── 2. Strict manifest.toml Validation ────────────────────────────────────────
+// ── 2. Strict manifest.toml & hash.egotop Validation ──────────────────────────
 
 #[test]
-fn manifest_validation_rejects_missing_invalid_oversized_unknown_and_mismatched_hashes() {
+fn manifest_validation_rejects_missing_invalid_oversized_unknown_and_legacy_sections() {
     let tmp = fresh_tmp("manifest_checks");
 
     // Invalid TOML syntax
@@ -189,41 +234,26 @@ fn manifest_validation_rejects_missing_invalid_oversized_unknown_and_mismatched_
             .contains("[SECURITY]")
     );
 
-    // Wrong field type (version as integer)
-    let bad_type = r#"
-[package]
-name = "demo"
-version = 123
-author = "a"
-description = "d"
-license = "MIT"
-[egotop]
-min_version = "0.1.0"
-[identity]
-algorithm = "sha256"
-hash = "0000000000000000000000000000000000000000000000000000000000000000"
-[integrity]
-algorithm = "sha256"
-"#;
-    assert!(PackageManifest::from_toml_str(bad_type).is_err());
+    // Old manifest format ([identity] and [integrity]) MUST be rejected with unknown section name
+    let legacy_manifest = format!(
+        "[package]\nname = \"demo\"\nversion = \"1.0.0\"\nauthor = \"a\"\ndescription = \"d\"\nlicense = \"MIT\"\n[egotop]\nmin_version = \"0.1.0\"\n[identity]\nalgorithm = \"sha256\"\nhash = \"{}\"\n[integrity]\nalgorithm = \"sha256\"\n",
+        "0".repeat(64)
+    );
+    let leg_err = PackageManifest::from_toml_str(&legacy_manifest).unwrap_err();
+    assert!(
+        leg_err.contains("identity"),
+        "expected error pointing to legacy 'identity' section, got: {leg_err}"
+    );
+
+    let legacy_integrity = "[package]\nname = \"demo\"\nversion = \"1.0.0\"\nauthor = \"a\"\ndescription = \"d\"\nlicense = \"MIT\"\n[egotop]\nmin_version = \"0.1.0\"\n[integrity]\nalgorithm = \"sha256\"\n";
+    let int_err = PackageManifest::from_toml_str(legacy_integrity).unwrap_err();
+    assert!(
+        int_err.contains("integrity"),
+        "expected error pointing to legacy 'integrity' section, got: {int_err}"
+    );
 
     // Unknown extra field rejected by deny_unknown_fields
-    let unknown_field = r#"
-[package]
-name = "demo"
-version = "1.0.0"
-author = "a"
-description = "d"
-license = "MIT"
-sneaky_extra = true
-[egotop]
-min_version = "0.1.0"
-[identity]
-algorithm = "sha256"
-hash = "0000000000000000000000000000000000000000000000000000000000000000"
-[integrity]
-algorithm = "sha256"
-"#;
+    let unknown_field = "[package]\nname = \"demo\"\nversion = \"1.0.0\"\nauthor = \"a\"\ndescription = \"d\"\nlicense = \"MIT\"\nsneaky_extra = true\n[egotop]\nmin_version = \"0.1.0\"\n";
     assert!(PackageManifest::from_toml_str(unknown_field).is_err());
 
     // Manifest exceeding max_manifest_bytes
@@ -243,9 +273,31 @@ algorithm = "sha256"
     }
     assert!(extract_and_verify_zip(&no_manifest_zip, &tmp.join("s1")).is_err());
 
-    // ZIP with declared file missing AND tampered remote SHA-256 -> hard integrity rejection
+    // ZIP missing hash.egotop -> non-[SECURITY] missing hash error
+    let no_hash_zip = tmp.join("no_hash.zip");
+    {
+        let (m, _) = build_valid_package_zip(
+            &tmp.join("ref_valid.zip"),
+            "demo",
+            "1.0.0",
+            "Tester",
+            &[("egotop.lua", b"egotop.config({ name = \"demo\" })")],
+        );
+        let f = File::create(&no_hash_zip).unwrap();
+        let mut w = ZipWriter::new(f);
+        let opts = SimpleFileOptions::default().compression_method(CompressionMethod::Deflated);
+        w.start_file("demo/manifest.toml", opts).unwrap();
+        w.write_all(m.to_toml_string().unwrap().as_bytes()).unwrap();
+        w.start_file("demo/egotop.lua", opts).unwrap();
+        w.write_all(b"egotop.config({ name = \"demo\" })").unwrap();
+        w.finish().unwrap();
+    }
+    let err_missing_h = extract_and_verify_zip(&no_hash_zip, &tmp.join("s_nohash")).unwrap_err();
+    assert_eq!(err_missing_h, "egotop: package has no hash.egotop");
+
+    // ZIP tampered against hash.egotop -> non-[SECURITY] hash mismatch error
     let tampered_zip = tmp.join("tampered.zip");
-    let m = build_valid_package_zip(
+    let (m, orig_hash) = build_valid_package_zip(
         &tmp.join("valid_ref.zip"),
         "demo",
         "1.0.0",
@@ -258,6 +310,9 @@ algorithm = "sha256"
         let opts = SimpleFileOptions::default().compression_method(CompressionMethod::Deflated);
         w.start_file("demo/manifest.toml", opts).unwrap();
         w.write_all(m.to_toml_string().unwrap().as_bytes()).unwrap();
+        w.start_file("demo/hash.egotop", opts).unwrap();
+        w.write_all(format_hash_file_contents(&orig_hash).as_bytes())
+            .unwrap();
         w.start_file("demo/egotop.lua", opts).unwrap();
         w.write_all(b"egotop.config({ name = \"TAMPERED\" })")
             .unwrap();
@@ -265,11 +320,279 @@ algorithm = "sha256"
     }
     let err = extract_and_verify_zip(&tampered_zip, &tmp.join("s2")).unwrap_err();
     assert!(
-        err.contains("[SECURITY] Integrity verification failed"),
+        !err.contains("[SECURITY]"),
+        "hash mismatch is not [SECURITY], got: {err}"
+    );
+    assert!(
+        err.contains("egotop: package is corrupted or incomplete (hash mismatch)"),
         "got: {err}"
+    );
+    assert!(err.contains(&format!("expected sha256:{orig_hash}")));
+    assert!(err.contains("computed sha256:"));
+
+    let _ = fs::remove_dir_all(&tmp);
+}
+
+#[test]
+fn golden_vector_hash_file_strictness_invariance_sensitivity_and_pipeline_order() {
+    // 1. Fixed golden vector matching docs/security-and-packages.md
+    let golden_lua = b"egotop.config({ name = \"golden\" })\n";
+    let golden_manifest = b"[package]\nname = \"golden\"\nversion = \"1.0.0\"\nauthor = \"Egotop\"\ndescription = \"Golden test package\"\nlicense = \"MIT\"\n\n[egotop]\nmin_version = \"0.1.0\"\n\n[dependencies]\nofficial = []\n";
+    let mut mem = BTreeMap::new();
+    mem.insert("egotop.lua".to_string(), golden_lua.to_vec());
+    mem.insert("manifest.toml".to_string(), golden_manifest.to_vec());
+    let expected_golden = "374482e0c9366743f9567a16007464b7c8e4b2c9d0d8522680caaa636ef8e987";
+    assert_eq!(compute_package_hash_memory(&mem).unwrap(), expected_golden);
+
+    let tmp = fresh_tmp("golden_and_pipeline");
+    let golden_dir = tmp.join("golden_dir");
+    fs::create_dir_all(&golden_dir).unwrap();
+    fs::write(golden_dir.join("egotop.lua"), golden_lua).unwrap();
+    fs::write(golden_dir.join("manifest.toml"), golden_manifest).unwrap();
+    assert_eq!(
+        compute_package_hash_dir(&golden_dir).unwrap(),
+        expected_golden
+    );
+
+    // 2. Sensitivity: swap contents, add/remove/rename file, alter byte -> hash changes
+    let mut mem_extra = mem.clone();
+    mem_extra.insert("extra.txt".into(), b"hello".to_vec());
+    let h_extra = compute_package_hash_memory(&mem_extra).unwrap();
+    assert_ne!(h_extra, expected_golden);
+
+    let mut two_a = mem.clone();
+    two_a.insert("a.txt".into(), b"AAA".to_vec());
+    two_a.insert("b.txt".into(), b"BBB".to_vec());
+    let mut two_swapped = mem.clone();
+    two_swapped.insert("a.txt".into(), b"BBB".to_vec());
+    two_swapped.insert("b.txt".into(), b"AAA".to_vec());
+    assert_ne!(
+        compute_package_hash_memory(&two_a).unwrap(),
+        compute_package_hash_memory(&two_swapped).unwrap()
+    );
+    let mut renamed = mem.clone();
+    renamed.insert("c.txt".into(), b"AAA".to_vec());
+    renamed.insert("b.txt".into(), b"BBB".to_vec());
+    assert_ne!(
+        compute_package_hash_memory(&two_a).unwrap(),
+        compute_package_hash_memory(&renamed).unwrap()
+    );
+
+    // Non-ASCII relative path rejected
+    let mut non_ascii = mem.clone();
+    non_ascii.insert("téma.lua".into(), b"-- x".to_vec());
+    assert!(compute_package_hash_memory(&non_ascii).is_err());
+
+    // 3. hash.egotop strict format parser
+    let valid_hex = expected_golden;
+    assert_eq!(
+        parse_hash_file_bytes(format!("sha256:{valid_hex}\n").as_bytes()).unwrap(),
+        valid_hex
+    );
+    assert_eq!(
+        parse_hash_file_bytes(format!("sha256:{valid_hex}").as_bytes()).unwrap(),
+        valid_hex
+    );
+    let upper = valid_hex.to_ascii_uppercase();
+    for bad in [
+        format!("sha256:{upper}\n").into_bytes(),
+        format!("sha256:{valid_hex}\r\n").into_bytes(),
+        format!(" sha256:{valid_hex}\n").into_bytes(),
+        format!("sha256:{valid_hex} \n").into_bytes(),
+        format!("sha256: {valid_hex}\n").into_bytes(),
+        format!("sha256:{valid_hex}\nsha256:{valid_hex}\n").into_bytes(),
+        format!("sha256:{valid_hex}\ngarbage\n").into_bytes(),
+        b"".to_vec(),
+        format!("sha256:{valid_hex}{}\n", "x".repeat(70)).into_bytes(),
+    ] {
+        assert_eq!(
+            parse_hash_file_bytes(&bad).unwrap_err(),
+            "egotop: hash.egotop is malformed"
+        );
+    }
+    // Directory or symlink hash.egotop rejected on disk
+    let hf_dir = tmp.join("hash_dir");
+    fs::create_dir_all(hf_dir.join("hash.egotop")).unwrap();
+    assert_eq!(
+        read_and_parse_hash_file(&hf_dir.join("hash.egotop")).unwrap_err(),
+        "egotop: hash.egotop is malformed"
+    );
+    #[cfg(unix)]
+    {
+        let hf_sym = tmp.join("hash_sym");
+        fs::create_dir_all(&hf_sym).unwrap();
+        fs::write(tmp.join("real_hash"), format!("sha256:{valid_hex}\n")).unwrap();
+        std::os::unix::fs::symlink(tmp.join("real_hash"), hf_sym.join("hash.egotop")).unwrap();
+        assert_eq!(
+            read_and_parse_hash_file(&hf_sym.join("hash.egotop")).unwrap_err(),
+            "egotop: hash.egotop is malformed"
+        );
+    }
+
+    // 4. ZIP invariance: creation order, mtime, permissions, and explicit directory entries
+    let zip_order_a = tmp.join("order_a.zip");
+    let zip_order_b = tmp.join("order_b.zip");
+    {
+        let f = File::create(&zip_order_a).unwrap();
+        let mut w = ZipWriter::new(f);
+        let opts = SimpleFileOptions::default()
+            .compression_method(CompressionMethod::Deflated)
+            .unix_permissions(0o644);
+        w.start_file("golden/manifest.toml", opts).unwrap();
+        w.write_all(golden_manifest).unwrap();
+        w.start_file("golden/hash.egotop", opts).unwrap();
+        w.write_all(format_hash_file_contents(expected_golden).as_bytes())
+            .unwrap();
+        w.start_file("golden/egotop.lua", opts).unwrap();
+        w.write_all(golden_lua).unwrap();
+        w.finish().unwrap();
+    }
+    {
+        let f = File::create(&zip_order_b).unwrap();
+        let mut w = ZipWriter::new(f);
+        let opts = SimpleFileOptions::default()
+            .compression_method(CompressionMethod::Stored)
+            .unix_permissions(0o755)
+            .last_modified_time(zip::DateTime::from_date_and_time(2025, 1, 2, 3, 4, 5).unwrap());
+        w.add_directory("golden/", opts).unwrap();
+        w.add_directory("golden/themes/", opts).unwrap();
+        w.start_file("golden/egotop.lua", opts).unwrap();
+        w.write_all(golden_lua).unwrap();
+        w.start_file("golden/hash.egotop", opts).unwrap();
+        w.write_all(format_hash_file_contents(expected_golden).as_bytes())
+            .unwrap();
+        w.start_file("golden/manifest.toml", opts).unwrap();
+        w.write_all(golden_manifest).unwrap();
+        w.finish().unwrap();
+    }
+    let (_, h_zip_a) = extract_and_verify_zip(&zip_order_a, &tmp.join("ext_a")).unwrap();
+    let (_, h_zip_b) = extract_and_verify_zip(&zip_order_b, &tmp.join("ext_b")).unwrap();
+    assert_eq!(h_zip_a, expected_golden);
+    assert_eq!(h_zip_b, expected_golden);
+
+    // 5. Subdirectory `sub/hash.egotop` and other `.egotop` files are rejected
+    for bad_egotop in [
+        "golden/sub/hash.egotop",
+        "golden/other.egotop",
+        "golden/HASH.EGOTOP",
+    ] {
+        let bz = tmp.join(format!("bad_{}.zip", bad_egotop.len()));
+        let f = File::create(&bz).unwrap();
+        let mut w = ZipWriter::new(f);
+        let opts = SimpleFileOptions::default();
+        w.start_file("golden/manifest.toml", opts).unwrap();
+        w.write_all(golden_manifest).unwrap();
+        w.start_file("golden/egotop.lua", opts).unwrap();
+        w.write_all(golden_lua).unwrap();
+        w.start_file(bad_egotop, opts).unwrap();
+        w.write_all(b"sha256:0000\n").unwrap();
+        w.finish().unwrap();
+        assert!(extract_and_verify_zip(&bz, &tmp.join("ext_bad_eg")).is_err());
+    }
+
+    // 6. Pipeline order guarantee:
+    // A ZIP containing malicious Lua (`os.execute`) AND a mismatched `hash.egotop` MUST fail
+    // at Step 4 (hash mismatch) BEFORE static audit (Step 5) or Lua sandbox (Step 6),
+    // and leave zero quarantine directories in `configs/`.
+    let paths = PackagePaths::from_roots(tmp.join("pipe_root"), tmp.join("pipe_pub"));
+    fs::create_dir_all(&paths.configs_dir).unwrap();
+    let evil_mismatch_zip = tmp.join("evil_mismatch.zip");
+    {
+        let f = File::create(&evil_mismatch_zip).unwrap();
+        let mut w = ZipWriter::new(f);
+        let opts = SimpleFileOptions::default();
+        w.start_file("golden/manifest.toml", opts).unwrap();
+        w.write_all(golden_manifest).unwrap();
+        w.start_file("golden/hash.egotop", opts).unwrap();
+        w.write_all(format_hash_file_contents(&"0".repeat(64)).as_bytes())
+            .unwrap();
+        w.start_file("golden/egotop.lua", opts).unwrap();
+        w.write_all(b"os.execute('id')\n").unwrap();
+        w.finish().unwrap();
+    }
+    let pipe_err = install_from_zip_path(&paths, &evil_mismatch_zip).unwrap_err();
+    assert!(
+        pipe_err.contains("hash mismatch"),
+        "Step 4 must reject before Step 5 static audit, got: {pipe_err}"
+    );
+    assert!(!pipe_err.contains("[SECURITY]"), "must not reach Step 5");
+    assert!(fs::read_dir(&paths.configs_dir).unwrap().next().is_none());
+
+    // 7. Legacy registry.toml is ignored conservatively (warning on stderr, NOT deleted!)
+    let legacy_reg_path = tmp.join("legacy_registry.toml");
+    let legacy_reg_text =
+        "active_identity = \"abc\"\n[[configs]]\nname = \"x\"\ninstalled_files = {}\n";
+    fs::write(&legacy_reg_path, legacy_reg_text).unwrap();
+    assert!(ConfigRegistry::load_strict(&legacy_reg_path).is_err());
+    let loaded = ConfigRegistry::load_or_default(&legacy_reg_path).unwrap();
+    assert!(loaded.active_package.is_none());
+    assert!(loaded.configs.is_empty());
+    assert_eq!(
+        fs::read_to_string(&legacy_reg_path).unwrap(),
+        legacy_reg_text
     );
 
     let _ = fs::remove_dir_all(&tmp);
+}
+
+#[test]
+fn documentation_contains_no_removed_hash_or_manifest_terms() {
+    let repo_root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let forbidden = [
+        "[identity]",
+        "[integrity]",
+        "integrity.files",
+        "installed_files",
+        "published SHA-256",
+    ];
+    let mut files = Vec::new();
+    for fixed in [
+        "README.md",
+        "AGENT.md",
+        "CONTRIBUTING.md",
+        "tests/README.md",
+    ] {
+        let p = repo_root.join(fixed);
+        if p.is_file() {
+            files.push(p);
+        }
+    }
+    for dir in ["docs", ".github", "docker", "configs", "lua"] {
+        collect_files_rec(&repo_root.join(dir), &mut files);
+    }
+    let mut hits = Vec::new();
+    for f in files {
+        let Ok(txt) = fs::read_to_string(&f) else {
+            continue;
+        };
+        let rel = f.strip_prefix(repo_root).unwrap_or(&f);
+        for (i, line) in txt.lines().enumerate() {
+            for term in forbidden {
+                if line.contains(term) {
+                    hits.push(format!("{}:{}: contains '{}'", rel.display(), i + 1, term));
+                }
+            }
+        }
+    }
+    assert!(
+        hits.is_empty(),
+        "Legacy package/doc terms remain:\n{}",
+        hits.join("\n")
+    );
+}
+
+fn collect_files_rec(dir: &Path, out: &mut Vec<PathBuf>) {
+    let Ok(entries) = fs::read_dir(dir) else {
+        return;
+    };
+    for e in entries.flatten() {
+        let p = e.path();
+        if p.is_dir() {
+            collect_files_rec(&p, out);
+        } else if p.is_file() {
+            out.push(p);
+        }
+    }
 }
 
 // ── 3. Archive Limits, ZIP Bomb, Path Traversal, Symlinks, Collisions, Rollback ──
@@ -546,7 +869,7 @@ fn sakura_package_passes_security_audit_and_installs_into_configs_with_sha256_di
         outcome.record.dir_name.starts_with("sakura-"),
         "installed dir must follow <name>-<sha256> format"
     );
-    assert_eq!(outcome.record.identity_hash.len(), 64);
+    assert_eq!(outcome.record.package_hash.len(), 64);
 
     let _ = fs::remove_dir_all(&tmp);
 }

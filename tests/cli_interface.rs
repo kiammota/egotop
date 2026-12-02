@@ -868,7 +868,7 @@ fn publish_and_security_rejection_route_progress_and_errors_to_stderr() {
     let archive_path = String::from_utf8_lossy(&ok_pub.stdout).trim().to_string();
     assert!(archive_path.ends_with("mypub-0.2.0.zip"));
     assert!(Path::new(&archive_path).is_file());
-    assert!(String::from_utf8_lossy(&ok_pub.stderr).contains("Calculating identity hash"));
+    assert!(String::from_utf8_lossy(&ok_pub.stderr).contains("Calculating package hash"));
 
     // 3. Installing an unsafe script package routes `[SECURITY]` to stderr with `egotop: ` prefix
     let bad_zip = sb.base.join("evil.zip");

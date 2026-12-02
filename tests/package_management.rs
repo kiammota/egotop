@@ -2,13 +2,12 @@ use egotop::command::{ParsedCommand, parse_command};
 use egotop::config::{Config, paths};
 use egotop::packages::archive::{SilentProgress, extract_and_verify_zip, install_from_zip_path};
 use egotop::packages::{
-    ConfigRegistry, DependenciesSection, EgotopSection, IdentitySection, InstallResolution,
-    IntegritySection, PackageManifest, PackagePaths, PackageSection, RuntimeProfileState,
-    UserPublisherManifest, activate_configuration, compute_identity_hash,
-    compute_package_integrity_hash, config_dir_name, diagnose_configuration,
+    ConfigRegistry, DependenciesSection, EgotopSection, InstallResolution, PackageManifest,
+    PackagePaths, PackageSection, RuntimeProfileState, UserPublisherManifest,
+    activate_configuration, compute_package_hash_dir, config_dir_name, diagnose_configuration,
     inspect_local_modifications, install_configuration, list_installed_configs,
     publish_configuration, remove_configuration, resolve_active_profile,
-    restore_original_runtime_profile, sha256_bytes, switch_runtime_profile,
+    restore_original_runtime_profile, switch_runtime_profile,
 };
 use egotop::ui::ComponentAnimationStore;
 use egotop::ui::theme::Theme;
@@ -115,12 +114,6 @@ fn publisher_meta(name: &str, version: &str, author: &str) -> UserPublisherManif
 // 1 & 2. Valid and invalid manifest creation
 #[test]
 fn t01_t02_manifest_valid_and_invalid() {
-    let lua = "egotop.config({ name = 'demo' })";
-    let id_hash = compute_identity_hash("matrix", "1.0.0", "Kiam", lua);
-    let mut files = BTreeMap::new();
-    files.insert("egotop.lua".into(), sha256_bytes(lua.as_bytes()));
-    let integrity_hash = compute_package_integrity_hash(&files);
-
     let valid = PackageManifest {
         package: PackageSection {
             name: "matrix".into(),
@@ -132,37 +125,30 @@ fn t01_t02_manifest_valid_and_invalid() {
         egotop: EgotopSection {
             min_version: "0.1.0".into(),
         },
-        identity: IdentitySection {
-            algorithm: "sha256".into(),
-            hash: id_hash,
-        },
-        integrity: IntegritySection {
-            algorithm: "sha256".into(),
-            hash: integrity_hash,
-            files,
-        },
         dependencies: DependenciesSection::default(),
     };
     let serialized = valid.to_toml_string().unwrap();
     let parsed = PackageManifest::from_toml_str(&serialized).unwrap();
     assert_eq!(parsed, valid);
 
-    // Invalid manifests: bad semver, empty author, bad algorithm, bad hash.
+    // Invalid manifests: bad semver, empty author, and legacy [identity]/[integrity] sections.
     let mut bad_ver = valid.clone();
     bad_ver.package.version = "not-semver".into();
     assert!(bad_ver.validate().is_err());
 
-    let mut bad_author = valid.clone();
+    let mut bad_author = valid;
     bad_author.package.author = "   ".into();
     assert!(bad_author.validate().is_err());
 
-    let mut bad_algo = valid.clone();
-    bad_algo.identity.algorithm = "md5".into();
-    assert!(bad_algo.validate().is_err());
-
-    let mut bad_hash = valid;
-    bad_hash.identity.hash = "12345".into();
-    assert!(bad_hash.validate().is_err());
+    let legacy_toml = format!(
+        "{serialized}\n[identity]\nalgorithm = \"sha256\"\nhash = \"{}\"\n",
+        "0".repeat(64)
+    );
+    let err = PackageManifest::from_toml_str(&legacy_toml).unwrap_err();
+    assert!(
+        err.contains("identity"),
+        "expected unknown section 'identity', got: {err}"
+    );
 }
 
 // 3, 4, 5, 6. Publish, interactive wizard for missing metadata, duplicate publish & identity
@@ -189,7 +175,7 @@ fn t03_t04_t05_t06_publish_wizard_and_duplicate_detection() {
     assert_eq!(reloaded.package.name.as_deref(), Some("matrix"));
     assert_eq!(reloaded.package.author.as_deref(), Some("Kiam"));
 
-    // 3. Publish succeeds and creates <name>-<version>.zip.
+    // 3. Publish succeeds and creates <name>-<version>.zip containing hash.egotop & manifest.toml.
     let outcome = publish_configuration(
         &pkg_paths,
         &pkg_paths.root_dir,
@@ -200,20 +186,20 @@ fn t03_t04_t05_t06_publish_wizard_and_duplicate_detection() {
     .unwrap();
     assert!(outcome.archive_path.is_file());
     assert!(outcome.archive_path.ends_with("matrix-1.0.0.zip"));
-    assert!(outcome.manifest.integrity.files.contains_key("egotop.lua"));
+    assert_eq!(outcome.package_hash.len(), 64);
+
+    // Install roundtrip -> must NOT be marked EDITED.
+    let InstallResolution::Installed(inst) = install_configuration(&pkg_paths, "matrix").unwrap()
+    else {
+        panic!("expected Installed");
+    };
+    assert!(inst.install_dir.join("hash.egotop").is_file());
+    assert!(inst.install_dir.join("themes/my_matrix.lua").is_file());
+    assert!(inst.install_dir.join("effects/my_rain.lua").is_file());
     assert!(
-        outcome
-            .manifest
-            .integrity
-            .files
-            .contains_key("themes/my_matrix.lua")
-    );
-    assert!(
-        outcome
-            .manifest
-            .integrity
-            .files
-            .contains_key("effects/my_rain.lua")
+        !inspect_local_modifications(&inst.install_dir, Some(&inst.record))
+            .unwrap()
+            .is_edited
     );
 
     // 5 & 6. Duplicate identity / duplicate publish rejected cleanly.
@@ -229,26 +215,68 @@ fn t03_t04_t05_t06_publish_wizard_and_duplicate_detection() {
     let _ = fs::remove_dir_all(&base);
 }
 
-// 7, 8, 9. Deterministic identities & collision avoidance across authors and versions
+// 7, 8, 9. Deterministic package hashes & sensitivity across authors, versions, and line endings
 #[test]
-fn t07_t08_t09_deterministic_identities_and_no_collisions() {
-    let lua_lf = "egotop.config({ name = 'x' })\n";
-    let lua_crlf = "egotop.config({ name = 'x' })\r\n";
+fn t07_t08_t09_deterministic_hashes_and_sensitivity() {
+    let dir1 = std::env::temp_dir().join(format!("egotop_det1_{}", std::process::id()));
+    let dir2 = std::env::temp_dir().join(format!("egotop_det2_{}", std::process::id()));
+    let _ = fs::remove_dir_all(&dir1);
+    let _ = fs::remove_dir_all(&dir2);
+    fs::create_dir_all(&dir1).unwrap();
+    fs::create_dir_all(&dir2).unwrap();
 
-    let h1 = compute_identity_hash("Matrix", "1.0.0", "Kiam", lua_lf);
-    let h2 = compute_identity_hash("  matrix ", "1.0.0", "  kiam  ", lua_crlf);
-    assert_eq!(h1, h2, "canonical normalization must be deterministic");
+    let m = PackageManifest {
+        package: PackageSection {
+            name: "matrix".into(),
+            version: "1.0.0".into(),
+            author: "Kiam".into(),
+            description: "Desc".into(),
+            license: "MIT".into(),
+        },
+        egotop: EgotopSection::default(),
+        dependencies: DependenciesSection::default(),
+    };
+    fs::write(dir1.join("manifest.toml"), m.to_toml_string().unwrap()).unwrap();
+    fs::write(dir2.join("manifest.toml"), m.to_toml_string().unwrap()).unwrap();
+    fs::write(dir1.join("egotop.lua"), "egotop.config({ name = 'x' })\n").unwrap();
+    fs::write(dir2.join("egotop.lua"), "egotop.config({ name = 'x' })\n").unwrap();
 
-    let diff_author = compute_identity_hash("matrix", "1.0.0", "Alice", lua_lf);
-    assert_ne!(h1, diff_author, "different authors must not collide");
-
-    let diff_version = compute_identity_hash("matrix", "2.0.0", "Kiam", lua_lf);
-    assert_ne!(h1, diff_version, "different versions must not collide");
-
-    assert_ne!(
-        config_dir_name("matrix", &h1),
-        config_dir_name("matrix", &diff_author)
+    let h1 = compute_package_hash_dir(&dir1).unwrap();
+    let h2 = compute_package_hash_dir(&dir2).unwrap();
+    assert_eq!(
+        h1, h2,
+        "identical files in separate dirs must yield identical hash"
     );
+
+    // Raw bytes sensitivity: CRLF != LF
+    fs::write(dir2.join("egotop.lua"), "egotop.config({ name = 'x' })\r\n").unwrap();
+    let h_crlf = compute_package_hash_dir(&dir2).unwrap();
+    assert_ne!(h1, h_crlf, "CRLF vs LF must change raw-byte hash");
+
+    // Metadata sensitivity: different author/version in manifest.toml changes hash
+    let mut diff_author_m = m.clone();
+    diff_author_m.package.author = "Alice".into();
+    fs::write(dir2.join("egotop.lua"), "egotop.config({ name = 'x' })\n").unwrap();
+    fs::write(
+        dir2.join("manifest.toml"),
+        diff_author_m.to_toml_string().unwrap(),
+    )
+    .unwrap();
+    assert_ne!(h1, compute_package_hash_dir(&dir2).unwrap());
+
+    let mut diff_ver_m = m;
+    diff_ver_m.package.version = "2.0.0".into();
+    fs::write(
+        dir2.join("manifest.toml"),
+        diff_ver_m.to_toml_string().unwrap(),
+    )
+    .unwrap();
+    assert_ne!(h1, compute_package_hash_dir(&dir2).unwrap());
+
+    assert_eq!(config_dir_name("matrix", &h1), format!("matrix-{h1}"));
+
+    let _ = fs::remove_dir_all(&dir1);
+    let _ = fs::remove_dir_all(&dir2);
 }
 
 // 10, 11, 12, 13. Detect tampering in egotop.lua, themes, animations, and missing files
@@ -278,14 +306,11 @@ fn t10_t11_t12_t13_tampering_and_missing_file_detection() {
     // 11. Local edit to theme file -> detected as EDITED, doctor warns, config remains usable.
     let theme_file = inst.install_dir.join("themes/my_matrix.lua");
     let orig_theme = fs::read_to_string(&theme_file).unwrap();
+    let orig_theme_for_restore = orig_theme.clone();
     fs::write(&theme_file, format!("{orig_theme}\n-- local tweak\n")).unwrap();
     let edit_st = inspect_local_modifications(&inst.install_dir, Some(&inst.record)).unwrap();
     assert!(edit_st.is_edited);
-    assert!(
-        edit_st
-            .modified_files
-            .contains(&"themes/my_matrix.lua".to_string())
-    );
+    assert_ne!(edit_st.baseline_hash, edit_st.current_hash);
     let theme_report = diagnose_configuration(&pkg_paths, Some("matrix"));
     assert_eq!(theme_report.failure_count(), 0);
     assert!(theme_report.warning_count() > 0);
@@ -322,21 +347,19 @@ fn t10_t11_t12_t13_tampering_and_missing_file_detection() {
     assert!(activate_configuration(&pkg_paths, "matrix").is_ok());
     fs::write(&lua_file, orig_lua).unwrap();
 
-    // 13. Missing file detected.
+    // 13. Missing required file detected as EDITED and fails doctor/activate Lua load cleanly.
     fs::remove_file(&theme_file).unwrap();
     let missing_report = diagnose_configuration(&pkg_paths, Some("matrix"));
     assert!(missing_report.failure_count() > 0);
+    let rm_st = inspect_local_modifications(&inst.install_dir, Some(&inst.record)).unwrap();
+    assert!(rm_st.is_edited);
+    assert_ne!(rm_st.baseline_hash, rm_st.current_hash);
+    assert!(activate_configuration(&pkg_paths, "matrix").is_err());
+    fs::write(&theme_file, &orig_theme_for_restore).unwrap();
     assert!(
-        inspect_local_modifications(&inst.install_dir, Some(&inst.record))
+        !inspect_local_modifications(&inst.install_dir, Some(&inst.record))
             .unwrap()
-            .removed_files
-            .contains(&"themes/my_matrix.lua".to_string())
-    );
-    assert!(
-        activate_configuration(&pkg_paths, "matrix")
-            .unwrap()
-            .display_label()
-            .contains("[EDITED]")
+            .is_edited
     );
 
     let _ = fs::remove_dir_all(&base);
