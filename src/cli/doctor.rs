@@ -14,7 +14,7 @@ pub fn run_doctor(ui: &CliLogger, config_arg: Option<&str>) -> Result<i32> {
         None => None,
         Some(raw) => match classify_config_target(raw) {
             TargetKind::Name => match resolve_installed_config(&paths, raw) {
-                Ok(ProfileResolution::Found(rec)) => Some(rec.identity_hash),
+                Ok(ProfileResolution::Found(rec)) => Some(rec.package_hash),
                 Ok(ProfileResolution::NotFound(_)) => {
                     ui.error(&config_not_found_message(raw));
                     return Ok(1);
@@ -27,13 +27,13 @@ pub fn run_doctor(ui: &CliLogger, config_arg: Option<&str>) -> Result<i32> {
                                 "{}@{} ({})",
                                 c.name,
                                 c.version,
-                                short_identity(&c.identity_hash)
+                                short_identity(&c.package_hash)
                             )
                         })
                         .collect::<Vec<_>>()
                         .join(", ");
                     ui.error(&format!(
-                        "ambiguous configuration '{raw}'; specify name@version or identity hash: {list}"
+                        "ambiguous configuration '{raw}'; specify name@version or package hash: {list}"
                     ));
                     return Ok(1);
                 }

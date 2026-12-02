@@ -1,7 +1,8 @@
-use crate::packages::identity::{compute_identity_hash, config_dir_name, normalize_metadata};
+use crate::packages::identity::{
+    config_dir_name, extract_hash_from_dir_name, normalize_metadata,
+};
 use crate::packages::limits::{DEFAULT_SECURITY_LIMITS, PackageSecurityLimits, security_reject};
 use serde::{Deserialize, Serialize};
-use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::io::{BufRead, Write};
 use std::path::Path;
@@ -32,23 +33,6 @@ impl Default for EgotopSection {
     }
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
-#[serde(deny_unknown_fields)]
-pub struct IdentitySection {
-    pub algorithm: String,
-    pub hash: String,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
-#[serde(deny_unknown_fields)]
-pub struct IntegritySection {
-    pub algorithm: String,
-    #[serde(default)]
-    pub hash: String,
-    #[serde(default)]
-    pub files: BTreeMap<String, String>,
-}
-
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, Default)]
 #[serde(deny_unknown_fields)]
 pub struct DependenciesSection {
@@ -58,14 +42,13 @@ pub struct DependenciesSection {
 
 /// Individual package `manifest.toml` stored inside every published and installed configuration.
 ///
-/// Strictly metadata-only: runtime configuration remains 100% Lua (`egotop.lua`).
+/// Strictly metadata-only: runtime configuration remains 100% Lua (`egotop.lua`), and package
+/// corruption/edit verification is tracked separately via `hash.egotop`.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 pub struct PackageManifest {
     pub package: PackageSection,
     pub egotop: EgotopSection,
-    pub identity: IdentitySection,
-    pub integrity: IntegritySection,
     #[serde(default)]
     pub dependencies: DependenciesSection,
 }
@@ -162,7 +145,7 @@ impl PackageManifest {
         self.validate_with_limits(&DEFAULT_SECURITY_LIMITS)
     }
 
-    pub fn validate_with_limits(&self, limits: &PackageSecurityLimits) -> Result<(), String> {
+    pub fn validate_with_limits(&self, _limits: &PackageSecurityLimits) -> Result<(), String> {
         validate_package_name(&self.package.name)
             .map_err(|e| security_reject(format!("Invalid manifest.toml: {e}")))?;
         validate_semver(&self.package.version)
@@ -184,91 +167,11 @@ impl PackageManifest {
         }
         validate_semver(&self.egotop.min_version)
             .map_err(|e| security_reject(format!("Invalid manifest.toml: {e}")))?;
-        if !self.identity.algorithm.eq_ignore_ascii_case("sha256") {
-            return Err(security_reject(format!(
-                "Invalid manifest.toml: unsupported [identity].algorithm '{}' (expected 'sha256').",
-                self.identity.algorithm
-            )));
-        }
-        if !is_valid_sha256_hex(&self.identity.hash) {
-            return Err(security_reject(format!(
-                "Invalid manifest.toml: invalid [identity].hash '{}' (expected 64 lowercase hex characters).",
-                self.identity.hash
-            )));
-        }
-        if !self.integrity.algorithm.eq_ignore_ascii_case("sha256") {
-            return Err(security_reject(format!(
-                "Invalid manifest.toml: unsupported [integrity].algorithm '{}' (expected 'sha256').",
-                self.integrity.algorithm
-            )));
-        }
-        if !self.integrity.hash.is_empty() && !is_valid_sha256_hex(&self.integrity.hash) {
-            return Err(security_reject(format!(
-                "Invalid manifest.toml: invalid [integrity].hash '{}' (expected 64 lowercase hex characters).",
-                self.integrity.hash
-            )));
-        }
-        if self.integrity.files.len() > limits.max_file_count {
-            return Err(security_reject(format!(
-                "Invalid manifest.toml: declares {} files, exceeding limit of {}.",
-                self.integrity.files.len(),
-                limits.max_file_count
-            )));
-        }
-
-        let mut seen_ci = BTreeSet::new();
-        for (rel, digest) in &self.integrity.files {
-            if rel.trim().is_empty()
-                || rel.len() > limits.max_path_len
-                || rel.contains("..")
-                || rel.starts_with('/')
-                || rel.contains('\\')
-                || rel.chars().any(|c| c.is_control())
-            {
-                return Err(security_reject(format!(
-                    "Invalid manifest.toml: unsafe file path '{rel}' in [integrity.files]."
-                )));
-            }
-            let depth = rel.split('/').count();
-            if depth > limits.max_dir_depth {
-                return Err(security_reject(format!(
-                    "Invalid manifest.toml: path '{rel}' exceeds maximum directory depth {}.",
-                    limits.max_dir_depth
-                )));
-            }
-            let lower = rel.to_ascii_lowercase();
-            if !seen_ci.insert(lower) {
-                return Err(security_reject(format!(
-                    "Invalid manifest.toml: case-insensitive duplicate file entry '{rel}'."
-                )));
-            }
-            if !is_valid_sha256_hex(digest) {
-                return Err(security_reject(format!(
-                    "Invalid manifest.toml: invalid SHA-256 digest for '{rel}' in [integrity.files]."
-                )));
-            }
-        }
         Ok(())
     }
 
-    pub fn expected_dir_name(&self) -> String {
-        config_dir_name(&self.package.name, &self.identity.hash)
-    }
-
-    pub fn verify_identity_against_lua(&self, egotop_lua_content: &str) -> Result<(), String> {
-        let computed = compute_identity_hash(
-            &self.package.name,
-            &self.package.version,
-            &self.package.author,
-            egotop_lua_content,
-        );
-        if computed != self.identity.hash {
-            return Err(format!(
-                "Identity hash mismatch: manifest declares '{}' but computed '{}'",
-                self.identity.hash, computed
-            ));
-        }
-        Ok(())
+    pub fn expected_dir_name(&self, package_hash: &str) -> String {
+        config_dir_name(&self.package.name, package_hash)
     }
 }
 
@@ -515,44 +418,59 @@ impl UserPublisherManifest {
 
 /// Record for a single installed configuration stored in `registry.toml`.
 ///
-/// Clearly separates:
-/// - `identity_hash`: deterministic published identity hash (never mutated by local edits).
-/// - `integrity_hash`: original published / installed aggregate integrity hash.
-/// - `installed_files`: original baseline per-file SHA-256 map captured at install time
-///   so local edits are reliably detected as `EDITED` without mutating the baseline.
+/// Stores only the baseline `package_hash` captured at install time so local edits
+/// are detected via `hash.egotop` / live package hash comparison without mutating it.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
 pub struct InstalledConfigRecord {
     pub name: String,
     pub version: String,
     pub author: String,
     pub description: String,
     pub license: String,
-    pub identity_hash: String,
-    pub integrity_hash: String,
+    pub package_hash: String,
     pub dir_name: String,
-    #[serde(default)]
-    pub installed_files: BTreeMap<String, String>,
 }
 
 /// Authoritative TOML registry of installed configurations (`~/.config/egotop/registry.toml`).
-/// Can always be reconstructed from the individual `manifest.toml` files under `configs/`.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, Default)]
-#[serde(default)]
+#[serde(default, deny_unknown_fields)]
 pub struct ConfigRegistry {
-    /// Identity hash of the active external configuration, or `None` when the original config is active.
-    pub active_identity: Option<String>,
+    /// Package hash of the active external configuration, or `None` when the original config is active.
+    pub active_package: Option<String>,
     #[serde(default)]
     pub configs: Vec<InstalledConfigRecord>,
 }
 
 impl ConfigRegistry {
-    pub fn load_or_default(path: &Path) -> Result<Self, String> {
+    /// Strictly loads `registry.toml`, returning an error on legacy or unknown fields.
+    pub fn load_strict(path: &Path) -> Result<Self, String> {
         if !path.exists() {
             return Ok(Self::default());
         }
         let raw = fs::read_to_string(path)
             .map_err(|e| format!("Failed to read registry '{}': {e}", path.display()))?;
         toml::from_str(&raw).map_err(|e| format!("Invalid registry TOML '{}': {e}", path.display()))
+    }
+
+    /// Loads `registry.toml`. If the file uses an older/incompatible schema, warns on `stderr`
+    /// and ignores it conservatively without deleting or modifying the file on disk.
+    pub fn load_or_default(path: &Path) -> Result<Self, String> {
+        if !path.exists() {
+            return Ok(Self::default());
+        }
+        let raw = fs::read_to_string(path)
+            .map_err(|e| format!("Failed to read registry '{}': {e}", path.display()))?;
+        match toml::from_str(&raw) {
+            Ok(reg) => Ok(reg),
+            Err(err) => {
+                eprintln!(
+                    "egotop: warning: ignoring legacy or unrecognized registry '{}' ({err}); file left untouched",
+                    path.display()
+                );
+                Ok(Self::default())
+            }
+        }
     }
 
     pub fn save(&self, path: &Path) -> Result<(), String> {
@@ -573,7 +491,7 @@ impl ConfigRegistry {
     }
 
     /// Reconstructs the registry authoritatively from individual `manifest.toml` files
-    /// on disk inside `configs_dir`, validating each directory name against its computed identity.
+    /// on disk inside `configs_dir`, validating each directory name matches `<name>-<64-hex>`.
     pub fn rebuild_from_disk(
         configs_dir: &Path,
         preserve_active: Option<String>,
@@ -602,19 +520,19 @@ impl ConfigRegistry {
                 let Ok(manifest) = PackageManifest::load_from_path(&manifest_path) else {
                     continue;
                 };
-                if manifest.expected_dir_name() != dir_name {
+                let Some(package_hash) =
+                    extract_hash_from_dir_name(&dir_name, &manifest.package.name)
+                else {
                     continue;
-                }
+                };
                 records.push(InstalledConfigRecord {
                     name: manifest.package.name,
                     version: manifest.package.version,
                     author: manifest.package.author,
                     description: manifest.package.description,
                     license: manifest.package.license,
-                    identity_hash: manifest.identity.hash,
-                    integrity_hash: manifest.integrity.hash,
+                    package_hash,
                     dir_name,
-                    installed_files: manifest.integrity.files,
                 });
             }
         }
@@ -623,14 +541,14 @@ impl ConfigRegistry {
             normalize_metadata(&a.name)
                 .cmp(&normalize_metadata(&b.name))
                 .then_with(|| a.version.cmp(&b.version))
-                .then_with(|| a.identity_hash.cmp(&b.identity_hash))
+                .then_with(|| a.package_hash.cmp(&b.package_hash))
         });
 
-        let active_identity =
-            preserve_active.filter(|active| records.iter().any(|r| r.identity_hash == *active));
+        let active_package =
+            preserve_active.filter(|active| records.iter().any(|r| r.package_hash == *active));
 
         Ok(Self {
-            active_identity,
+            active_package,
             configs: records,
         })
     }
@@ -638,7 +556,7 @@ impl ConfigRegistry {
     /// Detects any inconsistencies between this registry and the real directories on disk.
     pub fn verify_consistency(&self, configs_dir: &Path) -> Vec<String> {
         let mut issues = Vec::new();
-        let rebuilt = match Self::rebuild_from_disk(configs_dir, self.active_identity.clone()) {
+        let rebuilt = match Self::rebuild_from_disk(configs_dir, self.active_package.clone()) {
             Ok(r) => r,
             Err(err) => {
                 issues.push(err);
@@ -656,7 +574,7 @@ impl ConfigRegistry {
             } else if !rebuilt
                 .configs
                 .iter()
-                .any(|r| r.identity_hash == rec.identity_hash && r.dir_name == rec.dir_name)
+                .any(|r| r.package_hash == rec.package_hash && r.dir_name == rec.dir_name)
             {
                 issues.push(format!(
                     "Registry entry '{}' does not match manifest on disk",
@@ -669,7 +587,7 @@ impl ConfigRegistry {
             if !self
                 .configs
                 .iter()
-                .any(|r| r.identity_hash == disk_rec.identity_hash)
+                .any(|r| r.package_hash == disk_rec.package_hash)
             {
                 issues.push(format!(
                     "Installed directory '{}' is missing from registry.toml",
@@ -678,11 +596,11 @@ impl ConfigRegistry {
             }
         }
 
-        if let Some(active) = &self.active_identity
-            && !rebuilt.configs.iter().any(|r| r.identity_hash == *active)
+        if let Some(active) = &self.active_package
+            && !rebuilt.configs.iter().any(|r| r.package_hash == *active)
         {
             issues.push(format!(
-                "Active identity '{}' is not installed on disk",
+                "Active package hash '{}' is not installed on disk",
                 active
             ));
         }

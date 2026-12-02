@@ -803,7 +803,7 @@ fn complete_config_profile(current_token: &str) -> Vec<CompletionItem> {
                 description: format!(
                     "by {} ({})",
                     rec.author,
-                    crate::packages::short_identity(&rec.identity_hash)
+                    crate::packages::short_identity(&rec.package_hash)
                 ),
                 expected_arg: None,
             });

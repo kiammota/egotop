@@ -128,7 +128,7 @@ pub fn publish_command(
                     ),
                 );
                 ui.kv("Author:", &outcome.manifest.package.author);
-                ui.kv("Identity:", short_identity(&outcome.manifest.identity.hash));
+                ui.kv("Hash:", short_identity(&outcome.package_hash));
                 ui.kv("Files:", &outcome.file_count.to_string());
                 ui.kv("Size:", &CliLogger::format_size(outcome.archive_size_bytes));
                 ui.note(&format!("Location: {}", outcome.archive_path.display()));

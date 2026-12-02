@@ -2,14 +2,15 @@ use crate::config::paths;
 use crate::lua::load_lua_config_str;
 use crate::packages::archive::is_official_dependency_available;
 use crate::packages::identity::{
-    compute_file_hashes, compute_package_integrity_hash, normalize_metadata, sha256_bytes,
+    compute_package_hash_dir, extract_hash_from_dir_name, normalize_metadata,
+    read_and_parse_hash_file,
 };
+use crate::packages::limits::HASH_FILE_NAME;
 use crate::packages::manifest::{
     CURRENT_EGOTOP_VERSION, ConfigRegistry, InstalledConfigRecord, PackageManifest,
-    check_egotop_compatibility,
+    check_egotop_compatibility, is_valid_sha256_hex,
 };
 use crate::packages::security::audit_package_directory;
-use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -121,21 +122,23 @@ pub enum ProfileResolution {
 }
 
 /// Lists all installed configurations using individual manifests on disk as the source of truth,
-/// returning `(records, active_identity)` and syncing `registry.toml` cleanly.
+/// returning `(records, active_package)`. Preserves any existing legacy `registry.toml` untouched.
 pub fn list_installed_configs(
     paths: &PackagePaths,
 ) -> Result<(Vec<InstalledConfigRecord>, Option<String>), String> {
     let prev_active = ConfigRegistry::load_or_default(&paths.registry_path)
         .ok()
-        .and_then(|r| r.active_identity);
+        .and_then(|r| r.active_package);
     let registry = ConfigRegistry::rebuild_from_disk(&paths.configs_dir, prev_active)?;
-    if paths.root_dir.is_dir() {
+    if paths.root_dir.is_dir()
+        && (!paths.registry_path.exists() || ConfigRegistry::load_strict(&paths.registry_path).is_ok())
+    {
         let _ = registry.save(&paths.registry_path);
     }
-    Ok((registry.configs, registry.active_identity))
+    Ok((registry.configs, registry.active_package))
 }
 
-/// Resolves an installed configuration by full/prefix SHA-256 identity, `name@version`,
+/// Resolves an installed configuration by full/prefix SHA-256 package hash, `name@version`,
 /// or unambiguous package `name`.
 pub fn resolve_installed_config(
     paths: &PackagePaths,
@@ -148,11 +151,11 @@ pub fn resolve_installed_config(
 
     let (records, _) = list_installed_configs(paths)?;
 
-    // 1. Exact or prefix match on identity hash (minimum 6 hex chars).
+    // 1. Exact or prefix match on package hash (minimum 6 hex chars).
     if q.len() >= 6 {
         let hash_matches: Vec<_> = records
             .iter()
-            .filter(|r| r.identity_hash.starts_with(&q))
+            .filter(|r| r.package_hash.starts_with(&q))
             .cloned()
             .collect();
         if hash_matches.len() == 1 {
@@ -196,114 +199,68 @@ pub fn resolve_installed_config(
 /// Detailed local-modification status for an installed configuration directory.
 ///
 /// Clearly separates:
-/// - `published_identity_hash`: deterministic identity hash from the original published package.
-/// - `installed_integrity_hash`: original baseline aggregate SHA-256 captured at install time.
-/// - `current_integrity_hash`: live aggregate SHA-256 computed from actual file contents on disk.
+/// - `baseline_hash`: original baseline package SHA-256 captured at install time (`registry.toml` / dir suffix).
+/// - `current_hash`: live aggregate package SHA-256 computed via `compute_package_hash_dir` (excluding `hash.egotop` and dotfiles).
+/// - `hash_file_mismatch`: true when an installed `hash.egotop` file exists and differs from `baseline_hash` or is malformed.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LocalEditStatus {
     pub is_edited: bool,
-    pub published_identity_hash: String,
-    pub installed_integrity_hash: String,
-    pub current_integrity_hash: String,
-    pub modified_files: Vec<String>,
-    pub added_files: Vec<String>,
-    pub removed_files: Vec<String>,
+    pub baseline_hash: String,
+    pub current_hash: String,
+    pub hash_file_mismatch: bool,
 }
 
-fn collect_managed_file_hashes(
-    root: &Path,
-    current: &Path,
-    out: &mut BTreeMap<String, String>,
-) -> Result<(), String> {
-    let entries =
-        fs::read_dir(current).map_err(|e| format!("Cannot read '{}': {e}", current.display()))?;
-    for entry in entries.flatten() {
-        let path = entry.path();
-        let name = entry.file_name().to_string_lossy().to_string();
-        if name.starts_with('.') {
-            continue;
-        }
-        let meta = fs::symlink_metadata(&path)
-            .map_err(|e| format!("Cannot stat '{}': {e}", path.display()))?;
-        if meta.file_type().is_symlink() {
-            continue;
-        }
-        if meta.is_dir() {
-            collect_managed_file_hashes(root, &path, out)?;
-            continue;
-        }
-        if !meta.file_type().is_file() {
-            continue;
-        }
-        let rel = path
-            .strip_prefix(root)
-            .unwrap_or(&path)
-            .to_string_lossy()
-            .replace('\\', "/");
-        if rel == "manifest.toml" {
-            continue;
-        }
-        let bytes = fs::read(&path)
-            .map_err(|e| format!("Cannot read '{}' for content hashing: {e}", path.display()))?;
-        out.insert(rel, sha256_bytes(&bytes));
-    }
-    Ok(())
-}
-
-/// Inspects an installed configuration directory by hashing actual file contents on disk
-/// and comparing them against the original installed baseline (never mtime-only).
+/// Inspects an installed configuration directory by computing the live package hash using
+/// the canonical `compute_package_hash_dir` (excluding `hash.egotop` and dotfiles, including
+/// `manifest.toml`) and comparing against the baseline hash (never mtime/permissions).
 ///
-/// - Modified, added, or removed managed files set `is_edited = true`.
+/// - Any content change, added/removed managed file, or modified/corrupt `hash.egotop` sets `is_edited = true`.
 /// - Restoring the exact original bytes clears `is_edited` back to `false` automatically.
-/// - Never mutates `manifest.toml` or overwrites the baseline hashes.
+/// - Never mutates `registry.toml` or overwrites baseline hashes.
 pub fn inspect_local_modifications(
     package_dir: &Path,
     baseline: Option<&InstalledConfigRecord>,
 ) -> Result<LocalEditStatus, String> {
     let manifest = PackageManifest::load_from_path(&package_dir.join("manifest.toml"))?;
-    let baseline_files: &BTreeMap<String, String> = match baseline {
-        Some(rec) if !rec.installed_files.is_empty() => &rec.installed_files,
-        _ => &manifest.integrity.files,
+    let dir_name = package_dir
+        .file_name()
+        .and_then(|s| s.to_str())
+        .ok_or_else(|| "Invalid configuration directory name".to_string())?;
+
+    let baseline_hash = match baseline {
+        Some(rec) if is_valid_sha256_hex(&rec.package_hash) => rec.package_hash.clone(),
+        _ => extract_hash_from_dir_name(dir_name, &manifest.package.name).ok_or_else(|| {
+            format!(
+                "Cannot determine baseline package hash from directory name '{dir_name}'"
+            )
+        })?,
     };
-    let installed_integrity_hash = match baseline {
-        Some(rec) if !rec.integrity_hash.is_empty() => rec.integrity_hash.clone(),
-        _ if !manifest.integrity.hash.is_empty() => manifest.integrity.hash.clone(),
-        _ => compute_package_integrity_hash(baseline_files),
-    };
 
-    let mut current_files = BTreeMap::new();
-    collect_managed_file_hashes(package_dir, package_dir, &mut current_files)?;
-    let current_integrity_hash = compute_package_integrity_hash(&current_files);
+    let current_hash = compute_package_hash_dir(package_dir)?;
 
-    let mut modified_files = Vec::new();
-    let mut added_files = Vec::new();
-    let mut removed_files = Vec::new();
+    let hash_file_path = package_dir.join(HASH_FILE_NAME);
+    let hash_file_mismatch =
+        if hash_path_exists(&hash_file_path) {
+            match read_and_parse_hash_file(&hash_file_path) {
+                Ok(parsed_hex) => parsed_hex != baseline_hash,
+                Err(_) => true,
+            }
+        } else {
+            false
+        };
 
-    for (rel, orig_hash) in baseline_files {
-        match current_files.get(rel) {
-            None => removed_files.push(rel.clone()),
-            Some(cur_hash) if cur_hash != orig_hash => modified_files.push(rel.clone()),
-            Some(_) => {}
-        }
-    }
-    for rel in current_files.keys() {
-        if !baseline_files.contains_key(rel) {
-            added_files.push(rel.clone());
-        }
-    }
-
-    let is_edited =
-        !modified_files.is_empty() || !added_files.is_empty() || !removed_files.is_empty();
+    let is_edited = current_hash != baseline_hash || hash_file_mismatch;
 
     Ok(LocalEditStatus {
         is_edited,
-        published_identity_hash: manifest.identity.hash,
-        installed_integrity_hash,
-        current_integrity_hash,
-        modified_files,
-        added_files,
-        removed_files,
+        baseline_hash,
+        current_hash,
+        hash_file_mismatch,
     })
+}
+
+fn hash_path_exists(path: &Path) -> bool {
+    fs::symlink_metadata(path).is_ok()
 }
 
 /// Validates an installed package directory and returns both its manifest and `LocalEditStatus`.
@@ -329,10 +286,17 @@ pub fn verify_installed_directory_with_status(
     let manifest = PackageManifest::load_from_path(&package_dir.join("manifest.toml"))?;
     check_egotop_compatibility(&manifest.egotop.min_version, CURRENT_EGOTOP_VERSION)?;
 
-    let expected_dir = manifest.expected_dir_name();
+    let baseline_hash = match baseline {
+        Some(rec) if is_valid_sha256_hex(&rec.package_hash) => rec.package_hash.clone(),
+        _ => extract_hash_from_dir_name(dir_name, &manifest.package.name).ok_or_else(|| {
+            format!("Directory name '{dir_name}' does not match <name>-<64-hex> format")
+        })?,
+    };
+
+    let expected_dir = manifest.expected_dir_name(&baseline_hash);
     if expected_dir != dir_name {
         return Err(format!(
-            "Directory name '{dir_name}' does not match calculated identity '{expected_dir}'"
+            "Directory name '{dir_name}' does not match expected '{expected_dir}'"
         ));
     }
 
@@ -386,13 +350,13 @@ pub fn activate_configuration(
                         c.name,
                         c.version,
                         c.author,
-                        &c.identity_hash[..c.identity_hash.len().min(12)]
+                        &c.package_hash[..c.package_hash.len().min(12)]
                     )
                 })
                 .collect::<Vec<_>>()
                 .join(", ");
             return Err(format!(
-                "Ambiguous configuration '{query}'. Specify name@version or identity hash: {list}"
+                "Ambiguous configuration '{query}'. Specify name@version or package hash: {list}"
             ));
         }
     };
@@ -401,8 +365,8 @@ pub fn activate_configuration(
     verify_installed_directory_with_status(&package_dir, Some(&record))?;
 
     let mut registry =
-        ConfigRegistry::rebuild_from_disk(&paths.configs_dir, Some(record.identity_hash.clone()))?;
-    registry.active_identity = Some(record.identity_hash.clone());
+        ConfigRegistry::rebuild_from_disk(&paths.configs_dir, Some(record.package_hash.clone()))?;
+    registry.active_package = Some(record.package_hash.clone());
     registry.save(&paths.registry_path)?;
 
     Ok(ActiveProfileContext::External {
@@ -416,7 +380,7 @@ pub fn activate_configuration(
 /// without deleting or modifying any installed packages.
 pub fn deactivate_to_original(paths: &PackagePaths) -> Result<ActiveProfileContext, String> {
     let mut registry = ConfigRegistry::rebuild_from_disk(&paths.configs_dir, None)?;
-    registry.active_identity = None;
+    registry.active_package = None;
     if paths.root_dir.is_dir() {
         registry.save(&paths.registry_path)?;
     }
@@ -430,13 +394,13 @@ pub fn deactivate_to_original(paths: &PackagePaths) -> Result<ActiveProfileConte
 /// and on-disk manifests. Falls back cleanly to `Original` if none is active.
 pub fn resolve_active_profile(paths: &PackagePaths) -> ActiveProfileContext {
     if let Ok(reg) = ConfigRegistry::load_or_default(&paths.registry_path)
-        && let Some(active_hash) = reg.active_identity
+        && let Some(active_hash) = reg.active_package
         && let Ok(rebuilt) =
             ConfigRegistry::rebuild_from_disk(&paths.configs_dir, Some(active_hash.clone()))
         && let Some(record) = rebuilt
             .configs
             .into_iter()
-            .find(|r| r.identity_hash == active_hash)
+            .find(|r| r.package_hash == active_hash)
     {
         let package_dir = paths.configs_dir.join(&record.dir_name);
         if package_dir.join("egotop.lua").is_file() {
@@ -483,19 +447,19 @@ pub fn remove_configuration(
                         c.name,
                         c.version,
                         c.author,
-                        &c.identity_hash[..c.identity_hash.len().min(12)]
+                        &c.package_hash[..c.package_hash.len().min(12)]
                     )
                 })
                 .collect::<Vec<_>>()
                 .join(", ");
             return Err(format!(
-                "Ambiguous configuration '{trimmed}'. Specify name@version or identity hash: {list}"
+                "Ambiguous configuration '{trimmed}'. Specify name@version or package hash: {list}"
             ));
         }
     };
 
     let current_reg = ConfigRegistry::load_or_default(&paths.registry_path).unwrap_or_default();
-    let was_active = current_reg.active_identity.as_deref() == Some(&record.identity_hash);
+    let was_active = current_reg.active_package.as_deref() == Some(&record.package_hash);
 
     if was_active {
         deactivate_to_original(paths)?;
@@ -514,7 +478,7 @@ pub fn remove_configuration(
     let keep_active = if was_active {
         None
     } else {
-        current_reg.active_identity
+        current_reg.active_package
     };
     let rebuilt = ConfigRegistry::rebuild_from_disk(&paths.configs_dir, keep_active)?;
     rebuilt.save(&paths.registry_path)?;
@@ -569,7 +533,6 @@ pub fn diagnose_configuration(paths: &PackagePaths, target: Option<&str>) -> Doc
         detail: Some(format!("v{CURRENT_EGOTOP_VERSION}")),
     });
 
-    // Registry consistency check.
     let reg_result = ConfigRegistry::load_or_default(&paths.registry_path);
     match &reg_result {
         Ok(reg) => {
@@ -728,30 +691,6 @@ pub fn diagnose_configuration(paths: &PackagePaths, target: Option<&str>) -> Doc
 
             let lua_src = fs::read_to_string(&config_path).ok();
             if let (Some(m), Some(src)) = (&manifest, &lua_src) {
-                let edit_status = inspect_local_modifications(&package_dir, Some(&record)).ok();
-                match m.verify_identity_against_lua(src) {
-                    Ok(()) => checks.push(DoctorCheck {
-                        label: "Identity verification".into(),
-                        status: DoctorStatus::Ok,
-                        detail: None,
-                    }),
-                    Err(_) if edit_status.as_ref().is_some_and(|s| s.is_edited) => {
-                        checks.push(DoctorCheck {
-                            label: "Identity verification".into(),
-                            status: DoctorStatus::Warn,
-                            detail: Some(format!(
-                                "EDITED locally (original published identity: {})",
-                                &m.identity.hash[..m.identity.hash.len().min(12)]
-                            )),
-                        });
-                    }
-                    Err(err) => checks.push(DoctorCheck {
-                        label: "Identity verification".into(),
-                        status: DoctorStatus::Fail,
-                        detail: Some(err),
-                    }),
-                }
-
                 match check_egotop_compatibility(&m.egotop.min_version, CURRENT_EGOTOP_VERSION) {
                     Ok(()) => checks.push(DoctorCheck {
                         label: "Version compatibility".into(),
@@ -765,38 +704,22 @@ pub fn diagnose_configuration(paths: &PackagePaths, target: Option<&str>) -> Doc
                     }),
                 }
 
-                match &edit_status {
-                    Some(st) if !st.is_edited => checks.push(DoctorCheck {
+                match inspect_local_modifications(&package_dir, Some(&record)) {
+                    Ok(st) if !st.is_edited => checks.push(DoctorCheck {
                         label: "Package integrity".into(),
                         status: DoctorStatus::Ok,
                         detail: Some("Matches original installed baseline".into()),
                     }),
-                    Some(st) => checks.push(DoctorCheck {
+                    Ok(_) => checks.push(DoctorCheck {
                         label: "Local modifications".into(),
                         status: DoctorStatus::Warn,
-                        detail: Some(format!(
-                            "EDITED ({} modified, {} added, {} removed)",
-                            st.modified_files.len(),
-                            st.added_files.len(),
-                            st.removed_files.len()
-                        )),
+                        detail: Some("EDITED (local modifications detected)".into()),
                     }),
-                    None => {
-                        let expected_files: Vec<String> =
-                            m.integrity.files.keys().cloned().collect();
-                        match compute_file_hashes(&package_dir, &expected_files) {
-                            Ok(_) => checks.push(DoctorCheck {
-                                label: "Package integrity".into(),
-                                status: DoctorStatus::Ok,
-                                detail: None,
-                            }),
-                            Err(err) => checks.push(DoctorCheck {
-                                label: "Package integrity".into(),
-                                status: DoctorStatus::Fail,
-                                detail: Some(err),
-                            }),
-                        }
-                    }
+                    Err(err) => checks.push(DoctorCheck {
+                        label: "Package integrity".into(),
+                        status: DoctorStatus::Fail,
+                        detail: Some(err),
+                    }),
                 }
 
                 match audit_package_directory(&package_dir).and_then(|r| r.into_result()) {
@@ -839,28 +762,6 @@ pub fn diagnose_configuration(paths: &PackagePaths, target: Option<&str>) -> Doc
                     },
                     detail: missing_dep.map(|d| format!("Missing official dependency '{d}'")),
                 });
-
-                for (label, prefix) in [
-                    ("Theme resources", "themes/"),
-                    ("Animation resources", "animations/"),
-                    ("Font resources", "fonts/"),
-                ] {
-                    let missing = m
-                        .integrity
-                        .files
-                        .keys()
-                        .filter(|k| k.starts_with(prefix))
-                        .find(|k| !package_dir.join(k).is_file());
-                    checks.push(DoctorCheck {
-                        label: label.into(),
-                        status: if missing.is_some() {
-                            DoctorStatus::Fail
-                        } else {
-                            DoctorStatus::Ok
-                        },
-                        detail: missing.map(|f| format!("Missing '{f}'")),
-                    });
-                }
             } else {
                 checks.push(DoctorCheck {
                     label: "Lua configuration".into(),

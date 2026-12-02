@@ -29,7 +29,7 @@ pub fn remove_command(ui: &CliLogger, targets: &[String]) -> Result<i32> {
                     "Removed {}@{} ({})",
                     record.name,
                     record.version,
-                    short_identity(&record.identity_hash)
+                    short_identity(&record.package_hash)
                 ));
                 ui.step_ok("Updated registry.toml");
                 ui.success("Configuration removed safely.");

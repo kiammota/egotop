@@ -311,34 +311,6 @@ pub fn extract_hash_from_dir_name(dir_name: &str, package_name: &str) -> Option<
     }
 }
 
-/// Normalizes Lua source content line endings (`\r\n` and `\r` -> `\n`).
-pub fn normalize_lua_content(raw: &str) -> String {
-    raw.replace("\r\n", "\n").replace('\r', "\n")
-}
-
-pub fn compute_identity_hash(
-    package_name: &str,
-    package_version: &str,
-    package_author: &str,
-    egotop_lua_content: &str,
-) -> String {
-    let norm_name = normalize_metadata(package_name);
-    let norm_version = normalize_metadata(package_version);
-    let norm_author = normalize_metadata(package_author);
-    let norm_lua = normalize_lua_content(egotop_lua_content);
-
-    let mut canonical = String::with_capacity(
-        64 + norm_name.len() + norm_version.len() + norm_author.len() + norm_lua.len(),
-    );
-    canonical.push_str("egotop-identity-v1\n");
-    canonical.push_str(&format!("name:{}:{norm_name}\n", norm_name.len()));
-    canonical.push_str(&format!("version:{}:{norm_version}\n", norm_version.len()));
-    canonical.push_str(&format!("author:{}:{norm_author}\n", norm_author.len()));
-    canonical.push_str(&format!("egotop.lua:{}:{norm_lua}\n", norm_lua.len()));
-
-    sha256_bytes(canonical.as_bytes())
-}
-
 /// Returns a short 12-character prefix of a SHA-256 hash for concise display.
 pub fn short_identity(hash: &str) -> &str {
     let end = hash.len().min(12);
@@ -349,31 +321,4 @@ pub fn short_identity(hash: &str) -> &str {
 /// `<config-name>-<package-hash>`.
 pub fn config_dir_name(package_name: &str, package_hash: &str) -> String {
     format!("{}-{package_hash}", sanitize_package_slug(package_name))
-}
-
-pub fn compute_file_hashes(
-    root_dir: &Path,
-    rel_paths: &[String],
-) -> Result<BTreeMap<String, String>, String> {
-    let mut map = BTreeMap::new();
-    for rel in rel_paths {
-        let normalized = rel.replace('\\', "/");
-        let full = root_dir.join(&normalized);
-        let bytes = fs::read(&full).map_err(|e| {
-            format!(
-                "Failed to read '{}' for integrity hashing: {e}",
-                full.display()
-            )
-        })?;
-        map.insert(normalized, sha256_bytes(&bytes));
-    }
-    Ok(map)
-}
-
-pub fn compute_package_integrity_hash(file_hashes: &BTreeMap<String, String>) -> String {
-    let mut canonical = String::from("egotop-integrity-v1\n");
-    for (rel_path, digest) in file_hashes {
-        canonical.push_str(&format!("{}:{rel_path}:{digest}\n", rel_path.len()));
-    }
-    sha256_bytes(canonical.as_bytes())
 }

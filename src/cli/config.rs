@@ -62,7 +62,7 @@ pub fn list_command(ui: &CliLogger) -> Result<i32> {
     let active_label = match &active_identity {
         Some(hash) => records
             .iter()
-            .find(|r| r.identity_hash == *hash)
+            .find(|r| r.package_hash == *hash)
             .map(|r| {
                 let pkg_dir = pkg_paths.configs_dir.join(&r.dir_name);
                 let edited = inspect_local_modifications(&pkg_dir, Some(r))
@@ -85,7 +85,7 @@ pub fn list_command(ui: &CliLogger) -> Result<i32> {
 
     if !writeln_stdout(&format!(
         "  {:<22} {:<12} {:<10} {:<14} STATUS",
-        "NAME", "AUTHOR", "VERSION", "IDENTITY"
+        "NAME", "AUTHOR", "VERSION", "HASH"
     ))? {
         return Ok(0);
     }
@@ -115,7 +115,7 @@ pub fn list_command(ui: &CliLogger) -> Result<i32> {
         } else {
             rec.name.clone()
         };
-        let is_active = active_identity.as_deref() == Some(rec.identity_hash.as_str());
+        let is_active = active_identity.as_deref() == Some(rec.package_hash.as_str());
         let status = match (is_active, edited) {
             (true, true) => "active (EDITED)",
             (true, false) => "active",
@@ -127,7 +127,7 @@ pub fn list_command(ui: &CliLogger) -> Result<i32> {
             display_name,
             rec.author,
             rec.version,
-            short_identity(&rec.identity_hash),
+            short_identity(&rec.package_hash),
             status
         ))? {
             return Ok(0);

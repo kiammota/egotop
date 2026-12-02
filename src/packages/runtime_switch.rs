@@ -78,7 +78,7 @@ pub fn switch_runtime_profile(
                     let _ = deactivate_to_original(pkg_paths);
                 }
                 ActiveProfileContext::External { record, .. } => {
-                    let _ = activate_configuration(pkg_paths, &record.identity_hash);
+                    let _ = activate_configuration(pkg_paths, &record.package_hash);
                 }
             }
             Err(format!("Profile switch failed (rolled back): {err}"))

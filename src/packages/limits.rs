@@ -95,11 +95,3 @@ pub const FORBIDDEN_EXECUTABLE_EXTENSIONS: &[&str] = &[
 pub fn security_reject(reason: impl AsRef<str>) -> String {
     format!("[SECURITY] Package rejected.\nReason: {}", reason.as_ref())
 }
-
-/// Formats a standardized remote/archive integrity verification failure.
-pub fn security_integrity_reject(detail: impl AsRef<str>) -> String {
-    format!(
-        "[SECURITY] Integrity verification failed.\n{}",
-        detail.as_ref()
-    )
-}

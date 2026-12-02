@@ -2,18 +2,18 @@ use crate::lua::builtins::find_builtin_source;
 use crate::lua::load_lua_config_str;
 use crate::packages::discovery::discover_configuration_resources;
 use crate::packages::identity::{
-    compute_file_hashes, compute_identity_hash, compute_package_integrity_hash, config_dir_name,
-    normalize_metadata, sha256_bytes,
+    HASH_FILE_MAX_BYTES, compute_package_hash_dir_with_deadline, compute_package_hash_memory,
+    config_dir_name, format_hash_file_contents, hash_malformed_error, hash_mismatch_error,
+    normalize_metadata, parse_hash_file_bytes, read_and_parse_hash_file, validate_package_rel_path,
 };
 use crate::packages::limits::{
-    ALLOWED_PACKAGE_EXTENSIONS, DEFAULT_SECURITY_LIMITS, FORBIDDEN_EXECUTABLE_EXTENSIONS,
-    NESTED_ARCHIVE_EXTENSIONS, PackageSecurityLimits, security_integrity_reject, security_reject,
+    DEFAULT_SECURITY_LIMITS, FORBIDDEN_EXECUTABLE_EXTENSIONS, HASH_FILE_NAME,
+    NESTED_ARCHIVE_EXTENSIONS, PackageSecurityLimits, is_allowed_package_rel_path, security_reject,
 };
 use crate::packages::manager::{PackagePaths, inspect_local_modifications};
 use crate::packages::manifest::{
-    CURRENT_EGOTOP_VERSION, ConfigRegistry, DependenciesSection, IdentitySection,
-    InstalledConfigRecord, IntegritySection, PackageManifest, UserPublisherManifest,
-    check_egotop_compatibility,
+    CURRENT_EGOTOP_VERSION, ConfigRegistry, DependenciesSection, InstalledConfigRecord,
+    PackageManifest, UserPublisherManifest, check_egotop_compatibility,
 };
 use crate::packages::security::{audit_lua_bytes, audit_package_directory_with_limits};
 use crate::ui::fonts::available_fonts;
@@ -46,6 +46,7 @@ impl PublishProgress for SilentProgress {
 #[derive(Debug, Clone)]
 pub struct PublishOutcome {
     pub manifest: PackageManifest,
+    pub package_hash: String,
     pub archive_path: PathBuf,
     pub file_count: usize,
     pub archive_size_bytes: u64,
@@ -55,6 +56,7 @@ pub struct PublishOutcome {
 pub struct PublishedPackageSummary {
     pub archive_path: PathBuf,
     pub manifest: PackageManifest,
+    pub package_hash: String,
 }
 
 #[derive(Debug, Clone)]
@@ -136,10 +138,13 @@ pub fn list_published_archives(
         if path.extension().and_then(|e| e.to_str()) != Some("zip") {
             continue;
         }
-        if let Ok(manifest) = inspect_zip_manifest(&path) {
+        if let Ok((manifest, Some(package_hash))) =
+            inspect_zip_manifest_and_hash_with_limits(&path, &DEFAULT_SECURITY_LIMITS)
+        {
             results.push(PublishedPackageSummary {
                 archive_path: path,
                 manifest,
+                package_hash,
             });
         }
     }
@@ -156,6 +161,15 @@ pub fn inspect_zip_manifest_with_limits(
     zip_path: &Path,
     limits: &PackageSecurityLimits,
 ) -> Result<PackageManifest, String> {
+    let (manifest, _) = inspect_zip_manifest_and_hash_with_limits(zip_path, limits)?;
+    Ok(manifest)
+}
+
+/// Reads `manifest.toml` and (if present) `hash.egotop` from a ZIP archive without extracting it.
+pub fn inspect_zip_manifest_and_hash_with_limits(
+    zip_path: &Path,
+    limits: &PackageSecurityLimits,
+) -> Result<(PackageManifest, Option<String>), String> {
     let meta = fs::metadata(zip_path).map_err(|e| {
         security_reject(format!("Cannot stat archive '{}': {e}", zip_path.display()))
     })?;
@@ -175,6 +189,9 @@ pub fn inspect_zip_manifest_with_limits(
             zip_path.display()
         ))
     })?;
+
+    let mut manifest: Option<PackageManifest> = None;
+    let mut package_hash: Option<String> = None;
 
     for i in 0..archive.len() {
         let mut entry = archive
@@ -209,28 +226,44 @@ pub fn inspect_zip_manifest_with_limits(
                 }
                 bytes.extend_from_slice(&chunk[..n]);
             }
-            return PackageManifest::from_toml_bytes_with_limits(&bytes, limits);
+            manifest = Some(PackageManifest::from_toml_bytes_with_limits(&bytes, limits)?);
+        } else if stripped == HASH_FILE_NAME {
+            let mut bytes = Vec::new();
+            let mut chunk = [0u8; 256];
+            loop {
+                let n = entry
+                    .read(&mut chunk)
+                    .map_err(|_| hash_malformed_error())?;
+                if n == 0 {
+                    break;
+                }
+                if bytes.len() + n > HASH_FILE_MAX_BYTES {
+                    return Err(hash_malformed_error());
+                }
+                bytes.extend_from_slice(&chunk[..n]);
+            }
+            package_hash = Some(parse_hash_file_bytes(&bytes)?);
         }
     }
 
-    Err(security_reject(format!(
-        "Invalid manifest.toml: archive '{}' does not contain manifest.toml.",
-        zip_path.display()
-    )))
+    let Some(m) = manifest else {
+        return Err(security_reject(format!(
+            "Invalid manifest.toml: archive '{}' does not contain manifest.toml.",
+            zip_path.display()
+        )));
+    };
+    Ok((m, package_hash))
 }
 
-/// Full 11-step publish workflow:
+/// Full publish workflow:
 /// 1. Discover dependencies & local files.
-/// 2. Collect required files.
-/// 3. Validate metadata & manifest.
-/// 4. Compute deterministic SHA-256 identity hash.
-/// 5. Compute per-file SHA-256 checksums + package integrity hash.
-/// 6. Generate final `manifest.toml` and verify no duplicate identity/content/version conflicts.
-/// 7. Create temporary ZIP archive.
-/// 8. Extract ZIP into a temporary verification directory.
-/// 9. Re-verify every extracted file's SHA-256 hash.
-/// 10. Re-validate identity hash and manifest from extracted files.
-/// 11. Atomically publish `<name>-<version>.zip` into `publishes_dir`.
+/// 2. Collect required files and audit Lua sources.
+/// 3. Validate metadata & serialize `manifest.toml`.
+/// 4. Compute canonical package SHA-256 hash using `compute_package_hash_memory`.
+/// 5. Generate `hash.egotop` (`sha256:<hex>\n`) and verify no duplicate hash/content/version conflicts.
+/// 6. Create temporary ZIP archive containing `manifest.toml`, `hash.egotop`, and all local files.
+/// 7. Extract ZIP into temporary verification directory and re-verify `hash.egotop` + computed hash.
+/// 8. Atomically commit `<name>-<version>.zip` into `publishes_dir`.
 pub fn publish_configuration(
     paths: &PackagePaths,
     source_root: &Path,
@@ -250,7 +283,6 @@ pub fn publish_configuration(
             egotop_lua_path.display()
         )
     })?;
-    // Ensure egotop.lua is valid before publishing.
     load_lua_config_str(&lua_raw, "egotop.lua", Some(source_root))
         .map_err(|e| format!("Cannot publish invalid Lua configuration: {e}"))?;
 
@@ -282,38 +314,20 @@ pub fn publish_configuration(
         file_contents.insert(rel.clone(), bytes);
     }
 
-    progress.on_step("Calculating identity hash");
-    let identity_hash = compute_identity_hash(
-        &pkg_section.name,
-        &pkg_section.version,
-        &pkg_section.author,
-        &lua_raw,
-    );
-
-    progress.on_step("Generating SHA-256 checksums");
-    let mut file_hashes = BTreeMap::new();
-    for (rel, bytes) in &file_contents {
-        file_hashes.insert(rel.clone(), sha256_bytes(bytes));
-    }
-    let integrity_hash = compute_package_integrity_hash(&file_hashes);
-
     let manifest = PackageManifest {
-        package: pkg_section.clone(),
+        package: pkg_section,
         egotop: egotop_section,
-        identity: IdentitySection {
-            algorithm: "sha256".to_string(),
-            hash: identity_hash.clone(),
-        },
-        integrity: IntegritySection {
-            algorithm: "sha256".to_string(),
-            hash: integrity_hash.clone(),
-            files: file_hashes,
-        },
         dependencies: DependenciesSection {
             official: discovered.official_dependencies,
         },
     };
     let manifest_toml = manifest.to_toml_string()?;
+
+    progress.on_step("Calculating package hash");
+    let mut hash_inputs = file_contents.clone();
+    hash_inputs.insert("manifest.toml".to_string(), manifest_toml.as_bytes().to_vec());
+    let package_hash = compute_package_hash_memory(&hash_inputs)?;
+    let hash_file_contents = format_hash_file_contents(&package_hash);
 
     fs::create_dir_all(&paths.publishes_dir).map_err(|e| {
         format!(
@@ -329,22 +343,11 @@ pub fn publish_configuration(
     let norm_ver = normalize_metadata(&manifest.package.version);
 
     for prev in &existing {
-        if prev.manifest.identity.hash == manifest.identity.hash {
+        if prev.package_hash == package_hash {
             return Err(format!(
-                "Duplicate package identity: '{}' ({}) is already published at '{}'",
+                "Duplicate package content: '{}' ({}) is already published at '{}'",
                 manifest.package.name,
-                manifest.identity.hash,
-                prev.archive_path.display()
-            ));
-        }
-        if prev.manifest.integrity.hash == manifest.integrity.hash
-            && normalize_metadata(&prev.manifest.package.name) == norm_name
-            && normalize_metadata(&prev.manifest.package.author) == norm_author
-        {
-            return Err(format!(
-                "Identical package content is already published as {}@{} ('{}')",
-                prev.manifest.package.name,
-                prev.manifest.package.version,
+                package_hash,
                 prev.archive_path.display()
             ));
         }
@@ -397,6 +400,13 @@ pub fn publish_configuration(
             .write_all(manifest_toml.as_bytes())
             .map_err(|e| format!("Failed writing manifest bytes to ZIP: {e}"))?;
 
+        writer
+            .start_file(format!("{root_prefix}/{HASH_FILE_NAME}"), opts)
+            .map_err(|e| format!("Failed writing {HASH_FILE_NAME} to ZIP: {e}"))?;
+        writer
+            .write_all(hash_file_contents.as_bytes())
+            .map_err(|e| format!("Failed writing {HASH_FILE_NAME} bytes to ZIP: {e}"))?;
+
         for (rel, bytes) in &file_contents {
             writer
                 .start_file(format!("{root_prefix}/{rel}"), opts)
@@ -410,11 +420,9 @@ pub fn publish_configuration(
             .map_err(|e| format!("Failed finalizing ZIP archive: {e}"))?;
 
         progress.on_step("Verifying package integrity");
-        let extracted_manifest = extract_and_verify_zip(&tmp_zip_path, &verify_dir)?;
-        if extracted_manifest.identity.hash != manifest.identity.hash
-            || extracted_manifest.integrity.hash != manifest.integrity.hash
-        {
-            return Err("Post-packaging integrity verification failed: hash mismatch".into());
+        let (_, verified_hash) = extract_and_verify_zip(&tmp_zip_path, &verify_dir)?;
+        if verified_hash != package_hash {
+            return Err(hash_mismatch_error(&package_hash, &verified_hash));
         }
 
         let size = fs::metadata(&tmp_zip_path)
@@ -437,19 +445,16 @@ pub fn publish_configuration(
     let archive_size_bytes = result?;
 
     Ok(PublishOutcome {
-        file_count: file_contents.len() + 1, // + manifest.toml
+        file_count: file_contents.len() + 2, // manifest.toml + hash.egotop + files
         manifest,
+        package_hash,
         archive_path: final_archive_path,
         archive_size_bytes,
     })
 }
 
-/// Full 11-step atomic install workflow from local publishes directory (`~/.config/egotop-publishes/`).
-/// Accepts:
-/// - Package name (`matrix`)
-/// - Name and version (`matrix@1.0.0` or `matrix-1.0.0`)
-/// - Full or prefix SHA-256 identity hash
-/// - Direct path to a `.zip` file
+/// Atomic install workflow from local publishes directory (`~/.config/egotop-publishes/`),
+/// direct `.zip` path, or package directory.
 pub fn install_configuration(
     paths: &PackagePaths,
     query: &str,
@@ -478,11 +483,20 @@ pub fn install_configuration(
     install_from_zip_path(paths, &zip_path)
 }
 
+/// Installs a configuration ZIP following the strict 8-step pipeline:
+/// 1. Archive size and `manifest.toml` limits/schema
+/// 2. Egotop version compatibility
+/// 3. Quarantine extraction (`staging_dir`)
+/// 4. `hash.egotop` presence, strict syntax, and quarantine hash comparison (ZERO Lua executed)
+/// 5. Static security audit (ZERO Lua executed)
+/// 6. Sandboxed Lua 5.4 VM validation
+/// 7. Atomic rename into `configs/<name>-<package_hash>/` + `registry.toml` update
+/// 8. Complete quarantine cleanup on any error
 pub fn install_from_zip_path(
     paths: &PackagePaths,
     zip_path: &Path,
 ) -> Result<InstallResolution, String> {
-    // Steps 2 & 3: Validate ZIP & inspect manifest before extracting.
+    // Steps 1 & 2: Inspect manifest & limits and check compatibility before staging.
     let pre_manifest = inspect_zip_manifest(zip_path)?;
     check_egotop_compatibility(&pre_manifest.egotop.min_version, CURRENT_EGOTOP_VERSION)?;
 
@@ -493,37 +507,35 @@ pub fn install_from_zip_path(
         )
     })?;
 
-    let dir_name = config_dir_name(&pre_manifest.package.name, &pre_manifest.identity.hash);
-    let final_dir = paths.configs_dir.join(&dir_name);
-
-    // If identical identity is already installed, inform cleanly without overwriting.
-    if final_dir.is_dir() {
-        let existing_manifest = PackageManifest::load_from_path(&final_dir.join("manifest.toml"))
-            .unwrap_or_else(|_| pre_manifest.clone());
-        return Ok(InstallResolution::AlreadyInstalled(InstalledConfigRecord {
-            name: existing_manifest.package.name,
-            version: existing_manifest.package.version,
-            author: existing_manifest.package.author,
-            description: existing_manifest.package.description,
-            license: existing_manifest.package.license,
-            identity_hash: existing_manifest.identity.hash,
-            integrity_hash: existing_manifest.integrity.hash,
-            dir_name,
-            installed_files: existing_manifest.integrity.files,
-        }));
-    }
-
-    // Steps 5..10: Extract into temporary staging directory inside configs_dir (same filesystem
-    // for atomic rename), verify all hashes, reject unexpected files, validate dependencies & Lua.
     let suffix = next_temp_suffix();
     let staging_dir = paths.configs_dir.join(format!(".install-tmp-{suffix}"));
 
-    let install_result = (|| -> Result<InstallOutcome, String> {
-        let verified_manifest = extract_and_verify_zip(zip_path, &staging_dir)?;
+    let install_result = (|| -> Result<InstallResolution, String> {
+        // Steps 3 & 4: Extract into quarantine and verify `hash.egotop` + computed package hash
+        // BEFORE running static audit or executing any Lua code.
+        let (verified_manifest, package_hash) =
+            extract_and_verify_zip_with_limits(zip_path, &staging_dir, &DEFAULT_SECURITY_LIMITS)?;
         check_egotop_compatibility(
             &verified_manifest.egotop.min_version,
             CURRENT_EGOTOP_VERSION,
         )?;
+
+        let dir_name = config_dir_name(&verified_manifest.package.name, &package_hash);
+        let final_dir = paths.configs_dir.join(&dir_name);
+        if final_dir.is_dir() {
+            let existing_manifest =
+                PackageManifest::load_from_path(&final_dir.join("manifest.toml"))
+                    .unwrap_or(verified_manifest);
+            return Ok(InstallResolution::AlreadyInstalled(InstalledConfigRecord {
+                name: existing_manifest.package.name,
+                version: existing_manifest.package.version,
+                author: existing_manifest.package.author,
+                description: existing_manifest.package.description,
+                license: existing_manifest.package.license,
+                package_hash,
+                dir_name,
+            }));
+        }
 
         // Validate declared official dependencies exist in this Egotop build.
         for dep in &verified_manifest.dependencies.official {
@@ -535,26 +547,20 @@ pub fn install_from_zip_path(
             }
         }
 
-        // Security audit: block shell execution, network/SSH, credentials, sandbox escapes, and binaries.
+        // Step 5: Static security audit (ZERO Lua executed).
         audit_package_directory_with_limits(&staging_dir, &DEFAULT_SECURITY_LIMITS)?
             .into_result()?;
 
-        // Validate Lua configuration loads cleanly within the isolated staging directory.
+        // Step 6: Validate Lua configuration cleanly within the isolated staging directory.
         let lua_path = staging_dir.join("egotop.lua");
         let lua_src = fs::read_to_string(&lua_path)
             .map_err(|e| format!("Extracted package missing egotop.lua: {e}"))?;
-        verified_manifest.verify_identity_against_lua(&lua_src)?;
         load_lua_config_str(&lua_src, "egotop.lua", Some(&staging_dir))
             .map_err(|e| format!("Package Lua validation failed: {e}"))?;
 
-        let expected_dir = verified_manifest.expected_dir_name();
-        if expected_dir != dir_name {
-            return Err(format!(
-                "Directory identity mismatch: expected '{expected_dir}', got '{dir_name}'"
-            ));
-        }
+        let file_count = count_regular_files(&staging_dir);
 
-        // Step 11: Atomic move into final destination.
+        // Step 7: Atomic move into final destination.
         fs::rename(&staging_dir, &final_dir).map_err(|e| {
             format!(
                 "Failed to move staged configuration into '{}': {e}",
@@ -563,60 +569,52 @@ pub fn install_from_zip_path(
         })?;
 
         let record = InstalledConfigRecord {
-            name: verified_manifest.package.name.clone(),
-            version: verified_manifest.package.version.clone(),
-            author: verified_manifest.package.author.clone(),
-            description: verified_manifest.package.description.clone(),
-            license: verified_manifest.package.license.clone(),
-            identity_hash: verified_manifest.identity.hash.clone(),
-            integrity_hash: verified_manifest.integrity.hash.clone(),
-            dir_name: expected_dir,
-            installed_files: verified_manifest.integrity.files.clone(),
+            name: verified_manifest.package.name,
+            version: verified_manifest.package.version,
+            author: verified_manifest.package.author,
+            description: verified_manifest.package.description,
+            license: verified_manifest.package.license,
+            package_hash,
+            dir_name,
         };
 
-        // Rebuild & persist authoritative registry.toml.
         let prev_active = ConfigRegistry::load_or_default(&paths.registry_path)
             .ok()
-            .and_then(|r| r.active_identity);
+            .and_then(|r| r.active_package);
         let registry = ConfigRegistry::rebuild_from_disk(&paths.configs_dir, prev_active)?;
         registry.save(&paths.registry_path)?;
 
-        Ok(InstallOutcome {
-            file_count: verified_manifest.integrity.files.len() + 1,
+        Ok(InstallResolution::Installed(InstallOutcome {
+            file_count,
             record,
-            install_dir: final_dir.clone(),
-        })
+            install_dir: final_dir,
+        }))
     })();
 
-    if install_result.is_err() {
+    // Step 8: Always clean quarantine staging directory on failure or AlreadyInstalled.
+    if staging_dir.exists() {
         let _ = fs::remove_dir_all(&staging_dir);
     }
 
-    Ok(InstallResolution::Installed(install_result?))
+    install_result
 }
 
-/// Extracts a ZIP archive into `dest_dir` with full ZIP Slip protection, then verifies:
-/// - `manifest.toml` is present and valid.
-/// - Every file listed in `[integrity.files]` is present and matches its SHA-256 digest.
-/// - No unexpected files exist outside `[integrity.files]` + `manifest.toml`.
-/// - Aggregate `[integrity].hash` matches `compute_package_integrity_hash`.
-/// - `[identity].hash` matches canonical SHA-256 of `(name, version, author, egotop.lua)`.
-pub fn extract_and_verify_zip(zip_path: &Path, dest_dir: &Path) -> Result<PackageManifest, String> {
+/// Extracts a ZIP archive into `dest_dir` with full ZIP Slip protection and verifies `hash.egotop`.
+pub fn extract_and_verify_zip(
+    zip_path: &Path,
+    dest_dir: &Path,
+) -> Result<(PackageManifest, String), String> {
     extract_and_verify_zip_with_limits(zip_path, dest_dir, &DEFAULT_SECURITY_LIMITS)
 }
 
-/// Extracts a ZIP archive into a quarantine/staging `dest_dir` under strict streaming limits:
-/// - Rejects oversized archives, ZIP bombs (compression ratio & streaming uncompressed cap),
-///   excessive file counts, directory depth, path length, and validation timeouts.
-/// - Rejects ZIP Slip / path traversal, absolute paths, symlinks, special files, duplicate paths,
-///   case-insensitive OS collisions, nested archives, and forbidden executable extensions.
-/// - Verifies `manifest.toml`, file completeness, absence of unexpected files, per-file SHA-256,
-///   aggregate package integrity hash, and deterministic identity hash WITHOUT executing Lua.
+/// Extracts a ZIP archive into quarantine `dest_dir` under strict streaming limits,
+/// validates `manifest.toml`, and verifies `hash.egotop` via the canonical `compute_package_hash`
+/// function with ZERO static audit and ZERO Lua execution.
 pub fn extract_and_verify_zip_with_limits(
     zip_path: &Path,
     dest_dir: &Path,
     limits: &PackageSecurityLimits,
-) -> Result<PackageManifest, String> {
+) -> Result<(PackageManifest, String), String> {
     let started = Instant::now();
     let archive_meta = fs::metadata(zip_path)
         .map_err(|e| security_reject(format!("Cannot stat ZIP '{}': {e}", zip_path.display())))?;
@@ -666,7 +664,7 @@ pub fn extract_and_verify_zip_with_limits(
             .map_err(|e| security_reject(format!("Corrupted ZIP entry #{i}: {e}")))?;
         let raw_name = entry.name().to_string();
 
-        // Reject Unix symlinks (S_IFLNK = 0o120000) and special files (FIFO/char/block/socket)
+        // Reject Unix symlinks (S_IFLNK = 0o120000) and special files (FIFO/char/block/socket).
         if let Some(mode) = entry.unix_mode() {
             let file_type = mode & 0o170000;
             if file_type == 0o120000 {
@@ -681,7 +679,6 @@ pub fn extract_and_verify_zip_with_limits(
             }
         }
 
-        // Reject ZIP Slip / traversal using both our validator and zip's enclosed_name().
         if entry.enclosed_name().is_none() {
             return Err(security_reject(format!(
                 "Path traversal attempt detected in archive entry '{raw_name}'."
@@ -694,6 +691,7 @@ pub fn extract_and_verify_zip_with_limits(
 
         let rel = strip_package_root_prefix(&clean_full);
         let rel = validate_archive_rel_path(&rel)?;
+        validate_package_rel_path(&rel)?;
 
         if rel.len() > limits.max_path_len {
             return Err(security_reject(format!(
@@ -709,7 +707,6 @@ pub fn extract_and_verify_zip_with_limits(
             )));
         }
 
-        // Reject exact duplicates and case-insensitive cross-OS collisions
         if extracted_files.contains(&rel) {
             return Err(security_reject(format!(
                 "Duplicate file path detected in archive: '{rel}'."
@@ -729,7 +726,6 @@ pub fn extract_and_verify_zip_with_limits(
             )));
         }
 
-        // Validate extension BEFORE extracting any bytes
         let ext = Path::new(&rel)
             .extension()
             .and_then(|e| e.to_str())
@@ -745,13 +741,12 @@ pub fn extract_and_verify_zip_with_limits(
                 "Forbidden executable or script file '{rel}' in archive."
             )));
         }
-        if !ALLOWED_PACKAGE_EXTENSIONS.contains(&ext.as_str()) {
+        if !is_allowed_package_rel_path(&rel) {
             return Err(security_reject(format!(
-                "Unsupported file format '{rel}' (only .lua, .toml, .flf, and .txt are allowed)."
+                "Unsupported file format '{rel}' (only .lua, .toml, .flf, .txt, and root hash.egotop are allowed)."
             )));
         }
 
-        // ZIP bomb pre-check on declared header metadata (compression ratio & per-file cap)
         let declared_uncompressed = entry.size();
         let declared_compressed = entry.compressed_size();
         let file_cap = if rel == "manifest.toml" {
@@ -788,7 +783,6 @@ pub fn extract_and_verify_zip_with_limits(
             }
         }
 
-        // Controlled streaming decompression: never read an unbounded entry into memory.
         let mut out_file = File::create(&target_path)
             .map_err(|e| format!("Failed creating extracted file '{rel}': {e}"))?;
         let mut buf = [0u8; 8192];
@@ -839,60 +833,24 @@ pub fn extract_and_verify_zip_with_limits(
     let manifest =
         PackageManifest::load_from_path_with_limits(&canonical_dest.join("manifest.toml"), limits)?;
 
-    // Check for unexpected files (every extracted file besides manifest.toml must be in integrity.files).
-    for rel in &extracted_files {
-        if rel == "manifest.toml" {
-            continue;
-        }
-        if !manifest.integrity.files.contains_key(rel) {
-            return Err(security_reject(format!(
-                "Unexpected unlisted file '{rel}' found in package archive."
-            )));
-        }
+    // Step 4: Verify `hash.egotop` strictly and compare against recomputed quarantine hash
+    // before any static audit or Lua execution occurs.
+    let expected_hash = read_and_parse_hash_file(&canonical_dest.join(HASH_FILE_NAME))?;
+    let computed_hash = compute_package_hash_dir_with_deadline(
+        &canonical_dest,
+        started,
+        limits.max_validation_ms,
+    )?;
+    if computed_hash != expected_hash {
+        return Err(hash_mismatch_error(&expected_hash, &computed_hash));
     }
 
-    // Check every expected file is present and matches its SHA-256 hash.
-    let expected_paths: Vec<String> = manifest.integrity.files.keys().cloned().collect();
-    for rel in &expected_paths {
-        if !extracted_files.contains(rel) {
-            return Err(security_reject(format!(
-                "Invalid manifest.toml: declared file '{rel}' is missing from archive."
-            )));
-        }
-    }
-    let actual_hashes = compute_file_hashes(&canonical_dest, &expected_paths)?;
-    for (rel, expected_hash) in &manifest.integrity.files {
-        let actual = actual_hashes
-            .get(rel)
-            .ok_or_else(|| security_reject(format!("Missing expected package file '{rel}'.")))?;
-        if actual != expected_hash {
-            return Err(security_integrity_reject(format!(
-                "The downloaded package does not match its published SHA-256 for '{rel}' (expected {expected_hash}, got {actual})."
-            )));
-        }
-    }
-
-    let computed_integrity = compute_package_integrity_hash(&actual_hashes);
-    if !manifest.integrity.hash.is_empty() && computed_integrity != manifest.integrity.hash {
-        return Err(security_integrity_reject(format!(
-            "The downloaded package does not match its published SHA-256 (expected {}, got {computed_integrity}).",
-            manifest.integrity.hash
-        )));
-    }
-
-    // Verify deterministic identity hash against extracted egotop.lua.
-    let lua_src = fs::read_to_string(canonical_dest.join("egotop.lua"))
-        .map_err(|e| format!("Cannot read extracted egotop.lua: {e}"))?;
-    manifest
-        .verify_identity_against_lua(&lua_src)
-        .map_err(security_integrity_reject)?;
-
-    Ok(manifest)
+    Ok((manifest, computed_hash))
 }
 
 /// Strips an optional top-level `<package-name>/` directory prefix from a ZIP entry path.
 fn strip_package_root_prefix(path: &str) -> String {
-    if path == "manifest.toml" || path == "egotop.lua" {
+    if path == "manifest.toml" || path == "egotop.lua" || path == HASH_FILE_NAME {
         return path.to_string();
     }
     let known_roots = [
@@ -920,17 +878,17 @@ fn match_published_candidates(
 ) -> Vec<PublishedPackageSummary> {
     let q = query.trim().to_ascii_lowercase();
 
-    // 1. Exact or prefix match on identity hash.
-    let hash_matches: Vec<_> = candidates
-        .iter()
-        .filter(|c| c.manifest.identity.hash.starts_with(&q) && q.len() >= 6)
-        .cloned()
-        .collect();
-    if !hash_matches.is_empty() {
-        return hash_matches;
+    if q.len() >= 6 {
+        let hash_matches: Vec<_> = candidates
+            .iter()
+            .filter(|c| c.package_hash.starts_with(&q))
+            .cloned()
+            .collect();
+        if !hash_matches.is_empty() {
+            return hash_matches;
+        }
     }
 
-    // 2. Match `name@version`.
     if let Some((name_part, ver_part)) = q.split_once('@') {
         return candidates
             .iter()
@@ -943,7 +901,6 @@ fn match_published_candidates(
             .collect();
     }
 
-    // 3. Exact match on package name or `<name>-<version>`.
     candidates
         .iter()
         .filter(|c| {
@@ -968,12 +925,148 @@ pub fn is_official_dependency_available(dep: &str) -> bool {
     false
 }
 
-/// Installs a configuration directly from a local package directory containing `manifest.toml`,
-/// running the same SHA-256 identity, integrity, security audit, and atomic installation pipeline.
+fn copy_managed_package_tree(
+    source_dir: &Path,
+    staging_dir: &Path,
+    limits: &PackageSecurityLimits,
+) -> Result<(), String> {
+    let mut seen_ci = BTreeSet::new();
+    let mut count = 0usize;
+    let mut total_bytes = 0u64;
+    copy_dir_recursive(
+        source_dir,
+        source_dir,
+        staging_dir,
+        1,
+        limits,
+        &mut seen_ci,
+        &mut count,
+        &mut total_bytes,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn copy_dir_recursive(
+    root: &Path,
+    current: &Path,
+    staging_root: &Path,
+    depth: usize,
+    limits: &PackageSecurityLimits,
+    seen_ci: &mut BTreeSet<String>,
+    count: &mut usize,
+    total_bytes: &mut u64,
+) -> Result<(), String> {
+    if depth > limits.max_dir_depth {
+        return Err(security_reject(format!(
+            "Directory depth exceeds maximum allowed ({}).",
+            limits.max_dir_depth
+        )));
+    }
+    let entries =
+        fs::read_dir(current).map_err(|e| format!("Cannot read '{}': {e}", current.display()))?;
+    for entry in entries.flatten() {
+        let path = entry.path();
+        let name = entry.file_name().to_string_lossy().to_string();
+        if name.starts_with('.') {
+            continue;
+        }
+        let meta = fs::symlink_metadata(&path)
+            .map_err(|e| format!("Cannot stat '{}': {e}", path.display()))?;
+        if meta.file_type().is_symlink() {
+            return Err(security_reject(format!(
+                "Symbolic links are forbidden inside configuration packages: '{}'.",
+                path.display()
+            )));
+        }
+        if meta.is_dir() {
+            copy_dir_recursive(
+                root,
+                &path,
+                staging_root,
+                depth + 1,
+                limits,
+                seen_ci,
+                count,
+                total_bytes,
+            )?;
+            continue;
+        }
+        if !meta.file_type().is_file() {
+            return Err(security_reject(format!(
+                "Special files are forbidden inside configuration packages: '{}'.",
+                path.display()
+            )));
+        }
+        let rel = path
+            .strip_prefix(root)
+            .unwrap_or(&path)
+            .to_string_lossy()
+            .replace('\\', "/");
+        validate_package_rel_path(&rel)?;
+        if rel.len() > limits.max_path_len {
+            return Err(security_reject(format!(
+                "Path '{rel}' exceeds maximum allowed length ({}).",
+                limits.max_path_len
+            )));
+        }
+        if !is_allowed_package_rel_path(&rel) {
+            return Err(security_reject(format!(
+                "Unsupported file format '{rel}'."
+            )));
+        }
+        if !seen_ci.insert(rel.to_ascii_lowercase()) {
+            return Err(security_reject(format!(
+                "Case-insensitive filename collision detected: '{rel}'."
+            )));
+        }
+        *count += 1;
+        if *count > limits.max_file_count {
+            return Err(security_reject(format!(
+                "Package exceeds maximum allowed file count ({}).",
+                limits.max_file_count
+            )));
+        }
+        *total_bytes = total_bytes.saturating_add(meta.len());
+        if *total_bytes > limits.max_uncompressed_bytes {
+            return Err(security_reject(format!(
+                "Package total size exceeds maximum allowed ({}).",
+                limits.max_uncompressed_bytes
+            )));
+        }
+        let dst = staging_root.join(&rel);
+        if let Some(parent) = dst.parent() {
+            fs::create_dir_all(parent)
+                .map_err(|e| format!("Cannot create parent directory for '{rel}': {e}"))?;
+        }
+        fs::copy(&path, &dst).map_err(|e| format!("Failed copying '{rel}': {e}"))?;
+    }
+    Ok(())
+}
+
+fn count_regular_files(root: &Path) -> usize {
+    let mut total = 0usize;
+    if let Ok(entries) = fs::read_dir(root) {
+        for entry in entries.flatten() {
+            let p = entry.path();
+            if p.is_dir() {
+                total += count_regular_files(&p);
+            } else if p.is_file() {
+                total += 1;
+            }
+        }
+    }
+    total
+}
+
+/// Installs a configuration directly from a local package directory containing `manifest.toml`.
+/// When `hash.egotop` is present at the root, it is verified strictly; when absent (such as
+/// unbundled source trees in `configs/`), the baseline hash is computed directly from the
+/// staged directory without requiring a generated `hash.egotop`.
 pub fn install_from_directory(
     paths: &PackagePaths,
     source_dir: &Path,
 ) -> Result<InstallResolution, String> {
+    let started = Instant::now();
     let manifest = PackageManifest::load_from_path(&source_dir.join("manifest.toml"))?;
     check_egotop_compatibility(&manifest.egotop.min_version, CURRENT_EGOTOP_VERSION)?;
     audit_package_directory_with_limits(source_dir, &DEFAULT_SECURITY_LIMITS)?.into_result()?;
@@ -985,63 +1078,45 @@ pub fn install_from_directory(
         )
     })?;
 
-    let dir_name = config_dir_name(&manifest.package.name, &manifest.identity.hash);
-    let final_dir = paths.configs_dir.join(&dir_name);
-    if final_dir.is_dir() {
-        return Ok(InstallResolution::AlreadyInstalled(InstalledConfigRecord {
-            name: manifest.package.name,
-            version: manifest.package.version,
-            author: manifest.package.author,
-            description: manifest.package.description,
-            license: manifest.package.license,
-            identity_hash: manifest.identity.hash,
-            integrity_hash: manifest.integrity.hash,
-            dir_name,
-            installed_files: manifest.integrity.files,
-        }));
-    }
-
     let suffix = next_temp_suffix();
     let staging_dir = paths.configs_dir.join(format!(".install-dir-tmp-{suffix}"));
 
-    let result = (|| -> Result<InstallOutcome, String> {
+    let result = (|| -> Result<InstallResolution, String> {
         fs::create_dir_all(&staging_dir)
             .map_err(|e| format!("Cannot create staging dir '{}': {e}", staging_dir.display()))?;
+        copy_managed_package_tree(source_dir, &staging_dir, &DEFAULT_SECURITY_LIMITS)?;
 
-        // Copy manifest.toml + every integrity-listed file preserving hierarchy
-        fs::copy(
-            source_dir.join("manifest.toml"),
-            staging_dir.join("manifest.toml"),
-        )
-        .map_err(|e| format!("Failed copying manifest.toml: {e}"))?;
-
-        let expected_paths: Vec<String> = manifest.integrity.files.keys().cloned().collect();
-        for rel in &expected_paths {
-            let clean = validate_archive_rel_path(rel)?;
-            let src = source_dir.join(&clean);
-            let dst = staging_dir.join(&clean);
-            if let Some(parent) = dst.parent() {
-                fs::create_dir_all(parent)
-                    .map_err(|e| format!("Cannot create parent for '{clean}': {e}"))?;
-            }
-            fs::copy(&src, &dst)
-                .map_err(|e| format!("Missing or unreadable file '{clean}': {e}"))?;
-        }
-
-        // Verify hashes, identity, security audit, dependencies, and Lua loading in staging
-        let actual_hashes = compute_file_hashes(&staging_dir, &expected_paths)?;
-        for (rel, expected_hash) in &manifest.integrity.files {
-            if actual_hashes.get(rel) != Some(expected_hash) {
-                return Err(format!("SHA-256 integrity mismatch for '{rel}'"));
-            }
-        }
-        let agg = compute_package_integrity_hash(&actual_hashes);
-        if !manifest.integrity.hash.is_empty() && agg != manifest.integrity.hash {
-            return Err("Package integrity hash mismatch".into());
-        }
-        let lua_src = fs::read_to_string(staging_dir.join("egotop.lua"))
+        let lua_path = staging_dir.join("egotop.lua");
+        let lua_src = fs::read_to_string(&lua_path)
             .map_err(|e| format!("Missing egotop.lua: {e}"))?;
-        manifest.verify_identity_against_lua(&lua_src)?;
+
+        let package_hash = compute_package_hash_dir_with_deadline(
+            &staging_dir,
+            started,
+            DEFAULT_SECURITY_LIMITS.max_validation_ms,
+        )?;
+        let hash_path = staging_dir.join(HASH_FILE_NAME);
+        if hash_path.exists() || fs::symlink_metadata(&hash_path).is_ok() {
+            let expected = read_and_parse_hash_file(&hash_path)?;
+            if package_hash != expected {
+                return Err(hash_mismatch_error(&expected, &package_hash));
+            }
+        }
+
+        let dir_name = config_dir_name(&manifest.package.name, &package_hash);
+        let final_dir = paths.configs_dir.join(&dir_name);
+        if final_dir.is_dir() {
+            return Ok(InstallResolution::AlreadyInstalled(InstalledConfigRecord {
+                name: manifest.package.name,
+                version: manifest.package.version,
+                author: manifest.package.author,
+                description: manifest.package.description,
+                license: manifest.package.license,
+                package_hash,
+                dir_name,
+            }));
+        }
+
         audit_package_directory_with_limits(&staging_dir, &DEFAULT_SECURITY_LIMITS)?
             .into_result()?;
         for dep in &manifest.dependencies.official {
@@ -1052,6 +1127,7 @@ pub fn install_from_directory(
         load_lua_config_str(&lua_src, "egotop.lua", Some(&staging_dir))
             .map_err(|e| format!("Package Lua validation failed: {e}"))?;
 
+        let file_count = count_regular_files(&staging_dir);
         fs::rename(&staging_dir, &final_dir).map_err(|e| {
             format!(
                 "Failed moving staged package to '{}': {e}",
@@ -1060,33 +1136,31 @@ pub fn install_from_directory(
         })?;
 
         let record = InstalledConfigRecord {
-            name: manifest.package.name.clone(),
-            version: manifest.package.version.clone(),
-            author: manifest.package.author.clone(),
-            description: manifest.package.description.clone(),
-            license: manifest.package.license.clone(),
-            identity_hash: manifest.identity.hash.clone(),
-            integrity_hash: manifest.integrity.hash.clone(),
+            name: manifest.package.name,
+            version: manifest.package.version,
+            author: manifest.package.author,
+            description: manifest.package.description,
+            license: manifest.package.license,
+            package_hash,
             dir_name,
-            installed_files: manifest.integrity.files.clone(),
         };
         let prev_active = ConfigRegistry::load_or_default(&paths.registry_path)
             .ok()
-            .and_then(|r| r.active_identity);
+            .and_then(|r| r.active_package);
         let registry = ConfigRegistry::rebuild_from_disk(&paths.configs_dir, prev_active)?;
         registry.save(&paths.registry_path)?;
 
-        Ok(InstallOutcome {
-            file_count: manifest.integrity.files.len() + 1,
+        Ok(InstallResolution::Installed(InstallOutcome {
+            file_count,
             record,
-            install_dir: final_dir.clone(),
-        })
+            install_dir: final_dir,
+        }))
     })();
 
-    if result.is_err() {
+    if staging_dir.exists() {
         let _ = fs::remove_dir_all(&staging_dir);
     }
-    Ok(InstallResolution::Installed(result?))
+    result
 }
 
 /// Updates or reinstalls a configuration from a ZIP archive or package directory.
@@ -1098,6 +1172,7 @@ pub fn update_installed_configuration(
     source: &Path,
     force: bool,
 ) -> Result<InstallOutcome, String> {
+    let started = Instant::now();
     let incoming_manifest = if source.is_dir() {
         PackageManifest::load_from_path(&source.join("manifest.toml"))?
     } else {
@@ -1109,10 +1184,9 @@ pub fn update_installed_configuration(
     )?;
 
     let (installed, prev_active) = crate::packages::manager::list_installed_configs(paths)?;
-    let existing_same = installed.iter().find(|r| {
-        r.identity_hash == incoming_manifest.identity.hash
-            || normalize_metadata(&r.name) == normalize_metadata(&incoming_manifest.package.name)
-    });
+    let existing_same = installed
+        .iter()
+        .find(|r| normalize_metadata(&r.name) == normalize_metadata(&incoming_manifest.package.name));
 
     if let Some(rec) = existing_same {
         let existing_dir = paths.configs_dir.join(&rec.dir_name);
@@ -1120,56 +1194,37 @@ pub fn update_installed_configuration(
             let edit_status = inspect_local_modifications(&existing_dir, Some(rec))?;
             if edit_status.is_edited && !force {
                 return Err(format!(
-                    "Refusing to overwrite locally modified configuration '{}' [EDITED] ({} modified, {} added, {} removed). Pass --force to overwrite local edits.",
-                    rec.name,
-                    edit_status.modified_files.len(),
-                    edit_status.added_files.len(),
-                    edit_status.removed_files.len()
+                    "Refusing to overwrite locally modified configuration '{}' [EDITED]. Pass --force to overwrite local edits.",
+                    rec.name
                 ));
             }
         }
     }
 
-    // Stage and validate the incoming package completely in quarantine first.
     fs::create_dir_all(&paths.configs_dir)
         .map_err(|e| format!("Cannot create configs directory: {e}"))?;
     let suffix = next_temp_suffix();
     let staging_dir = paths.configs_dir.join(format!(".update-tmp-{suffix}"));
 
-    let staged = (|| -> Result<(PackageManifest, PathBuf), String> {
-        let verified = if source.is_dir() {
+    let staged = (|| -> Result<(PackageManifest, String, PathBuf, usize), String> {
+        let (verified, package_hash) = if source.is_dir() {
             fs::create_dir_all(&staging_dir)
                 .map_err(|e| format!("Cannot create staging dir: {e}"))?;
-            let m = PackageManifest::load_from_path(&source.join("manifest.toml"))?;
-            fs::copy(
-                source.join("manifest.toml"),
-                staging_dir.join("manifest.toml"),
-            )
-            .map_err(|e| format!("Failed copying manifest.toml: {e}"))?;
-            for rel in m.integrity.files.keys() {
-                let clean = validate_archive_rel_path(rel)?;
-                let dst = staging_dir.join(&clean);
-                if let Some(parent) = dst.parent() {
-                    fs::create_dir_all(parent)
-                        .map_err(|e| format!("Cannot create parent dir: {e}"))?;
-                }
-                fs::copy(source.join(&clean), &dst)
-                    .map_err(|e| format!("Failed copying '{clean}': {e}"))?;
-            }
-            let expected: Vec<String> = m.integrity.files.keys().cloned().collect();
-            let actual = compute_file_hashes(&staging_dir, &expected)?;
-            for (rel, exp) in &m.integrity.files {
-                if actual.get(rel) != Some(exp) {
-                    return Err(security_integrity_reject(format!(
-                        "The package does not match its published SHA-256 for '{rel}'."
-                    )));
+            copy_managed_package_tree(source, &staging_dir, &DEFAULT_SECURITY_LIMITS)?;
+            let m = PackageManifest::load_from_path(&staging_dir.join("manifest.toml"))?;
+            let h = compute_package_hash_dir_with_deadline(
+                &staging_dir,
+                started,
+                DEFAULT_SECURITY_LIMITS.max_validation_ms,
+            )?;
+            let hp = staging_dir.join(HASH_FILE_NAME);
+            if hp.exists() || fs::symlink_metadata(&hp).is_ok() {
+                let expected = read_and_parse_hash_file(&hp)?;
+                if h != expected {
+                    return Err(hash_mismatch_error(&expected, &h));
                 }
             }
-            let lua_src = fs::read_to_string(staging_dir.join("egotop.lua"))
-                .map_err(|e| format!("Missing egotop.lua: {e}"))?;
-            m.verify_identity_against_lua(&lua_src)
-                .map_err(security_integrity_reject)?;
-            m
+            (m, h)
         } else {
             extract_and_verify_zip_with_limits(source, &staging_dir, &DEFAULT_SECURITY_LIMITS)?
         };
@@ -1181,11 +1236,14 @@ pub fn update_installed_configuration(
         load_lua_config_str(&lua_src, "egotop.lua", Some(&staging_dir))
             .map_err(|e| format!("Package Lua validation failed: {e}"))?;
 
-        let final_dir = paths.configs_dir.join(verified.expected_dir_name());
-        Ok((verified, final_dir))
+        let final_dir = paths
+            .configs_dir
+            .join(verified.expected_dir_name(&package_hash));
+        let file_count = count_regular_files(&staging_dir);
+        Ok((verified, package_hash, final_dir, file_count))
     })();
 
-    let (verified, final_dir) = match staged {
+    let (verified, package_hash, final_dir, file_count) = match staged {
         Ok(ok) => ok,
         Err(err) => {
             let _ = fs::remove_dir_all(&staging_dir);
@@ -1193,7 +1251,6 @@ pub fn update_installed_configuration(
         }
     };
 
-    // Atomic swap with backup rollback if final directory already exists.
     let backup_dir = paths.configs_dir.join(format!(".update-bak-{suffix}"));
     let had_existing = final_dir.is_dir();
     if had_existing {
@@ -1217,16 +1274,14 @@ pub fn update_installed_configuration(
         author: verified.package.author.clone(),
         description: verified.package.description.clone(),
         license: verified.package.license.clone(),
-        identity_hash: verified.identity.hash.clone(),
-        integrity_hash: verified.integrity.hash.clone(),
-        dir_name: verified.expected_dir_name(),
-        installed_files: verified.integrity.files.clone(),
+        package_hash: package_hash.clone(),
+        dir_name: verified.expected_dir_name(&package_hash),
     };
     let registry = ConfigRegistry::rebuild_from_disk(&paths.configs_dir, prev_active)?;
     registry.save(&paths.registry_path)?;
 
     Ok(InstallOutcome {
-        file_count: verified.integrity.files.len() + 1,
+        file_count,
         record,
         install_dir: final_dir,
     })

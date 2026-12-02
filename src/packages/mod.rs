@@ -16,12 +16,17 @@ pub use archive::{
 };
 pub use discovery::{DiscoveredResources, discover_configuration_resources};
 pub use identity::{
-    compute_file_hashes, compute_identity_hash, compute_package_integrity_hash, config_dir_name,
-    normalize_lua_content, normalize_metadata, sha256_bytes, short_identity,
+    HASH_FILE_MAX_BYTES, HASH_FILE_PREFIX, PackageHashSource, compute_package_hash,
+    compute_package_hash_dir, compute_package_hash_dir_with_deadline, compute_package_hash_memory,
+    config_dir_name, extract_hash_from_dir_name, format_hash_file_contents, hash_malformed_error,
+    hash_mismatch_error, hash_missing_error, is_hidden_rel_path, is_managed_rel_path,
+    normalize_metadata, parse_hash_file_bytes, read_and_parse_hash_file, sanitize_package_slug,
+    sha256_bytes, short_identity, validate_package_rel_path,
 };
 pub use limits::{
     ALLOWED_PACKAGE_EXTENSIONS, DEFAULT_SECURITY_LIMITS, FORBIDDEN_EXECUTABLE_EXTENSIONS,
-    NESTED_ARCHIVE_EXTENSIONS, PackageSecurityLimits, security_integrity_reject, security_reject,
+    HASH_FILE_NAME, NESTED_ARCHIVE_EXTENSIONS, PackageSecurityLimits, is_allowed_package_rel_path,
+    security_reject,
 };
 pub use manager::{
     ActiveProfileContext, DoctorCheck, DoctorReport, DoctorStatus, LocalEditStatus, PackagePaths,
@@ -31,9 +36,9 @@ pub use manager::{
     verify_installed_directory_with_status,
 };
 pub use manifest::{
-    CURRENT_EGOTOP_VERSION, ConfigRegistry, DependenciesSection, EgotopSection, IdentitySection,
-    InstalledConfigRecord, IntegritySection, PackageManifest, PackageSection,
-    UserPublisherManifest, check_egotop_compatibility, validate_package_name, validate_semver,
+    CURRENT_EGOTOP_VERSION, ConfigRegistry, DependenciesSection, EgotopSection,
+    InstalledConfigRecord, PackageManifest, PackageSection, UserPublisherManifest,
+    check_egotop_compatibility, is_valid_sha256_hex, validate_package_name, validate_semver,
 };
 pub use runtime_switch::{
     RuntimeProfileState, restore_original_runtime_profile, switch_runtime_profile,

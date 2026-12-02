@@ -1498,7 +1498,7 @@ impl App {
                         let summary = records
                             .iter()
                             .map(|r| {
-                                let mark = if active.as_deref() == Some(r.identity_hash.as_str()) {
+                                let mark = if active.as_deref() == Some(r.package_hash.as_str()) {
                                     "*"
                                 } else {
                                     ""

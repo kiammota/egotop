@@ -77,13 +77,13 @@ pub fn resolve_config_source(
                             "{}@{} ({})",
                             c.name,
                             c.version,
-                            short_identity(&c.identity_hash)
+                            short_identity(&c.package_hash)
                         )
                     })
                     .collect::<Vec<_>>()
                     .join(", ");
                 Err(format!(
-                    "ambiguous configuration '{raw}'; specify name@version or identity hash: {list}"
+                    "ambiguous configuration '{raw}'; specify name@version or package hash: {list}"
                 ))
             }
         },

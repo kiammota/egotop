@@ -17,7 +17,7 @@ fn match_published_archives(
     if q.len() >= 6 {
         let hash_matches: Vec<_> = candidates
             .iter()
-            .filter(|c| c.manifest.identity.hash.starts_with(&q))
+            .filter(|c| c.package_hash.starts_with(&q))
             .cloned()
             .collect();
         if !hash_matches.is_empty() {
@@ -112,10 +112,10 @@ pub fn install_command(
                 ui.step_ok(
                     "Passed static security audit (0 violations; runtime Lua sandbox enforced)",
                 );
-                ui.step_ok("Verified SHA-256 identity and file checksums");
+                ui.step_ok("Verified SHA-256 package hash (hash.egotop)");
                 ui.step_ok("Installed atomically into ~/.config/egotop/configs/");
                 if !no_activate {
-                    match activate_configuration(&paths, &outcome.record.identity_hash) {
+                    match activate_configuration(&paths, &outcome.record.package_hash) {
                         Ok(_) => ui.step_ok(&format!(
                             "Activated configuration: {}@{}",
                             outcome.record.name, outcome.record.version
@@ -131,7 +131,7 @@ pub fn install_command(
                     &format!("{}@{}", outcome.record.name, outcome.record.version),
                 );
                 ui.kv("Author:", &outcome.record.author);
-                ui.kv("Identity:", short_identity(&outcome.record.identity_hash));
+                ui.kv("Hash:", short_identity(&outcome.record.package_hash));
                 ui.kv("Files:", &outcome.file_count.to_string());
                 ui.note(&format!("Directory: {}", outcome.install_dir.display()));
                 ui.note("Switch anytime with :config <name> or restore original with :configs off");
@@ -150,9 +150,9 @@ pub fn install_command(
                     "Configuration {}@{} ({}) is already installed.",
                     rec.name,
                     rec.version,
-                    short_identity(&rec.identity_hash)
+                    short_identity(&rec.package_hash)
                 ));
-                if !no_activate && activate_configuration(&paths, &rec.identity_hash).is_ok() {
+                if !no_activate && activate_configuration(&paths, &rec.package_hash).is_ok() {
                     ui.step_ok(&format!("Activated {}@{}", rec.name, rec.version));
                 }
                 if !writeln_stdout(&format!("{}@{}", rec.name, rec.version))? {
@@ -161,7 +161,7 @@ pub fn install_command(
             }
             Ok(InstallResolution::Ambiguous(candidates)) => {
                 ui.error(&format!(
-                    "multiple published packages match '{target}'; specify name@version or identity hash"
+                    "multiple published packages match '{target}'; specify name@version or package hash"
                 ));
                 for c in candidates {
                     writeln_stderr(&format!(
@@ -169,7 +169,7 @@ pub fn install_command(
                         c.manifest.package.name,
                         c.manifest.package.version,
                         c.manifest.package.author,
-                        short_identity(&c.manifest.identity.hash)
+                        short_identity(&c.package_hash)
                     ));
                 }
                 return Ok(1);
