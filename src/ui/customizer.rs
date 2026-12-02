@@ -480,7 +480,8 @@ pub fn render_help_overlay(frame: &mut Frame, screen: Rect, theme: &Theme) {
             "r / p / v",
             "Refresh data / Pause animations / Cycle view mode",
         ),
-        kv("q / Esc", "Close modal or quit"),
+        kv("q / Ctrl+C", "Quit (or close modal)"),
+        kv("Esc", "Back / cancel / close modal"),
         Line::from(""),
         Line::from(Span::styled(
             "Configuration directory: ~/.config/egotop/",

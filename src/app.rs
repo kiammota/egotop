@@ -487,10 +487,7 @@ impl App {
                 InputEvent::Key(key) => {
                     if key.modifiers.contains(KeyModifiers::CONTROL)
                         && key.code == KeyCode::Char('c')
-                        || matches!(
-                            key.code,
-                            KeyCode::Char('q') | KeyCode::Char('Q') | KeyCode::Esc
-                        )
+                        || matches!(key.code, KeyCode::Char('q') | KeyCode::Char('Q'))
                     {
                         self.should_quit = true;
                         return Ok(true);
@@ -1417,8 +1414,6 @@ impl App {
                 } else if self.transition.has_scene_tracks() && !self.transition.finished {
                     self.transition.stop();
                     self.set_toast("Animation stopped");
-                } else {
-                    self.should_quit = true;
                 }
             }
             KeyCode::F(2) | KeyCode::Char('g') | KeyCode::Char('G') => {

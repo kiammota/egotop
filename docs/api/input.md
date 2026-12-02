@@ -9,7 +9,7 @@ Egotop runs as a full-screen terminal interface. `TerminalGuard` enables raw mod
 | `Ctrl+C` | Quit. |
 | `:` | Open the interactive command line. |
 | `q` / `Q` | Quit. |
-| `Esc` | Stop an active intro/transition when one is running; otherwise quit (context-dependent when a popup is open). |
+| `Esc` | Exit text capture, pop stacked page, close modal/help, or stop an active intro/transition (never quits Egotop; use `q` or `Ctrl+C` to quit). |
 | `g` / `G` or `F2` | Open the customizer on its theme tab. |
 | `h` / `H` or `?` | Toggle help. |
 | `r` / `R` | Refresh system metrics immediately. |
