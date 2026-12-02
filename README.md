@@ -21,7 +21,7 @@ Traditional terminal monitors (`btop`, `htop`, `fastfetch`) ship fixed layouts a
 | **Telemetry Consumption** | Hardcoded widgets | Structured live snapshot (`egotop.sys()` / `ctx.sys`) usable in any Lua panel |
 | **Visuals & Backgrounds** | Static colors or ASCII logo | Procedural Lua backgrounds, surface lighting/fields, and intro animations |
 | **Input Responsiveness** | Coupled to refresh loop | Dedicated input thread decoupled from visual FPS (immediate scroll, keys & mouse) |
-| **Sharing Configs** | Copy dotfiles manually | Built-in package manager (`egotop publish` / `install`) with SHA-256 verification |
+| **Sharing Configs** | Copy dotfiles manually | Built-in package manager (`egotop --publish` / `egotop -i`) with SHA-256 verification |
 
 ---
 
@@ -55,7 +55,7 @@ SystemProvider          Container -> Canvas          Decoupled Input
 - **Immediate Input & Scrolling**: Keyboard, mouse, and scroll events are processed independently of the configured Lua visual FPS.
 - **Procedural Backgrounds & Intros**: Dedicated `egotop.background({ effect = ... })` and `egotop.intro({ script = ... })` pipelines with 33 Canvas drawing, lighting, heightfield, and particle methods.
 - **Live Hot-Reload & Diagnostics**: Automatic file watching with syntax/runtime validation and last-known-good fallback.
-- **Shareable Configuration Packages**: `egotop publish`, `egotop install`, `egotop config`, `egotop doctor`, `egotop remove`, and in-app `:config` switching (see `configs/sakura/` for a complete showcase).
+- **Shareable Configuration Packages**: `egotop --publish`, `egotop -i`, `egotop -l` / `--activate`, `egotop -d`, `egotop -r`, and in-app `:config` switching (see `configs/sakura/` for a complete showcase).
 
 ---
 
@@ -84,7 +84,7 @@ egotop
 Try the official **Sakura** showcase configuration included in this repository:
 
 ```bash
-egotop install configs/sakura
+egotop -i configs/sakura
 egotop
 ```
 

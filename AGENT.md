@@ -35,7 +35,7 @@ Global borders live in `Config.border`. A container with no local `border` inher
 | `src/main.rs` | Binary entry point; delegates to `egotop::cli::run()`. |
 | `src/lib.rs` | Crate root declaring all application modules. |
 | `src/app.rs` | Main app state, event loop, rendering orchestration, commands, and runtime integration. |
-| `src/cli/` | Clap CLI, configuration inspection/validation, fonts, doctor, and context commands. |
+| `src/cli/` | Flat Unix-style `clap` CLI (`parser.rs`, `target.rs`, `ui.rs`), package ops (`-i`, `-r`, `-l`, `--publish`, `--activate`), config inspection/validation (`--show-config`, `--config-path`, `--check-config`, `--print-default-config`), fonts, doctor (`-d`), contexts, and TTY launch guard. |
 | `src/command/` | Interactive command registry, parser, and completion. |
 | `src/config/` | Native `Config` schema, Lua-only config loader, active/isolated resource path context, theme and animation data models. |
 | `src/packages/` | Configuration Core & package manager: SHA-256 identity/integrity, `manifest.toml` & `registry.toml`, dependency discovery, atomic ZIP publish/install, isolated profiles, `:config`/`:configs off` runtime switching & rollback. |

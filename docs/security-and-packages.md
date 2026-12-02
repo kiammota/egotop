@@ -21,8 +21,8 @@ Egotop clearly separates **three distinct cryptographic hashes** so local custom
    - Calculated by hashing the actual byte contents of every managed file inside `configs/<dir>/` (excluding `manifest.toml` and hidden dotfiles), independent of file timestamps (`mtime`).
 
 ### Behavior
-- **Modified, added, or removed managed files**: `inspect_local_modifications()` compares the live SHA-256 map against the installed baseline and marks the package `EDITED` (`sakura [EDITED]` in `egotop config`, `active (EDITED)` in status, `[WARN] Local modifications` in `egotop doctor`).
-- **Usable without false SHA errors**: Locally `EDITED` configurations remain selectable and usable via `egotop config <name>`, `egotop --config <name>`, and `:config <name>` (still subject to manifest, dependency, security audit, and sandboxed Lua validation).
+- **Modified, added, or removed managed files**: `inspect_local_modifications()` compares the live SHA-256 map against the installed baseline and marks the package `EDITED` (`sakura [EDITED]` in `egotop -l`, `active (EDITED)` in status, `[WARN] Local modifications` in `egotop -d`).
+- **Usable without false SHA errors**: Locally `EDITED` configurations remain selectable and usable via `egotop --activate <name>`, `egotop -c <name>`, and `:config <name>` (still subject to manifest, dependency, security audit, and sandboxed Lua validation).
 - **Automatic clear on revert**: Restoring the exact original file contents automatically clears the `EDITED` badge.
 - **Overwrite protection on updates**: Updating a locally `EDITED` configuration refuses to overwrite user changes unless `--force` is explicitly provided.
 - **Remote tampering stays rejected**: An external `.zip` archive whose SHA-256 does not match its `manifest.toml` is **always rejected** with `[SECURITY] Integrity verification failed.` — `EDITED` applies exclusively to already-installed local directories.
@@ -119,4 +119,4 @@ Every Lua VM removes `io`, `debug`, `dofile`, `loadfile`, `load`, `loadstring`, 
 - Remote integrity failures:
   - `[SECURITY] Integrity verification failed.\nThe downloaded package does not match its published SHA-256 ...`
 - Local edit warnings (non-fatal):
-  - `[WARN] Local modifications (EDITED ...)` in `egotop doctor` and `[EDITED]` badge in `egotop config`.
+  - `[WARN] Local modifications (EDITED ...)` in `egotop -d` and `[EDITED]` badge in `egotop -l`.

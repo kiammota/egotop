@@ -56,7 +56,7 @@ Egotop is a **Lua-first terminal UI**. The application configuration, container 
 | **`src/system/`** | OS metrics snapshots consumed by Lua and UI |
 | **`src/animation/`** | Native transition/timeline helpers and the permanent background pipeline |
 | **`src/command/`** | Interactive `:` command parse, registry, completion |
-| **`src/cli/`** | Process entry (`egotop`, `egotop config`, `egotop doctor`, …) |
+| **`src/cli/`** | Process entry (`egotop`, `egotop -l`, `egotop -d`, …) |
 
 State ownership is deliberately uneven:
 
@@ -86,7 +86,7 @@ flowchart TB
 
   main --> cli
   cli -->|dashboard mode| app
-  cli -->|admin subcommands| config
+  cli -->|admin operations| config
   app --> command
   app --> runtime
   app --> ui
@@ -129,23 +129,29 @@ Paths are relative to the repository root. “Depends on” means typical compil
 
 | File | Role |
 |------|------|
-| `mod.rs` | Subcommand dispatch (`run`) |
-| `config.rs` | `egotop config` / `show` / `path` / `validate` |
-| `doctor.rs` | Environment diagnostics |
-| `fonts.rs` | Font listing |
-| `context.rs` | Shared CLI context helpers |
+| `mod.rs` | Top-level dispatch (`run`) and TTY dashboard launch guard |
+| `parser.rs` | Flat `clap` CLI parser, `ArgGroup` operation exclusivity, modifier matrix |
+| `target.rs` | Lexical target classification (`-c`, `-i`) without filesystem fallback |
+| `ui.rs` | `--color` / `NO_COLOR` / `TERM=dumb` / TTY policy, stderr progress, EPIPE-safe I/O |
+| `config.rs` | `-l`, `--activate`, `--show-config`, `--config-path`, `--check-config` |
+| `install.rs` | `-i` package installation from `.zip`, package dir, or published cache |
+| `publish.rs` | `--publish` package creation & manifest wizard |
+| `remove.rs` | `-r` safe configuration removal |
+| `doctor.rs` | `-d` environment and configuration diagnostics |
+| `fonts.rs` | `--list-fonts` font catalog listing |
+| `context.rs` | `--list-contexts` placeholder |
 
-**Owns.** Non-interactive administrative commands and process bootstrap that does not enter the full TUI loop.
+**Owns.** Non-interactive CLI operations and process bootstrap that does not enter the full TUI loop.
 
 **Does not own.** Interactive `:` commands (those live in `src/command/` and are handled inside `src/app.rs`).
 
-**Depends on.** `config`, `lua` (for validate/load), parts of `src/terminal/` diagnostics.
+**Depends on.** `config`, `lua` (for validate/load), `packages`, parts of `src/terminal/` diagnostics.
 
 **Depended on by.** `main.rs`.
 
-**Lifecycle.** Runs once per process invocation. Dashboard mode hands off to `src/app.rs`.
+**Lifecycle.** Runs once per process invocation. Dashboard mode checks TTY on stdin/stdout and hands off to `src/app.rs`.
 
-**Good contributions.** New admin subcommands, better doctor checks, clearer config validate output.
+**Good contributions.** Better doctor checks, clearer `--check-config` output, stricter parser/target tests.
 
 **Before changing.** Distinguish “shell CLI” from “in-app command line”. Do not implement TUI keybindings here.
 
@@ -586,7 +592,7 @@ Documentation is part of the change, not a follow-up hope.
 |------------------|---------|
 | `egotop.*` functions or semantics | `docs/api/README.md` and the relevant page under `docs/api/`, examples under `lua/` if needed |
 | Interactive commands | `docs/api/input.md` |
-| CLI subcommands | `docs/api/runtime.md`, README CLI section |
+| CLI options & flags | `docs/api/runtime.md`, README CLI section |
 | Architecture / ownership | `docs/architecture.md`, `AGENT.md` if repository orientation changes |
 | Background fill API | `docs/api/backgrounds.md` and `docs/architecture.md` |
 

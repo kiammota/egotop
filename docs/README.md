@@ -6,7 +6,7 @@ Welcome to the official Egotop documentation. Every function signature, paramete
 
 ## Getting Started
 
-1. [Installation](getting-started/installation.md) — building from source on Linux and macOS, offline installs, and CLI subcommands.
+1. [Installation](getting-started/installation.md) — building from source on Linux and macOS, offline installs, and CLI options.
 2. [First Configuration](getting-started/first-configuration.md) — writing your first `egotop.lua` step by step.
 3. [Project Structure](getting-started/project-structure.md) — directory layout for `~/.config/egotop/` and shareable config packages.
 
@@ -43,5 +43,5 @@ Welcome to the official Egotop documentation. Every function signature, paramete
 ## Internals & Packaging
 
 - [Architecture](architecture.md) — Rust module layout, rendering pipeline, and hot-reload lifecycle.
-- [Configuration Packages](packages.md) — `manifest.toml`, `egotop publish`, `egotop install`, and `:config` switching.
+- [Configuration Packages](packages.md) — `manifest.toml`, `egotop --publish`, `egotop -i`, and `:config` switching.
 - [Security & Sandbox](security-and-packages.md) — Lua VM sandbox, ZIP limits, and SHA-256 package integrity.

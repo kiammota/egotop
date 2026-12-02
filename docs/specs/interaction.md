@@ -24,7 +24,7 @@
 14. [Event Loop, Dirty Redraw & Performance](#14-event-loop-dirty-redraw--performance)
 15. [Sandbox, Per-Invocation Limits & Circuit-Breaker](#15-sandbox-per-invocation-limits--circuit-breaker)
 16. [Hot-Reload & State Preservation Semantics](#16-hot-reload--state-preservation-semantics)
-17. [Terminal Capability Reporting (`egotop doctor` & `:check`)](#17-terminal-capability-reporting-egotop-doctor--check)
+17. [Terminal Capability Reporting (`egotop -d` & `:check`)](#17-terminal-capability-reporting-egotop--d--check)
 18. [Sakura Process Panel Showcase Specification](#18-sakura-process-panel-showcase-specification)
 19. [Minimal Examples](#19-minimal-examples)
 20. [Deferred Items & Explicit Non-Goals](#20-deferred-items--explicit-non-goals)
@@ -270,9 +270,9 @@ Losing focus (`blur`) ONLY changes where input is routed and removes the focus b
   - **Focus**: preserved if the focused container still exists and is focusable; `capture` resets to `"none"`.
 - **Failed reload**: the last good runtime state (including page stacks, `page_state`, `ctx.state`, and scroll offsets) is preserved completely untouched.
 
-## 17. Terminal Capability Reporting (`egotop doctor` & `:check`)
+## 17. Terminal Capability Reporting (`egotop -d` & `:check`)
 
-`TerminalDiagnostics` and `egotop doctor` report:
+`TerminalDiagnostics` and `egotop -d` report:
 - Keyboard protocol: `Kitty keyboard protocol (enhanced)` vs `Legacy VT/xterm (fallback)`.
 - Bracketed paste: `Enabled (2004)`.
 - Mouse capture: `SGR mouse (1006)`.

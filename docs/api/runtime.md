@@ -57,46 +57,82 @@ The runtime pipeline stores structured diagnostic messages for syntax, schema, s
 
 - `:errors` for active validation/load errors;
 - `:messages` for configuration history, logs, and diagnostic messages;
-- `egotop config validate` for CLI validation;
-- `egotop doctor` for broader environment/configuration checks.
+- `egotop --check-config` for CLI validation;
+- `egotop -d` (`--doctor`) for broader environment/configuration checks.
 
 Lua source classification distinguishes incomplete source from syntax errors before evaluation. Invalid new state is not committed over the last known good configuration.
 
 ## CLI reference
 
-The CLI is implemented in `src/cli/mod.rs`.
+The CLI is implemented in `src/cli/` (`parser.rs`, `target.rs`, `ui.rs`, `mod.rs`).
 
 ```text
-egotop [OPTIONS] [COMMAND]
+egotop [OPTIONS] [TARGET]...
 ```
 
-Global options:
+Egotop follows Unix CLI conventions: at most one operation may be selected per invocation (`ArgGroup`), targets are positional arguments (`egotop -i ./a.zip b`), short flags can be clustered (`-dc sakura`), `--` terminates option parsing, and automatic long-option abbreviation is disabled. Running `egotop` with no operation launches the interactive dashboard (which requires a TTY on both `stdin` and `stdout`, exiting with code `1` on stderr before entering raw mode if either is missing).
 
-| Option | Meaning |
-| --- | --- |
-| `-c`, `--config PATH` | Use this `.lua` configuration file instead of the default path. |
-| `-p`, `--page 1..=3` | Select the initial page. |
-| `--startup normal\|cursor` | Override configured startup mode. |
-| `--no-intro` | Skip the configured startup intro for this session. |
-| `--check-config` | Validate the config and exit. |
-| `--print-default-config` | Print the embedded default Lua configuration and exit. |
-| `-h`, `--help` | Show CLI help. |
-| `-V`, `--version` | Show version. |
+### Operations
 
-Subcommands:
+| Operation | Targets | Description |
+| --- | --- | --- |
+| *(none)* | `0` | Launch interactive TUI dashboard (requires TTY stdin & stdout). |
+| `-i`, `--install` | `>= 1` | Install package(s) from `.zip`/directory path or `~/.config/egotop-publishes/`. |
+| `-r`, `--remove` | `>= 1` | Remove installed configuration(s). |
+| `-l`, `--list` | `0` | List installed configurations. |
+| `-d`, `--doctor` | `0` | Diagnose Egotop and active (or `-c`) configuration. Exits `0` on warnings only (`[EDITED]` is not a failure), `1` on failures. |
+| `--publish` | `1` (`NAME`) | Package and publish active (or `-c`) configuration as `NAME`. |
+| `--activate` | `1` (`NAME`) | Persist activation of installed configuration `NAME` (or `original`). |
+| `--list-fonts` | `0` | List Lua and built-in FIGlet fonts. |
+| `--list-contexts` | `0` | List declared runtime contexts (currently prints that runtime contexts are not implemented). |
+| `--show-config` | `0` | Print loaded configuration serialized as Lua. |
+| `--config-path` | `0` | Print resolved configuration file path. |
+| `--check-config` | `0` | Validate configuration schema and semantics and exit. |
+| `--print-default-config` | `0` | Print embedded default Lua configuration and exit. |
 
-- `egotop config` — print a configuration summary.
-- `egotop config show` — print the loaded configuration serialized as Lua.
-- `egotop config path` — print the resolved config path.
-- `egotop config validate` — validate schema and semantics.
-- `egotop fonts list` — list Lua and built-in FIGlet fonts.
-- `egotop doctor` — inspect config availability/validity, resources, system collector, and terminal capabilities.
-- `egotop context list` — currently prints that runtime contexts are not implemented in this version.
+### Modifiers & Operation × Modifier Matrix
+
+| Modifier | Allowed with | Notes |
+| --- | --- | --- |
+| `-c`, `--config <NAME\|PATH>` | Dashboard, `-d`, `--publish`, `--show-config`, `--config-path`, `--check-config` | Select configuration for this invocation. |
+| `-p`, `--page <1..=3>` | Dashboard only | Select initial page. |
+| `--startup <normal\|cursor>` | Dashboard only | Override configured startup mode. |
+| `--no-intro` | Dashboard only | Skip configured startup intro. |
+| `-f`, `--force` | `-i` (`--install`) only | Overwrite existing locally `[EDITED]` package when updating. |
+| `--no-activate` | `-i` (`--install`) only | Install package(s) without activating them. |
+| `--non-interactive` | `--publish` only | Fail instead of prompting when publisher metadata is incomplete. |
+| `-q`, `--quiet` | `-l`, `-i`, `-r`, `-d`, `--publish`, `--activate`, `--check-config`, `--list-fonts` | Names only for `-l`; suppress progress/info elsewhere. Never suppresses errors. |
+| `--color <auto\|always\|never>` | Any | Precedence: `--color` > non-empty `NO_COLOR` > `TERM=dumb` > stdout TTY. |
+
+Incompatible modifier/operation pairs or invalid target counts fail with standard `clap` usage diagnostics on `stderr` and exit code `2`.
+
+### Lexical Target Resolution (`-c` and `-i`)
+
+Target classification is strictly lexical (no filesystem lookups and no fallback between names and paths):
+
+- Contains `'/'` **or** ends with the type extension (`.lua` for `-c`, `.zip` for `-i`) → **filesystem path**.
+- Otherwise → **name** (installed configuration name for `-c`; published package in `~/.config/egotop-publishes/` for `-i`).
+
+Because classification is lexical, a package/config name ending in `.lua` (for `-c`) or `.zip` (for `-i`) is always treated as a path, and a simple name like `-c sakura` never matches a `./sakura` file in the current working directory. Missing named configs fail on `stderr` with `egotop: configuração '<name>' não encontrada (veja: egotop -l)` (exit `1`).
+
+### Output Streams, `-l` Formatting, Colors & Exit Codes
+
+- **Streams**: `stdout` receives only primary results (`-l`, config output, `--version`, requested help); errors (`egotop: ...`), warnings, `[SECURITY]`, and progress go to `stderr`. `BrokenPipe` (`EPIPE`, e.g., `egotop -l | head -1`) exits cleanly with status `0` and no panic or message.
+- **`-l` format**: In a TTY without `-q`, prints the human-readable table including `original`, active indicator, and `[EDITED]` badges. Outside a TTY without `-q`, prints one line per installed external configuration in `NAME VERSION` format (space-separated, omitting `original`, active markers, and `[EDITED]`, similar to `pacman -Q`). With `-q` (TTY or non-TTY), prints only `NAME` per line.
+- **Colors & icons**: Enabled only when stdout is a TTY (or `--color=always`), following precedence `--color` > non-empty `NO_COLOR` ([no-color.org](https://no-color.org)) > `TERM=dumb` > TTY detection.
+- **Exit codes**: `0` success (including `-d` with warnings only), `1` runtime error, `2` CLI usage error (`clap` standard output, no backtrace).
+
+### Desvios de convenção
+
+1. `-d, --doctor`: short flag chosen explicitly for diagnostics, without a standard Unix precedent.
+2. `-d` exit code `0` on warnings only: locally `[EDITED]` packages emit warnings without failing exit status (`0`).
+3. Long-only operation flags `--publish`, `--activate`, `--list-fonts`, `--list-contexts`, `--show-config`, `--config-path` preserve the prior subcommand capabilities without consuming scarce single-letter flags.
+4. `--publish NAME` and `--activate NAME` treat `NAME` as a positional target rather than a `--flag=value` option parameter for uniformity with `-i`/`-r` target syntax; preserved `--no-activate` (on `-i`) and `--non-interactive` (on `--publish`) retain prior options alongside `--activate original` replacing the previous `off` action.
 
 ## Validation and development checks
 
 ```sh
-egotop config validate
+egotop --check-config
 ```
 
 For Rust development:

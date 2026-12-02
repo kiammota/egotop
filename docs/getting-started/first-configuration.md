@@ -2,7 +2,7 @@
 
 [← Installation](installation.md) · [Documentation Hub](../README.md) · [Next: Project Structure →](project-structure.md)
 
-Egotop loads its primary configuration from `~/.config/egotop/egotop.lua` (or the active package's `egotop.lua` when a package is enabled via `egotop config <name>`).
+Egotop loads its primary configuration from `~/.config/egotop/egotop.lua` (or the active package's `egotop.lua` when a package is enabled via `egotop --activate <name>`).
 
 ## Step 1 — Global Settings
 

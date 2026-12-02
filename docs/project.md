@@ -95,6 +95,6 @@ Users can add or replace Lua themes, Lua animation modules, Lua background-effec
 - An inline container callback is serialized into Lua bytecode and run in an isolated VM; outer-scope upvalues are not preserved.
 - A `content` list currently composes static text blocks only. A telemetry declaration or a Canvas declaration must be the single `content` value.
 - `egotop.background()` accepts only `color` and `opacity`. Lua effects and native background layers are separate runtime/resource paths.
-- The CLI `context` subcommand is present but its current handler reports that listing contexts is not implemented.
+- The CLI `--list-contexts` operation is present but its current handler reports that listing contexts is not implemented.
 
 For exact signatures and examples, use the [Lua API reference](api/README.md). For subsystem responsibilities and execution flow, use the [architecture guide](architecture.md).

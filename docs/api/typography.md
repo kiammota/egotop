@@ -20,7 +20,7 @@ Built-in Lua font modules live in `lua/fonts/`. User Lua font modules (`fonts/*.
 Use the CLI to list available fonts:
 
 ```sh
-egotop fonts list
+egotop --list-fonts
 ```
 
 ## FIGlet in Lua animations

@@ -1512,7 +1512,7 @@ impl App {
                         ));
                     }
                     Ok(_) => self
-                        .set_toast("No external configs installed (use `egotop install <config>`)"),
+                        .set_toast("No external configs installed (use `egotop -i <config>`)"),
                     Err(err) => self.set_toast(format!("Config list error: {err}")),
                 }
             }

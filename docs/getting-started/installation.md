@@ -26,7 +26,7 @@ cargo install --path . --force --locked --offline
 
 ```bash
 egotop --help
-egotop doctor
+egotop -d
 ```
 
 ## Installing a Bundled Configuration Package
@@ -34,20 +34,21 @@ egotop doctor
 Egotop ships with the `configs/sakura` showcase package:
 
 ```bash
-egotop install configs/sakura
+egotop -i configs/sakura
 egotop
 ```
 
-## CLI Subcommands
+## CLI Operations
 
 | Command | Description |
 | :--- | :--- |
-| `egotop` | Launch the interactive terminal dashboard. |
-| `egotop install <path\|archive>` | Validate, audit, and install a configuration package into `~/.config/egotop/configs/`. |
-| `egotop publish` | Package the active configuration into a distributable archive with manifest & checksums. |
-| `egotop config [name]` | List installed packages or activate a package by name. |
-| `egotop remove <name>` | Remove an installed configuration package. |
-| `egotop doctor` | Check configuration paths, active Lua syntax, and runtime health. |
-| `egotop fonts` | List available Lua FIGlet fonts. |
+| `egotop` | Launch the interactive terminal dashboard (requires TTY stdin & stdout). |
+| `egotop -i <path\|name>...` | Validate, audit, and install configuration package(s) into `~/.config/egotop/configs/`. |
+| `egotop --publish <name>` | Package the active or `-c` configuration into a distributable `.zip` with manifest & checksums. |
+| `egotop -l` | List installed packages (human table in TTY; `NAME VERSION` lines outside TTY; `-lq` for names only). |
+| `egotop --activate <name>` | Persist activation of an installed package (or `original`). |
+| `egotop -r <name>...` | Remove installed configuration package(s). |
+| `egotop -d` | Check configuration paths, active or `-c` Lua syntax, and runtime health. |
+| `egotop --list-fonts` | List available Lua and built-in FIGlet fonts. |
 
 See [Configuration Packages](../packages.md) for full details.

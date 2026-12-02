@@ -229,4 +229,4 @@ my-dashboard/
     └── live_telemetry.lua
 ```
 
-Install and activate with `egotop install ./my-dashboard && egotop`.
+Install and activate with `egotop -i ./my-dashboard && egotop`.

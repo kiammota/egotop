@@ -65,7 +65,7 @@ hash = "7f42c1d..."
 official = ["effects.delorean"]
 ```
 
-User publishing defaults live separately in `~/.config/egotop/manifest.toml`. Running `egotop publish` interactively prompts only for missing fields and saves them for future publishes.
+User publishing defaults live separately in `~/.config/egotop/manifest.toml`. Running `egotop --publish <name>` interactively prompts on stderr only for missing fields (unless `--non-interactive` is passed) and saves them for future publishes.
 
 ## Packaging, Publishing & Security
 
@@ -77,14 +77,15 @@ User publishing defaults live separately in `~/.config/egotop/manifest.toml`. Ru
 
 | Command | Purpose |
 | --- | --- |
-| `egotop config` | List installed configurations (name, author, version, identity, status) and active profile. |
-| `egotop config <name\|name@version\|hash>` | Validate and activate an installed configuration. |
-| `egotop config off` | Restore the original user configuration. |
-| `egotop config show \| path \| validate` | Inspect, locate, or validate the active Lua configuration. |
-| `egotop publish` | Discover dependencies, verify integrity, and publish `<name>-<version>.zip` to `~/.config/egotop-publishes/`. |
-| `egotop install <config>` | Atomically install a published package by name, `name@version`, SHA-256 hash, or `.zip` path. |
-| `egotop doctor [config]` | Diagnose Egotop installation, registry consistency, manifest, identity, integrity, resources, and Lua loading. |
-| `egotop remove <config>` | Safely remove an installed configuration (restoring original first if active; never touches original config or published ZIPs). |
+| `egotop -l` / `-lq` | List installed configurations (TTY table with status/`[EDITED]`, or `NAME VERSION` outside TTY; `-q` prints `NAME` only). |
+| `egotop --activate <name\|name@version\|hash\|original>` | Validate and activate an installed configuration (or `original` to restore user config). |
+| `egotop --show-config` / `--config-path` / `--check-config` | Inspect, locate, or validate the active or `-c` Lua configuration. |
+| `egotop --publish <name>` | Discover dependencies, verify integrity, and publish `<name>-<version>.zip` to `~/.config/egotop-publishes/` (uses active or `-c` source). |
+| `egotop -i <target>...` | Atomically install `.zip` path(s), package dir(s), or published package name(s); accepts `-f` (`--force`) and `--no-activate`. |
+| `egotop -d [-c <name\|path>]` | Diagnose Egotop installation, registry consistency, manifest, identity, integrity, resources, and Lua loading. |
+| `egotop -r <name>...` | Safely remove installed configuration(s) (restoring `original` first if active; never touches original config or published ZIPs). |
+
+See [Runtime & CLI Reference](api/runtime.md) for the complete target resolution rule and modifier compatibility matrix.
 
 ## Runtime Profile Switching
 
