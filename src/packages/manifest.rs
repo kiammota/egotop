@@ -7,14 +7,26 @@ use std::path::Path;
 
 pub const CURRENT_EGOTOP_VERSION: &str = env!("CARGO_PKG_VERSION");
 
+pub const ORIGIN_FILE_NAME: &str = ".egotop-origin.toml";
+
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 pub struct PackageSection {
     pub name: String,
     pub version: String,
-    pub author: String,
+    pub authors: Vec<String>,
     pub description: String,
     pub license: String,
+}
+
+impl PackageSection {
+    pub fn authors_display(&self) -> String {
+        format_authors(&self.authors)
+    }
+}
+
+pub fn format_authors(authors: &[String]) -> String {
+    authors.join(", ")
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -148,9 +160,16 @@ impl PackageManifest {
             .map_err(|e| security_reject(format!("Invalid manifest.toml: {e}")))?;
         validate_semver(&self.package.version)
             .map_err(|e| security_reject(format!("Invalid manifest.toml: {e}")))?;
-        if self.package.author.trim().is_empty() || self.package.author.len() > 128 {
+        if self.package.authors.is_empty()
+            || self.package.authors.len() > 16
+            || self
+                .package
+                .authors
+                .iter()
+                .any(|a| a.trim().is_empty() || a.len() > 128)
+        {
             return Err(security_reject(
-                "Invalid manifest.toml: [package].author must be 1..=128 non-empty characters.",
+                "Invalid manifest.toml: [package].authors must contain 1..=16 non-empty entries (each 1..=128 chars).",
             ));
         }
         if self.package.description.trim().is_empty() || self.package.description.len() > 512 {
@@ -187,7 +206,7 @@ pub struct UserPublisherManifest {
 pub struct UserPublisherPackage {
     pub name: Option<String>,
     pub version: Option<String>,
-    pub author: Option<String>,
+    pub authors: Vec<String>,
     pub description: Option<String>,
     pub license: Option<String>,
 }
@@ -237,15 +256,8 @@ impl UserPublisherManifest {
         {
             missing.push("name");
         }
-        if self
-            .package
-            .author
-            .as_deref()
-            .map(str::trim)
-            .unwrap_or("")
-            .is_empty()
-        {
-            missing.push("author");
+        if self.package.authors.iter().all(|a| a.trim().is_empty()) {
+            missing.push("authors");
         }
         if self
             .package
@@ -296,7 +308,7 @@ impl UserPublisherManifest {
         for field in missing {
             let (prompt, default_val) = match field {
                 "name" => ("  Package name", None),
-                "author" => ("  Author", None),
+                "authors" => ("  Authors (comma-separated)", None),
                 "version" => ("  Version [1.0.0]", Some("1.0.0")),
                 "description" => ("  Description", None),
                 "license" => ("  License [MIT]", Some("MIT")),
@@ -324,7 +336,19 @@ impl UserPublisherManifest {
                     validate_package_name(&final_val)?;
                     self.package.name = Some(final_val);
                 }
-                "author" => self.package.author = Some(final_val),
+                "authors" => {
+                    let parsed: Vec<String> = final_val
+                        .split(',')
+                        .map(|s| s.trim().to_string())
+                        .filter(|s| !s.is_empty())
+                        .collect();
+                    if parsed.is_empty() {
+                        return Err(
+                            "Field 'authors' is required to publish a configuration".to_string()
+                        );
+                    }
+                    self.package.authors = parsed;
+                }
                 "version" => {
                     validate_semver(&final_val)?;
                     self.package.version = Some(final_val);
@@ -364,14 +388,16 @@ impl UserPublisherManifest {
             .filter(|s| !s.is_empty())
             .ok_or_else(|| "Missing [package].version in manifest.toml".to_string())?
             .to_string();
-        let author = self
+        let authors: Vec<String> = self
             .package
-            .author
-            .as_deref()
-            .map(str::trim)
+            .authors
+            .iter()
+            .map(|s| s.trim().to_string())
             .filter(|s| !s.is_empty())
-            .ok_or_else(|| "Missing [package].author in manifest.toml".to_string())?
-            .to_string();
+            .collect();
+        if authors.is_empty() {
+            return Err("Missing [package].authors in manifest.toml".to_string());
+        }
         let description = self
             .package
             .description
@@ -405,13 +431,96 @@ impl UserPublisherManifest {
             PackageSection {
                 name,
                 version,
-                author,
+                authors,
                 description,
                 license,
             },
             EgotopSection { min_version },
         ))
     }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum OriginKind {
+    LocalDir,
+    LocalZip,
+    PublishedArchive,
+    Git,
+    DirectZip,
+    DirectHosted,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(tag = "type", content = "value", rename_all = "snake_case")]
+pub enum VersionPin {
+    Latest,
+    Branch(String),
+    Tag(String),
+    Commit(String),
+}
+
+impl VersionPin {
+    pub fn label(&self) -> String {
+        match self {
+            Self::Latest => "latest".to_string(),
+            Self::Branch(b) => format!("branch:{b}"),
+            Self::Tag(t) => format!("tag:{t}"),
+            Self::Commit(c) => format!("commit:{}", &c[..c.len().min(12)]),
+        }
+    }
+}
+
+/// Persistent installation origin metadata saved inside `<configs_dir>/<dir>/.egotop-origin.toml`
+/// and mirrored in `registry.toml`. Because `.egotop-origin.toml` starts with a dot, package hash
+/// computation and local modification inspection treat it as hidden metadata.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct PackageOrigin {
+    pub kind: OriginKind,
+    pub source_url: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub display_source: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub repository: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub subpath: Option<String>,
+    pub version_pin: VersionPin,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub resolved_commit: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub upstream_package_hash: Option<String>,
+}
+
+impl PackageOrigin {
+    pub fn short_origin(&self) -> &str {
+        self.repository.as_deref().unwrap_or(&self.source_url)
+    }
+
+    pub fn is_remote_updatable(&self) -> bool {
+        matches!(
+            self.kind,
+            OriginKind::Git | OriginKind::DirectZip | OriginKind::DirectHosted
+        )
+    }
+}
+
+pub fn save_origin_metadata(package_dir: &Path, origin: &PackageOrigin) -> Result<(), String> {
+    let serialized = toml::to_string_pretty(origin)
+        .map_err(|e| format!("Failed to serialize origin metadata: {e}"))?;
+    let final_path = package_dir.join(ORIGIN_FILE_NAME);
+    let tmp_path = package_dir.join(format!("{ORIGIN_FILE_NAME}.tmp"));
+    fs::write(&tmp_path, serialized)
+        .map_err(|e| format!("Failed to write '{}': {e}", tmp_path.display()))?;
+    fs::rename(&tmp_path, &final_path)
+        .map_err(|e| format!("Failed to commit '{}': {e}", final_path.display()))?;
+    Ok(())
+}
+
+pub fn load_origin_metadata(package_dir: &Path) -> Option<PackageOrigin> {
+    let path = package_dir.join(ORIGIN_FILE_NAME);
+    let raw = fs::read_to_string(&path).ok()?;
+    toml::from_str(&raw).ok()
 }
 
 /// Record for a single installed configuration stored in `registry.toml`.
@@ -423,11 +532,19 @@ impl UserPublisherManifest {
 pub struct InstalledConfigRecord {
     pub name: String,
     pub version: String,
-    pub author: String,
+    pub authors: Vec<String>,
     pub description: String,
     pub license: String,
     pub package_hash: String,
     pub dir_name: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub origin: Option<PackageOrigin>,
+}
+
+impl InstalledConfigRecord {
+    pub fn authors_display(&self) -> String {
+        format_authors(&self.authors)
+    }
 }
 
 /// Authoritative TOML registry of installed configurations (`~/.config/egotop/registry.toml`).
@@ -523,14 +640,16 @@ impl ConfigRegistry {
                 else {
                     continue;
                 };
+                let origin = load_origin_metadata(&path);
                 records.push(InstalledConfigRecord {
                     name: manifest.package.name,
                     version: manifest.package.version,
-                    author: manifest.package.author,
+                    authors: manifest.package.authors,
                     description: manifest.package.description,
                     license: manifest.package.license,
                     package_hash,
                     dir_name,
+                    origin,
                 });
             }
         }

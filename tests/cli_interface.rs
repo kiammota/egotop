@@ -91,7 +91,7 @@ fn publish_zip_to(paths: &PackagePaths, src_dir: &Path, name: &str, version: &st
     let mut meta = UserPublisherManifest::default();
     meta.package.name = Some(name.into());
     meta.package.version = Some(version.into());
-    meta.package.author = Some("Tester".into());
+    meta.package.authors = vec!["Tester".into()];
     meta.package.description = Some(format!("{name} test package"));
     meta.package.license = Some("MIT".into());
     meta.egotop.min_version = Some("0.1.0".into());
@@ -843,7 +843,7 @@ fn publish_and_security_rejection_route_progress_and_errors_to_stderr() {
     let mut meta = UserPublisherManifest::default();
     meta.package.name = Some("placeholder".into());
     meta.package.version = Some("0.2.0".into());
-    meta.package.author = Some("Author".into());
+    meta.package.authors = vec!["Author".into()];
     meta.package.description = Some("Desc".into());
     meta.package.license = Some("MIT".into());
     meta.save(&paths.user_manifest_path).unwrap();

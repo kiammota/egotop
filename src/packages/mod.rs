@@ -11,7 +11,8 @@ pub use archive::{
     InstallOutcome, InstallResolution, PublishOutcome, PublishProgress, PublishedPackageSummary,
     SilentProgress, extract_and_verify_zip, extract_and_verify_zip_with_limits,
     inspect_zip_manifest, inspect_zip_manifest_with_limits, install_configuration,
-    install_from_directory, install_from_zip_path, list_published_archives, publish_configuration,
+    install_from_directory, install_from_directory_with_origin, install_from_zip_path,
+    install_from_zip_path_with_origin, list_published_archives, publish_configuration,
     update_installed_configuration, validate_archive_rel_path,
 };
 pub use discovery::{DiscoveredResources, discover_configuration_resources};
@@ -37,8 +38,10 @@ pub use manager::{
 };
 pub use manifest::{
     CURRENT_EGOTOP_VERSION, ConfigRegistry, DependenciesSection, EgotopSection,
-    InstalledConfigRecord, PackageManifest, PackageSection, UserPublisherManifest,
-    check_egotop_compatibility, is_valid_sha256_hex, validate_package_name, validate_semver,
+    InstalledConfigRecord, ORIGIN_FILE_NAME, OriginKind, PackageManifest, PackageOrigin,
+    PackageSection, UserPublisherManifest, VersionPin, check_egotop_compatibility, format_authors,
+    is_valid_sha256_hex, load_origin_metadata, save_origin_metadata, validate_package_name,
+    validate_semver,
 };
 pub use runtime_switch::{
     RuntimeProfileState, restore_original_runtime_profile, switch_runtime_profile,

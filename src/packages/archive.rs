@@ -4,7 +4,8 @@ use crate::packages::discovery::discover_configuration_resources;
 use crate::packages::identity::{
     HASH_FILE_MAX_BYTES, compute_package_hash_dir_with_deadline, compute_package_hash_memory,
     config_dir_name, format_hash_file_contents, hash_malformed_error, hash_mismatch_error,
-    normalize_metadata, parse_hash_file_bytes, read_and_parse_hash_file, validate_package_rel_path,
+    hash_missing_error, normalize_metadata, parse_hash_file_bytes, read_and_parse_hash_file,
+    validate_package_rel_path,
 };
 use crate::packages::limits::{
     DEFAULT_SECURITY_LIMITS, FORBIDDEN_EXECUTABLE_EXTENSIONS, HASH_FILE_NAME,
@@ -13,7 +14,8 @@ use crate::packages::limits::{
 use crate::packages::manager::{PackagePaths, inspect_local_modifications};
 use crate::packages::manifest::{
     CURRENT_EGOTOP_VERSION, ConfigRegistry, DependenciesSection, InstalledConfigRecord,
-    PackageManifest, UserPublisherManifest, check_egotop_compatibility,
+    PackageManifest, PackageOrigin, UserPublisherManifest, check_egotop_compatibility,
+    format_authors, load_origin_metadata, save_origin_metadata,
 };
 use crate::packages::security::{audit_lua_bytes, audit_package_directory_with_limits};
 use crate::ui::fonts::available_fonts;
@@ -28,7 +30,7 @@ use zip::{CompressionMethod, ZipArchive, ZipWriter};
 
 static TEMP_COUNTER: AtomicU64 = AtomicU64::new(0);
 
-fn next_temp_suffix() -> String {
+pub(crate) fn next_temp_suffix() -> String {
     let seq = TEMP_COUNTER.fetch_add(1, Ordering::Relaxed);
     format!("{}-{seq}", std::process::id())
 }
@@ -342,7 +344,12 @@ pub fn publish_configuration(
     // Check publication rules against all existing published archives.
     let existing = list_published_archives(&paths.publishes_dir)?;
     let norm_name = normalize_metadata(&manifest.package.name);
-    let norm_author = normalize_metadata(&manifest.package.author);
+    let norm_authors: Vec<String> = manifest
+        .package
+        .authors
+        .iter()
+        .map(|a| normalize_metadata(a))
+        .collect();
     let norm_ver = normalize_metadata(&manifest.package.version);
 
     for prev in &existing {
@@ -354,13 +361,22 @@ pub fn publish_configuration(
                 prev.archive_path.display()
             ));
         }
+        let prev_authors: Vec<String> = prev
+            .manifest
+            .package
+            .authors
+            .iter()
+            .map(|a| normalize_metadata(a))
+            .collect();
         if normalize_metadata(&prev.manifest.package.name) == norm_name
-            && normalize_metadata(&prev.manifest.package.author) == norm_author
+            && prev_authors == norm_authors
             && normalize_metadata(&prev.manifest.package.version) == norm_ver
         {
             return Err(format!(
                 "Version {} for '{}' by '{}' is already published; bump the version before publishing",
-                manifest.package.version, manifest.package.name, manifest.package.author
+                manifest.package.version,
+                manifest.package.name,
+                format_authors(&manifest.package.authors)
             ));
         }
     }
@@ -499,6 +515,14 @@ pub fn install_from_zip_path(
     paths: &PackagePaths,
     zip_path: &Path,
 ) -> Result<InstallResolution, String> {
+    install_from_zip_path_with_origin(paths, zip_path, None)
+}
+
+pub fn install_from_zip_path_with_origin(
+    paths: &PackagePaths,
+    zip_path: &Path,
+    origin: Option<&PackageOrigin>,
+) -> Result<InstallResolution, String> {
     // Steps 1 & 2: Inspect manifest & limits and check compatibility before staging.
     let pre_manifest = inspect_zip_manifest(zip_path)?;
     check_egotop_compatibility(&pre_manifest.egotop.min_version, CURRENT_EGOTOP_VERSION)?;
@@ -529,14 +553,27 @@ pub fn install_from_zip_path(
             let existing_manifest =
                 PackageManifest::load_from_path(&final_dir.join("manifest.toml"))
                     .unwrap_or(verified_manifest);
+            let mut resolved_origin = load_origin_metadata(&final_dir);
+            if resolved_origin.is_none()
+                && let Some(orig) = origin
+            {
+                save_origin_metadata(&final_dir, orig)?;
+                resolved_origin = Some(orig.clone());
+                let prev_active = ConfigRegistry::load_or_default(&paths.registry_path)
+                    .ok()
+                    .and_then(|r| r.active_package);
+                let registry = ConfigRegistry::rebuild_from_disk(&paths.configs_dir, prev_active)?;
+                registry.save(&paths.registry_path)?;
+            }
             return Ok(InstallResolution::AlreadyInstalled(InstalledConfigRecord {
                 name: existing_manifest.package.name,
                 version: existing_manifest.package.version,
-                author: existing_manifest.package.author,
+                authors: existing_manifest.package.authors,
                 description: existing_manifest.package.description,
                 license: existing_manifest.package.license,
                 package_hash,
                 dir_name,
+                origin: resolved_origin,
             }));
         }
 
@@ -571,14 +608,23 @@ pub fn install_from_zip_path(
             )
         })?;
 
+        let mut stored_origin = origin.cloned();
+        if let Some(ref mut orig) = stored_origin {
+            if orig.upstream_package_hash.is_none() {
+                orig.upstream_package_hash = Some(package_hash.clone());
+            }
+            save_origin_metadata(&final_dir, orig)?;
+        }
+
         let record = InstalledConfigRecord {
             name: verified_manifest.package.name,
             version: verified_manifest.package.version,
-            author: verified_manifest.package.author,
+            authors: verified_manifest.package.authors,
             description: verified_manifest.package.description,
             license: verified_manifest.package.license,
             package_hash,
             dir_name,
+            origin: stored_origin,
         };
 
         let prev_active = ConfigRegistry::load_or_default(&paths.registry_path)
@@ -925,7 +971,7 @@ pub fn is_official_dependency_available(dep: &str) -> bool {
     false
 }
 
-fn copy_managed_package_tree(
+pub(crate) fn copy_managed_package_tree(
     source_dir: &Path,
     staging_dir: &Path,
     limits: &PackageSecurityLimits,
@@ -1041,7 +1087,7 @@ fn copy_dir_recursive(
     Ok(())
 }
 
-fn count_regular_files(root: &Path) -> usize {
+pub(crate) fn count_regular_files(root: &Path) -> usize {
     let mut total = 0usize;
     if let Ok(entries) = fs::read_dir(root) {
         for entry in entries.flatten() {
@@ -1063,6 +1109,15 @@ fn count_regular_files(root: &Path) -> usize {
 pub fn install_from_directory(
     paths: &PackagePaths,
     source_dir: &Path,
+) -> Result<InstallResolution, String> {
+    install_from_directory_with_origin(paths, source_dir, None, false)
+}
+
+pub fn install_from_directory_with_origin(
+    paths: &PackagePaths,
+    source_dir: &Path,
+    origin: Option<&PackageOrigin>,
+    require_hash_file: bool,
 ) -> Result<InstallResolution, String> {
     let started = Instant::now();
     let manifest = PackageManifest::load_from_path(&source_dir.join("manifest.toml"))?;
@@ -1099,19 +1154,34 @@ pub fn install_from_directory(
             if package_hash != expected {
                 return Err(hash_mismatch_error(&expected, &package_hash));
             }
+        } else if require_hash_file {
+            return Err(hash_missing_error());
         }
 
         let dir_name = config_dir_name(&manifest.package.name, &package_hash);
         let final_dir = paths.configs_dir.join(&dir_name);
         if final_dir.is_dir() {
+            let mut resolved_origin = load_origin_metadata(&final_dir);
+            if resolved_origin.is_none()
+                && let Some(orig) = origin
+            {
+                save_origin_metadata(&final_dir, orig)?;
+                resolved_origin = Some(orig.clone());
+                let prev_active = ConfigRegistry::load_or_default(&paths.registry_path)
+                    .ok()
+                    .and_then(|r| r.active_package);
+                let registry = ConfigRegistry::rebuild_from_disk(&paths.configs_dir, prev_active)?;
+                registry.save(&paths.registry_path)?;
+            }
             return Ok(InstallResolution::AlreadyInstalled(InstalledConfigRecord {
                 name: manifest.package.name,
                 version: manifest.package.version,
-                author: manifest.package.author,
+                authors: manifest.package.authors,
                 description: manifest.package.description,
                 license: manifest.package.license,
                 package_hash,
                 dir_name,
+                origin: resolved_origin,
             }));
         }
 
@@ -1133,14 +1203,23 @@ pub fn install_from_directory(
             )
         })?;
 
+        let mut stored_origin = origin.cloned();
+        if let Some(ref mut orig) = stored_origin {
+            if orig.upstream_package_hash.is_none() {
+                orig.upstream_package_hash = Some(package_hash.clone());
+            }
+            save_origin_metadata(&final_dir, orig)?;
+        }
+
         let record = InstalledConfigRecord {
             name: manifest.package.name,
             version: manifest.package.version,
-            author: manifest.package.author,
+            authors: manifest.package.authors,
             description: manifest.package.description,
             license: manifest.package.license,
             package_hash,
             dir_name,
+            origin: stored_origin,
         };
         let prev_active = ConfigRegistry::load_or_default(&paths.registry_path)
             .ok()
@@ -1269,11 +1348,12 @@ pub fn update_installed_configuration(
     let record = InstalledConfigRecord {
         name: verified.package.name.clone(),
         version: verified.package.version.clone(),
-        author: verified.package.author.clone(),
+        authors: verified.package.authors.clone(),
         description: verified.package.description.clone(),
         license: verified.package.license.clone(),
         package_hash: package_hash.clone(),
         dir_name: verified.expected_dir_name(&package_hash),
+        origin: load_origin_metadata(&final_dir),
     };
     let registry = ConfigRegistry::rebuild_from_disk(&paths.configs_dir, prev_active)?;
     registry.save(&paths.registry_path)?;

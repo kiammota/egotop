@@ -130,7 +130,7 @@ pub fn install_command(
                     "Package:",
                     &format!("{}@{}", outcome.record.name, outcome.record.version),
                 );
-                ui.kv("Author:", &outcome.record.author);
+                ui.kv("Authors:", &outcome.record.authors_display());
                 ui.kv("Hash:", short_identity(&outcome.record.package_hash));
                 ui.kv("Files:", &outcome.file_count.to_string());
                 ui.note(&format!("Directory: {}", outcome.install_dir.display()));
@@ -168,7 +168,7 @@ pub fn install_command(
                         "  {}@{}  by {}  ({})",
                         c.manifest.package.name,
                         c.manifest.package.version,
-                        c.manifest.package.author,
+                        c.manifest.package.authors_display(),
                         short_identity(&c.package_hash)
                     ));
                 }

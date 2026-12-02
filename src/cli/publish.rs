@@ -127,7 +127,7 @@ pub fn publish_command(
                         outcome.manifest.package.name, outcome.manifest.package.version
                     ),
                 );
-                ui.kv("Author:", &outcome.manifest.package.author);
+                ui.kv("Authors:", &outcome.manifest.package.authors_display());
                 ui.kv("Hash:", short_identity(&outcome.package_hash));
                 ui.kv("Files:", &outcome.file_count.to_string());
                 ui.kv("Size:", &CliLogger::format_size(outcome.archive_size_bytes));

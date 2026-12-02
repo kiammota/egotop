@@ -191,9 +191,37 @@ pub fn resolve_installed_config(
         .cloned()
         .collect();
     match matches.len() {
+        1 => return Ok(ProfileResolution::Found(matches[0].clone())),
+        n if n > 1 => return Ok(ProfileResolution::Ambiguous(matches)),
+        _ => {}
+    }
+
+    // 4. Match exact normalized origin source_url or repository (useful when two origins host configs).
+    let norm_query = q.trim_end_matches('/').trim_end_matches(".git");
+    let origin_matches: Vec<_> = records
+        .iter()
+        .filter(|r| {
+            r.origin.as_ref().is_some_and(|orig| {
+                let s = orig
+                    .source_url
+                    .trim_end_matches('/')
+                    .trim_end_matches(".git");
+                let repo = orig
+                    .repository
+                    .as_deref()
+                    .unwrap_or("")
+                    .trim_end_matches('/')
+                    .trim_end_matches(".git");
+                s.eq_ignore_ascii_case(norm_query)
+                    || (!repo.is_empty() && repo.eq_ignore_ascii_case(norm_query))
+            })
+        })
+        .cloned()
+        .collect();
+    match origin_matches.len() {
         0 => Ok(ProfileResolution::NotFound(query.to_string())),
-        1 => Ok(ProfileResolution::Found(matches[0].clone())),
-        _ => Ok(ProfileResolution::Ambiguous(matches)),
+        1 => Ok(ProfileResolution::Found(origin_matches[0].clone())),
+        _ => Ok(ProfileResolution::Ambiguous(origin_matches)),
     }
 }
 
@@ -343,12 +371,18 @@ pub fn activate_configuration(
             let list = candidates
                 .iter()
                 .map(|c| {
+                    let origin_note = c
+                        .origin
+                        .as_ref()
+                        .map(|o| format!(", {}", o.short_origin()))
+                        .unwrap_or_default();
                     format!(
-                        "{}@{} by {} ({})",
+                        "{}@{} by {} ({}{})",
                         c.name,
                         c.version,
-                        c.author,
-                        &c.package_hash[..c.package_hash.len().min(12)]
+                        c.authors_display(),
+                        &c.package_hash[..c.package_hash.len().min(12)],
+                        origin_note
                     )
                 })
                 .collect::<Vec<_>>()
@@ -440,12 +474,18 @@ pub fn remove_configuration(
             let list = candidates
                 .iter()
                 .map(|c| {
+                    let origin_note = c
+                        .origin
+                        .as_ref()
+                        .map(|o| format!(", {}", o.short_origin()))
+                        .unwrap_or_default();
                     format!(
-                        "{}@{} by {} ({})",
+                        "{}@{} by {} ({}{})",
                         c.name,
                         c.version,
-                        c.author,
-                        &c.package_hash[..c.package_hash.len().min(12)]
+                        c.authors_display(),
+                        &c.package_hash[..c.package_hash.len().min(12)],
+                        origin_note
                     )
                 })
                 .collect::<Vec<_>>()

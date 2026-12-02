@@ -84,8 +84,8 @@ pub fn list_command(ui: &CliLogger) -> Result<i32> {
     };
 
     if !writeln_stdout(&format!(
-        "  {:<22} {:<12} {:<10} {:<14} STATUS",
-        "NAME", "AUTHOR", "VERSION", "HASH"
+        "  {:<22} {:<16} {:<10} {:<14} STATUS",
+        "NAME", "AUTHORS", "VERSION", "HASH"
     ))? {
         return Ok(0);
     }
@@ -95,7 +95,7 @@ pub fn list_command(ui: &CliLogger) -> Result<i32> {
         "original"
     };
     if !writeln_stdout(&format!(
-        "  {:<22} {:<12} {:<10} {:<14} {}",
+        "  {:<22} {:<16} {:<10} {:<14} {}",
         "original",
         "-",
         env!("CARGO_PKG_VERSION"),
@@ -123,9 +123,9 @@ pub fn list_command(ui: &CliLogger) -> Result<i32> {
             (false, false) => "installed",
         };
         if !writeln_stdout(&format!(
-            "  {:<22} {:<12} {:<10} {:<14} {}",
+            "  {:<22} {:<16} {:<10} {:<14} {}",
             display_name,
-            rec.author,
+            rec.authors_display(),
             rec.version,
             short_identity(&rec.package_hash),
             status

@@ -104,7 +104,7 @@ fn publisher_meta(name: &str, version: &str, author: &str) -> UserPublisherManif
     let mut m = UserPublisherManifest::default();
     m.package.name = Some(name.into());
     m.package.version = Some(version.into());
-    m.package.author = Some(author.into());
+    m.package.authors = vec![author.into()];
     m.package.description = Some(format!("{name} configuration"));
     m.package.license = Some("MIT".into());
     m.egotop.min_version = Some("0.1.0".into());
@@ -118,7 +118,7 @@ fn t01_t02_manifest_valid_and_invalid() {
         package: PackageSection {
             name: "matrix".into(),
             version: "1.0.0".into(),
-            author: "Kiam".into(),
+            authors: vec!["Kiam".into(), "Alice".into()],
             description: "Matrix config".into(),
             license: "MIT".into(),
         },
@@ -131,13 +131,13 @@ fn t01_t02_manifest_valid_and_invalid() {
     let parsed = PackageManifest::from_toml_str(&serialized).unwrap();
     assert_eq!(parsed, valid);
 
-    // Invalid manifests: bad semver, empty author, and legacy [identity]/[integrity] sections.
+    // Invalid manifests: bad semver, empty authors, and legacy [identity]/[integrity] sections.
     let mut bad_ver = valid.clone();
     bad_ver.package.version = "not-semver".into();
     assert!(bad_ver.validate().is_err());
 
     let mut bad_author = valid;
-    bad_author.package.author = "   ".into();
+    bad_author.package.authors = vec!["   ".into()];
     assert!(bad_author.validate().is_err());
 
     let legacy_toml = format!(
@@ -159,7 +159,7 @@ fn t03_t04_t05_t06_publish_wizard_and_duplicate_detection() {
 
     // 4. Interactive wizard prompts only for missing fields and saves them.
     let mut user_manifest = UserPublisherManifest::default();
-    user_manifest.package.author = Some("Kiam".into()); // already set; must not be asked again
+    user_manifest.package.authors = vec!["Kiam".into()]; // already set; must not be asked again
     let input = b"matrix\n1.0.0\nA Matrix-inspired config\nMIT\n";
     let mut reader = Cursor::new(&input[..]);
     let mut output = Vec::new();
@@ -168,12 +168,12 @@ fn t03_t04_t05_t06_publish_wizard_and_duplicate_detection() {
         .unwrap();
     assert!(updated);
     let prompt_text = String::from_utf8(output).unwrap();
-    assert!(!prompt_text.contains("Author:"));
+    assert!(!prompt_text.contains("Authors"));
     assert!(prompt_text.contains("Package name:"));
     user_manifest.save(&pkg_paths.user_manifest_path).unwrap();
     let reloaded = UserPublisherManifest::load_or_default(&pkg_paths.user_manifest_path).unwrap();
     assert_eq!(reloaded.package.name.as_deref(), Some("matrix"));
-    assert_eq!(reloaded.package.author.as_deref(), Some("Kiam"));
+    assert_eq!(reloaded.package.authors, vec!["Kiam".to_string()]);
 
     // 3. Publish succeeds and creates <name>-<version>.zip containing hash.egotop & manifest.toml.
     let outcome = publish_configuration(
@@ -229,7 +229,7 @@ fn t07_t08_t09_deterministic_hashes_and_sensitivity() {
         package: PackageSection {
             name: "matrix".into(),
             version: "1.0.0".into(),
-            author: "Kiam".into(),
+            authors: vec!["Kiam".into()],
             description: "Desc".into(),
             license: "MIT".into(),
         },
@@ -253,9 +253,9 @@ fn t07_t08_t09_deterministic_hashes_and_sensitivity() {
     let h_crlf = compute_package_hash_dir(&dir2).unwrap();
     assert_ne!(h1, h_crlf, "CRLF vs LF must change raw-byte hash");
 
-    // Metadata sensitivity: different author/version in manifest.toml changes hash
+    // Metadata sensitivity: different authors/version in manifest.toml changes hash
     let mut diff_author_m = m.clone();
-    diff_author_m.package.author = "Alice".into();
+    diff_author_m.package.authors = vec!["Alice".into()];
     fs::write(dir2.join("egotop.lua"), "egotop.config({ name = 'x' })\n").unwrap();
     fs::write(
         dir2.join("manifest.toml"),

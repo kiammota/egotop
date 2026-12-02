@@ -33,7 +33,7 @@ fn build_valid_package_zip(
         package: egotop::packages::PackageSection {
             name: name.into(),
             version: version.into(),
-            author: author.into(),
+            authors: vec![author.into()],
             description: "Test package".into(),
             license: "MIT".into(),
         },
@@ -236,7 +236,7 @@ fn manifest_validation_rejects_missing_invalid_oversized_unknown_and_legacy_sect
 
     // Old manifest format ([identity] and [integrity]) MUST be rejected with unknown section name
     let legacy_manifest = format!(
-        "[package]\nname = \"demo\"\nversion = \"1.0.0\"\nauthor = \"a\"\ndescription = \"d\"\nlicense = \"MIT\"\n[egotop]\nmin_version = \"0.1.0\"\n[identity]\nalgorithm = \"sha256\"\nhash = \"{}\"\n[integrity]\nalgorithm = \"sha256\"\n",
+        "[package]\nname = \"demo\"\nversion = \"1.0.0\"\nauthors = [\"a\"]\ndescription = \"d\"\nlicense = \"MIT\"\n[egotop]\nmin_version = \"0.1.0\"\n[identity]\nalgorithm = \"sha256\"\nhash = \"{}\"\n[integrity]\nalgorithm = \"sha256\"\n",
         "0".repeat(64)
     );
     let leg_err = PackageManifest::from_toml_str(&legacy_manifest).unwrap_err();
@@ -245,7 +245,7 @@ fn manifest_validation_rejects_missing_invalid_oversized_unknown_and_legacy_sect
         "expected error pointing to legacy 'identity' section, got: {leg_err}"
     );
 
-    let legacy_integrity = "[package]\nname = \"demo\"\nversion = \"1.0.0\"\nauthor = \"a\"\ndescription = \"d\"\nlicense = \"MIT\"\n[egotop]\nmin_version = \"0.1.0\"\n[integrity]\nalgorithm = \"sha256\"\n";
+    let legacy_integrity = "[package]\nname = \"demo\"\nversion = \"1.0.0\"\nauthors = [\"a\"]\ndescription = \"d\"\nlicense = \"MIT\"\n[egotop]\nmin_version = \"0.1.0\"\n[integrity]\nalgorithm = \"sha256\"\n";
     let int_err = PackageManifest::from_toml_str(legacy_integrity).unwrap_err();
     assert!(
         int_err.contains("integrity"),
@@ -253,7 +253,7 @@ fn manifest_validation_rejects_missing_invalid_oversized_unknown_and_legacy_sect
     );
 
     // Unknown extra field rejected by deny_unknown_fields
-    let unknown_field = "[package]\nname = \"demo\"\nversion = \"1.0.0\"\nauthor = \"a\"\ndescription = \"d\"\nlicense = \"MIT\"\nsneaky_extra = true\n[egotop]\nmin_version = \"0.1.0\"\n";
+    let unknown_field = "[package]\nname = \"demo\"\nversion = \"1.0.0\"\nauthors = [\"a\"]\ndescription = \"d\"\nlicense = \"MIT\"\nsneaky_extra = true\n[egotop]\nmin_version = \"0.1.0\"\n";
     assert!(PackageManifest::from_toml_str(unknown_field).is_err());
 
     // Manifest exceeding max_manifest_bytes
@@ -337,11 +337,11 @@ fn manifest_validation_rejects_missing_invalid_oversized_unknown_and_legacy_sect
 fn golden_vector_hash_file_strictness_invariance_sensitivity_and_pipeline_order() {
     // 1. Fixed golden vector matching docs/security-and-packages.md
     let golden_lua = b"egotop.config({ name = \"golden\" })\n";
-    let golden_manifest = b"[package]\nname = \"golden\"\nversion = \"1.0.0\"\nauthor = \"Egotop\"\ndescription = \"Golden test package\"\nlicense = \"MIT\"\n\n[egotop]\nmin_version = \"0.1.0\"\n\n[dependencies]\nofficial = []\n";
+    let golden_manifest = b"[package]\nname = \"golden\"\nversion = \"1.0.0\"\nauthors = [\"Egotop\"]\ndescription = \"Golden test package\"\nlicense = \"MIT\"\n\n[egotop]\nmin_version = \"0.1.0\"\n\n[dependencies]\nofficial = []\n";
     let mut mem = BTreeMap::new();
     mem.insert("egotop.lua".to_string(), golden_lua.to_vec());
     mem.insert("manifest.toml".to_string(), golden_manifest.to_vec());
-    let expected_golden = "374482e0c9366743f9567a16007464b7c8e4b2c9d0d8522680caaa636ef8e987";
+    let expected_golden = "6e2ce6d6957a33b86f6b603ee71e292254fa97b42432a3104f19d2cb7f9dbb24";
     assert_eq!(compute_package_hash_memory(&mem).unwrap(), expected_golden);
 
     let tmp = fresh_tmp("golden_and_pipeline");

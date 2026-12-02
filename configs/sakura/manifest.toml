@@ -1,7 +1,7 @@
 [package]
 name = "sakura"
 version = "1.0.0"
-author = "Egotop"
+authors = ["Egotop"]
 description = "Animated Japanese Sakura twilight landscape dashboard with startup intro, high-density volumetric ASCII art, Mount Fuji, shimmering lake, responsive real-time telemetry, and interactive paged process table"
 license = "MIT"
 

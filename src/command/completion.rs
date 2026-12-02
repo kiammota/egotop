@@ -221,9 +221,7 @@ impl CompletionEngine {
                 CompletionProviderKind::Animation => {
                     complete_animation(prev_args, current_token, ctx.animations)
                 }
-                CompletionProviderKind::Background => {
-                    complete_background(prev_args, current_token)
-                }
+                CompletionProviderKind::Background => complete_background(prev_args, current_token),
                 CompletionProviderKind::Intro => {
                     if prev_args.is_empty() {
                         complete_from_pairs(
@@ -252,9 +250,7 @@ impl CompletionEngine {
                     complete_container(prev_args, current_token, ctx.containers)
                 }
                 CompletionProviderKind::ConfigProfile => complete_config_profile(current_token),
-                CompletionProviderKind::SetOption => {
-                    complete_set_option(prev_args, current_token)
-                }
+                CompletionProviderKind::SetOption => complete_set_option(prev_args, current_token),
             },
             current_token,
         );
@@ -802,7 +798,7 @@ fn complete_config_profile(current_token: &str) -> Vec<CompletionItem> {
                 label: format!("{}@{}", rec.name, rec.version),
                 description: format!(
                     "by {} ({})",
-                    rec.author,
+                    rec.authors_display(),
                     crate::packages::short_identity(&rec.package_hash)
                 ),
                 expected_arg: None,
@@ -861,17 +857,14 @@ mod tests {
         assert!(border.items.iter().any(|i| i.insert_text == "double"));
         assert!(!border.items.iter().any(|i| i.insert_text == "system"));
         let bg = CompletionEngine::complete(":background set ", 17, &registry, &ctx);
-        assert!(!bg.items.iter().any(|i| {
-            ["crt_power_on", "cursor_expand"].contains(&i.insert_text.as_str())
-        }));
+        assert!(
+            !bg.items
+                .iter()
+                .any(|i| { ["crt_power_on", "cursor_expand"].contains(&i.insert_text.as_str()) })
+        );
         let intro = CompletionEngine::complete(":intro set ", 11, &registry, &ctx);
         assert!(intro.items.iter().any(|i| i.insert_text == "crt_power_on"));
-        assert!(
-            !intro
-                .items
-                .iter()
-                .any(|i| i.insert_text == "starfield")
-        );
+        assert!(!intro.items.iter().any(|i| i.insert_text == "starfield"));
         let removed = CompletionEngine::complete(":canvas ", 8, &registry, &ctx);
         assert!(
             removed.items.is_empty(),
