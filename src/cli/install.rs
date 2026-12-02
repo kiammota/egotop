@@ -429,7 +429,7 @@ pub fn install_command(
                             version_pin: VersionPin::Latest,
                             resolved_commit: None,
                             upstream_package_hash: None,
-                        fork: None,
+                            fork: None,
                         };
                         if force {
                             update_installed_configuration(&paths, archive, true)

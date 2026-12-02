@@ -1538,7 +1538,10 @@ fn sakura_pagoda_landscape_and_upgraded_intro_render_cleanly() {
             "sakura_landscape",
             "packages/sakura/effects/sakura_landscape.lua",
         ),
-        ("sakura_intro", "packages/sakura/animations/sakura_intro.lua"),
+        (
+            "sakura_intro",
+            "packages/sakura/animations/sakura_intro.lua",
+        ),
     ] {
         let src = std::fs::read_to_string(path).unwrap_or_else(|e| panic!("read {path}: {e}"));
         let mut inst = LuaCanvasInstance::from_module_source_named(

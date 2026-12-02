@@ -28,6 +28,7 @@ tests/
 ├── package_management.rs            # Package install, publish, switch & rollback tests
 ├── package_security.rs              # Static auditor, ZIP sandbox, hash.egotop integrity & VM security tests
 ├── remote_packages.rs               # Remote Git/HTTP install, discovery, selector, origin & 3-way update tests
+├── fork_protection.rs               # Local edit protection, forked-<hash> creation, publish block & rollback tests
 └── cli_interface.rs                 # Unix flat CLI, target resolution, TTY/color/EPIPE & doc-lint tests
 ```
 

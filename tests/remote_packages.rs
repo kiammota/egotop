@@ -822,14 +822,19 @@ egotop.config({ name = theme.title .. ':' .. accent })
     assert_eq!(cli_refuse.status.code(), Some(1));
     let refuse_stderr = String::from_utf8_lossy(&cli_refuse.stderr);
     assert!(
-        refuse_stderr.contains("You have locally modified packages that may be overwritten during this update."),
+        refuse_stderr.contains(
+            "You have locally modified packages that may be overwritten during this update."
+        ),
         "stderr: {refuse_stderr}"
     );
     assert!(
         refuse_stderr.contains("~ egotop.lua"),
         "must identify locally modified files, stderr: {refuse_stderr}"
     );
-    assert!(v1_installed_dir.is_dir(), "original dir must remain untouched");
+    assert!(
+        v1_installed_dir.is_dir(),
+        "original dir must remain untouched"
+    );
 
     // 2. Direct library 3-way merge preserves non-conflicting local edits & applies add/modify/rename/remove.
     let direct_merge = update_installed_remote_record(
@@ -846,11 +851,10 @@ egotop.config({ name = theme.title .. ':' .. accent })
         other => panic!("expected Updated, got {other:?}"),
     };
     assert!(upd_changes.added.contains(&"extras.lua".to_string()));
-    assert!(
-        upd_changes
-            .renamed
-            .contains(&("themes/old_name.lua".to_string(), "themes/new_name.lua".to_string()))
-    );
+    assert!(upd_changes.renamed.contains(&(
+        "themes/old_name.lua".to_string(),
+        "themes/new_name.lua".to_string()
+    )));
     assert!(upd_changes.removed.contains(&"obsolete.txt".to_string()));
 
     let (installed_after, active_after) = list_installed_configs(&sb.paths).unwrap();

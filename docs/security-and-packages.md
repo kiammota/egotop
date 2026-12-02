@@ -84,7 +84,7 @@ Given two files in a package root:
 - `inspect_local_modifications()` recomputes `compute_package_hash` directly over the installed directory (excluding `hash.egotop` and dotfiles) and compares it with the `package_hash` baseline (and also checks an installed root `hash.egotop` if present).
 - **Independent of metadata timestamps & mode bits**: Touching `mtime` or file permissions never triggers `EDITED`. Modifying/adding/removing any managed file or altering `hash.egotop` marks `EDITED`. Reverting exact original bytes clears `EDITED`.
 - **Usable without false errors**: Locally `EDITED` configurations remain selectable via `egotop --activate <name>`, `egotop -c <name>`, and `:config <name>` (still subject to manifest, dependency, static audit, and Lua sandbox checks).
-- **Overwrite protection on updates**: Updating a locally `EDITED` package refuses to overwrite user changes unless `-f` (`--force`) is explicitly passed.
+- **Overwrite protection on updates**: Updating a locally `EDITED` package via `egotop -u` never discards edits silently (including under `--non-interactive` or `--quiet`); interactive updates prompt once to fork modified packages (`forked-<package-hash>` with independent `hash.egotop`), replace all (`--force`), or abort cleanly. Local forks are blocked unconditionally inside `publish_configuration()`.
 
 ---
 

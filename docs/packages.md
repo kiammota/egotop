@@ -75,7 +75,7 @@ User publishing defaults live separately in `~/.config/egotop/manifest.toml`. Ru
 | `egotop --show-config` / `--config-path` / `--check-config` | Inspect, locate, or validate the active or `-c` Lua configuration. |
 | `egotop --publish <name>` | Discover dependencies, generate `hash.egotop`, verify integrity, and publish `<name>-<version>.zip` to `~/.config/egotop-publishes/` (uses active or `-c` source). |
 | `egotop -i <target>...` | Atomically install `.zip` path(s), package/repo dir(s), published package name(s), Git/GitHub URLs (`@ref`, `/tree/<ref>/<subpath>`, `/releases/tag/<tag>`, `/releases/latest`), or direct remote `.zip`/hosted URLs; opens a multi-select prompt when a repository contains multiple packages. Accepts `--rev <REF>`, `-f` (`--force`), `--no-activate`, and `--non-interactive`. |
-| `egotop -u [target]...` | Update all (or named) remote/Git installed packages, respecting branch/tag/commit pins, showing upstream diffs (`+ added`, `~ modified`, `-> renamed`, `- removed`), and performing an isolated Git 3-way merge that preserves local `[EDITED]` changes or prompts on conflict. Accepts `--rev <REF>`, `-f`, and `--non-interactive`. |
+| `egotop -u [target]...` | Update all (or named) remote/Git installed packages, respecting branch/tag/commit pins and showing upstream diffs (`+ added`, `~ modified`, `-> renamed`, `- removed`). When locally modified (`[EDITED]`) packages have incoming updates, warns once and prompts interactively to **Fork modified packages** (`forked-<package-hash>`), **Replace all**, or **Abort** (never discarding silently under `--non-interactive` or `--quiet`). Accepts `--rev <REF>`, `-f`, and `--non-interactive`. |
 | `egotop -d [-c <name\|path>]` | Diagnose Egotop installation, registry consistency, manifest, compatibility, integrity (`EDITED`), security audit, and Lua loading. |
 | `egotop -r <name>...` | Safely remove installed configuration(s) (restoring `original` first if active; never touches original config or published ZIPs). |
 
@@ -86,5 +86,16 @@ See [Runtime & CLI Reference](api/runtime.md) for the complete target resolution
 Inside the running TUI:
 
 - `:config` — displays installed configurations and the active profile.
-- `:config <name|name@version|hash>` — cleanly suspends and clears previous animations/callbacks, switches the isolated resource root, reloads `egotop.lua`, rebuilds Containers/Canvases/Nodes, and automatically rolls back to the previous profile if loading fails.
+- `:config <name|name@version|hash|forked-<hash>>` — cleanly suspends and clears previous animations/callbacks, switches the isolated resource root, reloads `egotop.lua`, rebuilds Containers/Canvases/Nodes, and automatically rolls back to the previous profile if loading fails.
 - `:configs off` — tears down the external profile, restores the original user configuration and resource paths, and preserves all installed packages.
+
+## Local Forks & Modification Protection
+
+When `egotop -u` detects incoming updates for any locally modified (`[EDITED]`) package:
+
+1. Egotop displays a single consolidated warning listing affected packages, locally modified files, and incoming upstream changes, with three options:
+   - **Fork modified packages**: transactionally creates an independent snapshot `packages/forked-<package-hash>/` with its own `hash.egotop` integrity baseline and parent origin/revision tracking inside `.egotop-origin.toml`, then cleanly updates the original package.
+   - **Replace all**: explicitly discards local modifications and applies upstream updates cleanly.
+   - **Abort**: cancels the update without changing any files on disk.
+2. **Independence & lifecycle**: Forks (`forked-<package-hash>`) are never auto-updated by `egotop -u`, remain valid if the parent original is updated or removed, and can be activated (`--activate forked-<prefix>` or `:config forked-<prefix>`) or removed (`egotop -r forked-<prefix>`) independently.
+3. **Publishing restriction**: `publish_configuration()` and `egotop --publish` reject local forks directly so forks cannot masquerade as original/official packages. To share custom modifications, create a standalone configuration directory with its own `[package].name` and `authors`.
