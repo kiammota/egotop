@@ -189,3 +189,35 @@ fn scroll_updates_low_fps_lua_component_immediately_without_waiting_for_fps_tick
 
     reset_viewport_scroll();
 }
+
+#[test]
+fn scrolling_past_bottom_clamps_immediately_so_scroll_up_never_sticks() {
+    use egotop::lua::effects::{
+        begin_scroll_bounds_pass, commit_scroll_bounds, report_scroll_max, viewport_scroll,
+    };
+
+    reset_viewport_scroll();
+    begin_scroll_bounds_pass();
+    report_scroll_max(6);
+    commit_scroll_bounds();
+
+    // User rolls mouse wheel down 40 times past the bottom (max = 6)
+    for _ in 0..40 {
+        adjust_viewport_scroll(1);
+    }
+    assert_eq!(
+        viewport_scroll(),
+        6,
+        "scroll must clamp at max_scroll without overshoot"
+    );
+
+    // First single scroll-up tick must move immediately from 6 -> 5!
+    adjust_viewport_scroll(-1);
+    assert_eq!(
+        viewport_scroll(),
+        5,
+        "first scroll-up tick must respond immediately"
+    );
+
+    reset_viewport_scroll();
+}

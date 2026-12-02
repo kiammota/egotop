@@ -221,6 +221,9 @@ function M.render(canvas, ctx)
     local needs_scroll = total_rows > h
     local visible_h = needs_scroll and math.max(1, h - 1) or h
     local max_scroll = math.max(0, total_rows - visible_h)
+    if ctx.set_scroll_max then
+        ctx.set_scroll_max(needs_scroll and max_scroll or 0)
+    end
     local scroll = needs_scroll and math.min(ctx.scroll or 0, max_scroll) or 0
 
     local y_used = 0

@@ -14,21 +14,47 @@ use std::sync::{Arc, Mutex};
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 static VIEWPORT_SCROLL: AtomicUsize = AtomicUsize::new(0);
+static VIEWPORT_MAX_SCROLL: AtomicUsize = AtomicUsize::new(usize::MAX);
+static PENDING_MAX_SCROLL: AtomicUsize = AtomicUsize::new(0);
 
-/// Adjusts the generic dashboard viewport scroll offset by `delta` lines (clamped >= 0).
+/// Adjusts the generic dashboard viewport scroll offset by `delta` lines, clamped strictly
+/// to `0..=VIEWPORT_MAX_SCROLL` so scrolling past the bottom never accumulates overshoot.
 pub fn adjust_viewport_scroll(delta: i32) {
     let cur = VIEWPORT_SCROLL.load(Ordering::Relaxed);
+    let max_scroll = VIEWPORT_MAX_SCROLL.load(Ordering::Relaxed);
+    let clamped_cur = cur.min(max_scroll);
     let next = if delta < 0 {
-        cur.saturating_sub(delta.unsigned_abs() as usize)
+        clamped_cur.saturating_sub(delta.unsigned_abs() as usize)
     } else {
-        cur.saturating_add(delta as usize)
+        clamped_cur.saturating_add(delta as usize).min(max_scroll)
     };
     VIEWPORT_SCROLL.store(next, Ordering::Relaxed);
+}
+
+/// Begins a render pass that collects the maximum scrollable range reported by active panels.
+pub fn begin_scroll_bounds_pass() {
+    PENDING_MAX_SCROLL.store(0, Ordering::Relaxed);
+}
+
+/// Records a panel's maximum scroll offset for the current render pass.
+pub fn report_scroll_max(max_scroll: usize) {
+    PENDING_MAX_SCROLL.fetch_max(max_scroll, Ordering::Relaxed);
+}
+
+/// Commits the collected scroll ceiling and clamps `VIEWPORT_SCROLL` immediately.
+pub fn commit_scroll_bounds() {
+    let max_scroll = PENDING_MAX_SCROLL.load(Ordering::Relaxed);
+    VIEWPORT_MAX_SCROLL.store(max_scroll, Ordering::Relaxed);
+    let cur = VIEWPORT_SCROLL.load(Ordering::Relaxed);
+    if cur > max_scroll {
+        VIEWPORT_SCROLL.store(max_scroll, Ordering::Relaxed);
+    }
 }
 
 /// Resets the generic dashboard viewport scroll offset to 0 (e.g. on terminal resize or Home key).
 pub fn reset_viewport_scroll() {
     VIEWPORT_SCROLL.store(0, Ordering::Relaxed);
+    VIEWPORT_MAX_SCROLL.store(usize::MAX, Ordering::Relaxed);
 }
 
 /// Returns the current generic dashboard viewport scroll offset.
@@ -638,6 +664,11 @@ fn build_script_ctx(
     ctx.set("elapsed", elapsed)?;
     ctx.set("fps", fps)?;
     ctx.set("scroll", viewport_scroll())?;
+    let set_scroll_max_fn = lua.create_function(|_, max_val: usize| {
+        report_scroll_max(max_val);
+        Ok(())
+    })?;
+    ctx.set("set_scroll_max", set_scroll_max_fn)?;
     if let Some(st) = state_tbl {
         ctx.set("state", st)?;
     }

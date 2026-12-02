@@ -119,10 +119,16 @@ impl ComponentAnimationStore {
     /// (such as scroll, key press, or click) without advancing animation clocks or bypassing
     /// per-component FPS throttling for `update()`.
     pub fn refresh_interactive_canvases(&mut self) {
+        crate::lua::effects::begin_scroll_bounds_pass();
+        let mut any_lua = false;
         for state in self.states.values_mut() {
             if let ComponentAnimState::LuaCanvas(lua_state) = state {
                 lua_state.instance.rerender_immediate();
+                any_lua = true;
             }
+        }
+        if any_lua {
+            crate::lua::effects::commit_scroll_bounds();
         }
     }
 
