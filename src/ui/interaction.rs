@@ -11,7 +11,7 @@
 
 use crate::ui::container::{ComponentKind, ContainerConfig};
 use ratatui::layout::Rect;
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::time::{Duration, Instant};
 
 pub const MULTI_CLICK_WINDOW_MS: u64 = 400;
@@ -324,5 +324,201 @@ impl InteractionState {
         } else {
             self.set_focus(active_focusable.first().cloned())
         }
+    }
+}
+
+// ── Per-Container Page Stack (No Overlays) ─────────────────────────────────────
+
+/// Hard upper bound on stacked page frames per container (prevents unbounded cycles).
+pub const MAX_PAGE_DEPTH: usize = 16;
+
+/// Maximum serialized JSON byte size for `params` passed to `ctx.push` / `ctx.replace`.
+/// ASSUMPTION: 8 KiB cap allows rich structured navigation parameters while protecting memory/reload snapshots.
+pub const MAX_PAGE_PARAMS_BYTES: usize = 8 * 1024;
+
+/// Maximum table nesting depth for `params` passed to `ctx.push` / `ctx.replace`.
+/// ASSUMPTION: 8 levels prevents deeply nested payloads while covering practical records.
+pub const MAX_PAGE_PARAMS_DEPTH: usize = 8;
+
+/// A single frame inside a container's Rust-owned page stack.
+/// Note: intentionally named `frame` (never `node`, which refers to `CanvasNode`).
+#[derive(Debug, Clone, PartialEq)]
+pub struct PageFrame {
+    pub id: u64,
+    pub page_name: String,
+    pub params: Option<serde_json::Value>,
+    pub scroll_offset: usize,
+    pub max_scroll: usize,
+}
+
+/// Reload-persistent snapshot of a single stack frame (plain data + scroll offset).
+#[derive(Debug, Clone, PartialEq)]
+pub struct PageStackSnapshotFrame {
+    pub page_name: String,
+    pub params: Option<serde_json::Value>,
+    pub scroll_offset: usize,
+}
+
+/// Rust-owned per-container navigation stack of page frames.
+/// Invariant: `frames.len() >= 1` and `frames.len() <= MAX_PAGE_DEPTH`.
+#[derive(Debug, Clone)]
+pub struct PageStack {
+    next_frame_id: u64,
+    frames: Vec<PageFrame>,
+    valid_pages: BTreeSet<String>,
+    initial_page: String,
+}
+
+impl PageStack {
+    pub fn new(initial_page: String, valid_pages: BTreeSet<String>) -> Self {
+        let root = PageFrame {
+            id: 1,
+            page_name: initial_page.clone(),
+            params: None,
+            scroll_offset: 0,
+            max_scroll: usize::MAX,
+        };
+        Self {
+            next_frame_id: 2,
+            frames: vec![root],
+            valid_pages,
+            initial_page,
+        }
+    }
+
+    /// Reconstructs a page stack after hot-reload from a prior snapshot:
+    /// - Preserves the full stack if all page names remain valid.
+    /// - Truncates to the longest valid prefix if an upper page disappeared.
+    /// - Resets to `initial_page` if the root page disappeared or the snapshot is empty.
+    pub fn reconcile_from_snapshot(
+        initial_page: String,
+        valid_pages: BTreeSet<String>,
+        snapshot: &[PageStackSnapshotFrame],
+    ) -> Self {
+        let mut restored = Vec::new();
+        let mut next_id = 1u64;
+        for snap in snapshot.iter().take(MAX_PAGE_DEPTH) {
+            if !valid_pages.contains(&snap.page_name) {
+                break;
+            }
+            restored.push(PageFrame {
+                id: next_id,
+                page_name: snap.page_name.clone(),
+                params: snap.params.clone(),
+                scroll_offset: snap.scroll_offset,
+                max_scroll: usize::MAX,
+            });
+            next_id += 1;
+        }
+        if restored.is_empty() {
+            return Self::new(initial_page, valid_pages);
+        }
+        Self {
+            next_frame_id: next_id,
+            frames: restored,
+            valid_pages,
+            initial_page,
+        }
+    }
+
+    pub fn depth(&self) -> usize {
+        self.frames.len()
+    }
+
+    pub fn initial_page(&self) -> &str {
+        &self.initial_page
+    }
+
+    pub fn valid_pages(&self) -> &BTreeSet<String> {
+        &self.valid_pages
+    }
+
+    pub fn has_page(&self, name: &str) -> bool {
+        self.valid_pages.contains(name)
+    }
+
+    pub fn frames(&self) -> &[PageFrame] {
+        &self.frames
+    }
+
+    pub fn top(&self) -> &PageFrame {
+        self.frames
+            .last()
+            .expect("PageStack invariant: at least one frame")
+    }
+
+    pub fn top_mut(&mut self) -> &mut PageFrame {
+        self.frames
+            .last_mut()
+            .expect("PageStack invariant: at least one frame")
+    }
+
+    pub fn push(
+        &mut self,
+        page_name: &str,
+        params: Option<serde_json::Value>,
+    ) -> Result<u64, String> {
+        if !self.valid_pages.contains(page_name) {
+            return Err(format!("Unknown page '{page_name}'"));
+        }
+        if self.frames.len() >= MAX_PAGE_DEPTH {
+            return Err(format!(
+                "Page stack depth limit ({MAX_PAGE_DEPTH}) exceeded; push('{page_name}') ignored"
+            ));
+        }
+        let id = self.next_frame_id;
+        self.next_frame_id += 1;
+        self.frames.push(PageFrame {
+            id,
+            page_name: page_name.to_string(),
+            params,
+            scroll_offset: 0,
+            max_scroll: usize::MAX,
+        });
+        Ok(id)
+    }
+
+    /// Pops the top frame if depth > 1; returns `None` at depth 1 (root cannot be popped).
+    pub fn pop(&mut self) -> Option<PageFrame> {
+        if self.frames.len() <= 1 {
+            return None;
+        }
+        self.frames.pop()
+    }
+
+    /// Replaces the top frame in place (preserving depth, allocating a fresh frame id and zero scroll).
+    pub fn replace(
+        &mut self,
+        page_name: &str,
+        params: Option<serde_json::Value>,
+    ) -> Result<(u64, u64), String> {
+        if !self.valid_pages.contains(page_name) {
+            return Err(format!("Unknown page '{page_name}'"));
+        }
+        let id = self.next_frame_id;
+        self.next_frame_id += 1;
+        let old = self
+            .frames
+            .pop()
+            .expect("PageStack invariant: at least one frame");
+        self.frames.push(PageFrame {
+            id,
+            page_name: page_name.to_string(),
+            params,
+            scroll_offset: 0,
+            max_scroll: usize::MAX,
+        });
+        Ok((old.id, id))
+    }
+
+    pub fn snapshot(&self) -> Vec<PageStackSnapshotFrame> {
+        self.frames
+            .iter()
+            .map(|f| PageStackSnapshotFrame {
+                page_name: f.page_name.clone(),
+                params: f.params.clone(),
+                scroll_offset: f.scroll_offset,
+            })
+            .collect()
     }
 }

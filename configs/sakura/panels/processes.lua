@@ -1,15 +1,18 @@
--- Interactive Live Process Table for Sakura Dashboard.
+-- Interactive Live Process Table for Sakura Dashboard (with Per-Container Page Stack).
 -- Consumes ONLY Egotop's public Lua APIs (`egotop.processes`, `egotop.line_editor`,
--- `canvas:region`, `canvas:text_region`, `ctx.set_capture`, `ctx.open`, `ctx.set_scroll`).
+-- `canvas:region`, `canvas:text_region`, `ctx.set_capture`, `ctx.set_scroll`,
+-- `ctx.push`, `ctx.pop`, `ctx.params`, `ctx.page_state`).
 -- Features:
 --   - `/` live search (name, PID, user) via `egotop.line_editor` + `capture = "text"`.
 --   - PID-based row selection (never by index); cleared explicitly if PID exits/filtered.
 --   - Click column headers (or press `s`/`S`) to sort asc/desc with ▲/▼ indicators.
---   - Click selected row or press Enter to open read-only `process_details` overlay.
+--   - Click selected row (or double-click / Enter) to push `details` page onto the container stack.
+--   - Inside `details`, click PPID (or press Enter / `p`) to push the parent process's `details`.
 
 local details_page = require("panels.process_details")
 
 local M = {}
+local list_page = {}
 
 local SORT_CYCLE = { "cpu", "memory", "pid", "name", "status" }
 
@@ -122,10 +125,7 @@ function M.init(ctx)
     ctx.state = ctx.state or {}
     ctx.state.sort_field = ctx.state.sort_field or "cpu"
     ctx.state.sort_order = ctx.state.sort_order or "desc"
-    ctx.state.view = ctx.state.view or "list"
-    ctx.state.page_scroll = ctx.state.page_scroll or { list = 0, details = 0 }
     ctx.state.selected_pid = nil
-    ctx.state.details_pid = nil
     ctx.state.visible_rows = 10
     if egotop and egotop.line_editor then
         ctx.state.editor = egotop.line_editor({
@@ -153,45 +153,12 @@ function M.init(ctx)
     end
 end
 
-
-local function enter_details_page(st, ctx, pid)
-    st.page_scroll = st.page_scroll or { list = 0, details = 0 }
-    st.page_scroll.list = ctx.scroll or 0
-    st.selected_pid = pid
-    st.details_pid = pid
-    st.view = "details"
-    ctx.set_capture("none")
-    ctx.set_scroll(0)
-    ctx.request_redraw()
-end
-
-local function return_to_list_page(st, ctx)
-    st.page_scroll = st.page_scroll or { list = 0, details = 0 }
-    st.page_scroll.details = ctx.scroll or 0
-    st.view = "list"
-    ctx.set_capture("none")
-    ctx.set_scroll(st.page_scroll.list or 0)
-    ctx.request_redraw()
-end
-
-function M.on_event(ev, ctx)
+function list_page.on_event(ev, ctx)
     ctx.state = ctx.state or {}
     if not ctx.state.proc_view and egotop and egotop.processes then
         M.init(ctx)
     end
     local st = ctx.state
-
-    -- 0. Details page active inside this same container (focus never changes)
-    if st.view == "details" then
-        if ev.type == "key" and (ev.key == "esc" or ev.key == "backspace") then
-            return_to_list_page(st, ctx)
-            return true
-        elseif ev.type == "mouse" and ev.kind == "down" and ev.button == "left" and ev.region == "details_back" then
-            return_to_list_page(st, ctx)
-            return true
-        end
-        return false
-    end
 
     -- 1. Active text capture mode (search input)
     if ctx.capture == "text" then
@@ -208,7 +175,6 @@ function M.on_event(ev, ctx)
             return true
         elseif st.editor and (ev.type == "text" or ev.type == "paste" or ev.type == "key") then
             if st.editor:handle(ev) then
-                -- Reset scroll to top on filter change and validate selection
                 ctx.set_scroll(0)
                 local entries = get_filtered_entries(st)
                 if not find_pid_index(entries, st.selected_pid) then
@@ -220,7 +186,7 @@ function M.on_event(ev, ctx)
         end
     end
 
-    -- 2. Mouse interactions (header sort, search bar click, row select / open details)
+    -- 2. Mouse interactions (header sort, search bar click, row select / push details)
     if ev.type == "mouse" and ev.kind == "down" and ev.button == "left" then
         if ev.region == "search_bar" then
             ctx.set_capture("text")
@@ -251,7 +217,7 @@ function M.on_event(ev, ctx)
             if pid then
                 if st.selected_pid == pid or (ev.clicks and ev.clicks >= 2) then
                     st.selected_pid = pid
-                    enter_details_page(st, ctx, pid)
+                    ctx.push("details", { pid = pid })
                 else
                     st.selected_pid = pid
                 end
@@ -310,7 +276,7 @@ function M.on_event(ev, ctx)
         elseif ev.key == "end" then
             target_idx = total
         elseif ev.key == "enter" and st.selected_pid then
-            enter_details_page(st, ctx, st.selected_pid)
+            ctx.push("details", { pid = st.selected_pid })
             return true
         end
 
@@ -330,7 +296,7 @@ function M.on_event(ev, ctx)
     return false
 end
 
-function M.render(canvas, ctx)
+function list_page.render(canvas, ctx)
     local w = canvas.width
     local h = canvas.height
     if w < 24 or h < 4 then
@@ -342,10 +308,6 @@ function M.render(canvas, ctx)
         M.init(ctx)
     end
     local st = ctx.state
-    if st.view == "details" then
-        details_page.render(canvas, ctx, st.details_pid or st.selected_pid)
-        return
-    end
     if not st.proc_view then
         canvas:text(0, 0, "Process monitor unavailable", "#A989AA")
         return
@@ -355,7 +317,7 @@ function M.render(canvas, ctx)
     local meta = st.proc_view:meta()
     local total = #entries
 
-    -- Clear selection explicitly if PID exited or was filtered out
+    -- Explicitly clear selection if the previously selected PID vanished while deeper pages were open
     if st.selected_pid and not find_pid_index(entries, st.selected_pid) then
         st.selected_pid = nil
     end
@@ -421,7 +383,9 @@ function M.render(canvas, ctx)
     end
 
     if total == 0 then
-        if ctx.set_scroll_max then ctx.set_scroll_max(0) end
+        if ctx.set_scroll_max then
+            ctx.set_scroll_max(0)
+        end
         st.visible_rows = body_avail
         local empty_msg = (query ~= "") and "No processes match filter" or "Collecting processes..."
         canvas:text(0, body_top, trunc(empty_msg, w), muted)
@@ -474,5 +438,14 @@ function M.render(canvas, ctx)
         canvas:text(0, h - 1, trunc(footer, w), "#A989AA")
     end
 end
+
+M.initial_page = "list"
+M.pages = {
+    list = list_page,
+    details = details_page,
+}
+-- Direct aliases for callers that invoke M.render / M.on_event outside a paged host
+M.render = list_page.render
+M.on_event = list_page.on_event
 
 return M

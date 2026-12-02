@@ -14,7 +14,7 @@ hash = "eb3a7ba93130732ee58ddbe0c0dc7ccb61623377356b156c87360bb77dfc3517"
 
 [integrity]
 algorithm = "sha256"
-hash = "26a5bf19c6b272e7f884dd99b27fc8005d49a9d2e5c78c8cbb5a339d73bc385e"
+hash = "8d6cb1c6bf45e0fb547a7b3685cb455f3c4304d40c11c85067fd4f914f1b31cd"
 
 [integrity.files]
 "animations/sakura_intro.lua" = "e91fe2dc077f5e7e116ac39c3876c7391b3775104baba315d4567c11c43d3e8c"
@@ -22,8 +22,8 @@ hash = "26a5bf19c6b272e7f884dd99b27fc8005d49a9d2e5c78c8cbb5a339d73bc385e"
 "egotop.lua" = "97a00184252506a97f656873f672444cf1e217d54e30a09cf8569e6b93b04cd9"
 "panels/arch_identity.lua" = "cd69f05913117d2ea2bbe8c397ecc7fc612c0b87d39c8556944545facc89e9f8"
 "panels/live_telemetry.lua" = "fe9177b7f0163a9f0c393df0970c4f5a38e00b6ca047673e12298ae69883f453"
-"panels/process_details.lua" = "19872432ec63068c57c64ad15f12012dfdd61978da229f55f635e2e847f3f8d0"
-"panels/processes.lua" = "29b25ef225334aaf497b96f69a6d1ef1f13e643a17152ec96051d6e4f49d9a14"
+"panels/process_details.lua" = "fa42a0f93f98906c98c86f8f7c509c8a4944e2144c24eda42ba5d04489f2f37c"
+"panels/processes.lua" = "8aa563caf998003386bc12295544621d36c56d23a7f5a3192c0b031e57c04cdb"
 "panels/system_info.lua" = "da3df7867a7970137c3169e7adecedaa7432dbed0ec8b45780442c8bd2c2cb17"
 "themes/sakura.lua" = "09be9dd6f71a784a25df40ff026fc92739edab1eea4c56e35592314e04ddef2c"
 

@@ -187,20 +187,39 @@ local ed = egotop.line_editor({
 
 ---
 
-## 11. Pages Inside a Container (No Overlays)
+## 11. Per-Container Page Stack (No Lua Overlays)
 
-Egotop **does not have overlays or pop-ups**: containers never overlap. Multi-view interactions inside a panel are implemented as **stateful pages inside the same container**:
+Egotop **never** supports Lua-declared overlays, modals, or pop-ups — containers never overlap.
+*(Explicit exception: native Rust engine modals — the `:` command bar, customizer, help screen, and status toasts — remain part of the engine and are exempt from the Lua "no pop-ups" rule.)*
 
-- Each container owns **exactly one Canvas**, shared by all pages (`ctx.state.view = "list" | "details"`).
-- Switching pages **never changes focus**.
-- **No new engine API in v1**: `M.render(canvas, ctx)` and `M.on_event(ev, ctx)` dispatch based on `ctx.state.view`; each page can live in its own Lua module loaded via `require(...)`.
-- **Per-page scroll**: Panels save/restore scroll offsets per page using `ctx.scroll` and `ctx.set_scroll(n)` (e.g., `ctx.state.page_scroll.list = ctx.scroll` before entering `"details"`, then restoring it on return).
-- **Preserved state**: Returning to the list page preserves selection (`selected_pid`) and filter (`line_editor:value()`).
-- **Capture reset**: Switching pages resets `ctx.set_capture("none")`.
-- **`Esc` precedence**: (1) active `line_editor` / `capture == "text"`, (2) return from sub-page (`"details" -> "list"`), (3) container/app default.
-- **Regions & animations**: `canvas:region` clears automatically on every render pass, so regions from the previous page never leak. If a future panel uses per-page `AnimationNode`s, animation state keys are scoped by container + page.
+Multi-view panels are built with a **Rust-owned Page Stack per container** sharing the container's single `Canvas`. Each entry on the stack is called a **`frame`** (never `node`, which refers to `CanvasNode`). Configs without `M.pages` behave identically to single-page containers.
 
----
+### Declaration & Load-Time Validation
+- A container script declares pages via `M.pages = { [name] = page_module_or_render_fn, ... }` and optional `M.initial_page = "name"`.
+- Every entry in `M.pages` is validated when the script loads: keys must be non-empty strings, values must be a `render(canvas, ctx)` function or a table with `render(canvas, ctx)` and optional `on_event(ev, ctx)`. Invalid declarations emit a diagnostic error without crashing.
+- **ASSUMPTION**: If `M.initial_page` is omitted when `M.pages` is present, the engine selects `"main"` if declared, else `"list"` if declared, else the first page name in lexicographical order.
+
+### Rust Frame Model & Lua API
+Each `PageFrame` in Rust stores: monotonic `id: u64`, `page_name: String`, `params: Option<serde_json::Value>`, `scroll_offset: usize`, and `max_scroll: usize`, paired with a per-frame Lua `page_state` table stored in the VM registry.
+
+Exposed `ctx` members (strictly scoped):
+- `ctx.push(name, params?) -> boolean`: pushes a fresh frame (scroll `0`). Cycles (`A -> B -> A`) are allowed and allocate independent frames. Maximum stack depth is **16**; exceeding 16 emits a diagnostic error and ignores the push.
+- `ctx.pop() -> boolean`: pops the top frame and restores the previous frame's saved scroll and `page_state`; returns `false` at depth `1` (root cannot be popped).
+- `ctx.replace(name, params?) -> boolean`: replaces the top frame in place (sibling navigation without growing history).
+- `ctx.page`: active page name string (`nil` on non-paged containers).
+- `ctx.params`: plain-data parameters for the top frame (`nil` if omitted).
+- `ctx.depth`: current stack depth (`>= 1`).
+- `ctx.page_state`: Lua table private to the top frame, preserved while deeper frames are pushed on top.
+- `ctx.state`: container-wide shared Lua table (unchanged).
+
+### Validation, Reentrancy & Scroll Isolation
+- **Plain-data `params`**: only `nil`, booleans, finite numbers, UTF-8 strings, and non-cyclic tables thereof are accepted (**ASSUMPTION**: capped at 8 KiB serialized JSON and 8 nesting levels). Functions, userdata, threads, NaN/Inf, or cyclic tables emit a diagnostic and abort navigation.
+- **Single navigation per invocation**: at most one `push`/`pop`/`replace` is accepted per `on_event` call, applied **after** the handler returns (preventing reentrancy). A second navigation call in the same invocation emits a diagnostic error and is ignored (first wins).
+- **Unknown page name**: emits a diagnostic error without crashing; navigation does not occur.
+- **Per-`(container, frame)` scroll**: `ScrollRegistry` is keyed by `(container_id, frame_id)`. `ctx.scroll`, `ctx.set_scroll`, `ctx.set_scroll_max`, and mouse wheel always target the top frame. A pushed page calling `ctx.set_scroll_max(0)` **never** clamps frames below it (e.g., list at scroll `120` -> push page with max `0` -> pop -> list returns to `120`, re-clamped on next render only if content shrank).
+- **Focus, capture & region invalidation**: switching pages **never changes focus**, always resets `capture` to `"none"`, and **immediately clears clickable regions** so subsequent mouse events in the same input drain pass receive `region = nil` until the next render.
+- **Esc precedence**: (1) text capture via handler/`line_editor`; (2) if handler did not consume and `ctx.depth > 1`, the engine performs `pop`; (3) default behavior.
+- **Lower frames & non-interruption**: frames below the top are not rendered, while their `page_state`, `params`, and scroll offsets remain intact; background animations and metrics/process collection continue uninterrupted.
 
 ## 12. Handler Context & Action Allowlist
 
@@ -232,7 +251,7 @@ Losing focus (`blur`) ONLY changes where input is routed and removes the focus b
 | Callback | Instruction Budget (Primary) | Wall-Clock Safety Net |
 | :--- | :---: | :---: |
 | `on_event` / editor callbacks | **100,000** instructions | **100 ms** |
-| `render` / `update` | **500,000** instructions (**ASSUMPTION:** generous ceiling calibrated so `sakura_landscape.lua` & `delorean.lua` never trip) | **100 ms** |
+| `render` / `update` | **5,000,000** instructions (**ASSUMPTION:** generous ceiling calibrated so `sakura_landscape.lua` & `delorean.lua` never trip) | **100 ms** |
 | `egotop.processes` Lua `filter` | **200,000** instructions per `:get()` | **100 ms** |
 
 - **Circuit-breaker**: After **5 consecutive errors** (runtime error, instruction exhaustion, or timeout) in a container's `on_event`, Rust disables that container's `on_event`, forces **`capture = "none"`**, records a `DiagnosticSeverity::Error` in `runtime/diagnostics`, and displays a toast. `Ctrl+C` (quit) remain guaranteed functional. A successful reload resets the counter.
@@ -241,12 +260,15 @@ Losing focus (`blur`) ONLY changes where input is routed and removes the focus b
 
 ## 16. Hot-Reload & State Preservation Semantics
 
-- **`ctx.state`**: Because a reload recreates the container's isolated Lua VM, `ctx.state` is **reinitialized fresh** via `M.init(ctx)` on successful reload.
-- **`ctx` lifetime**: The `ctx` table passed to `M.init(ctx)` is **ephemeral** (valid only for the duration of that call) and MUST NOT be stored and invoked inside later callbacks; every `M.on_event(ev, ctx)` and `M.render(canvas, ctx)` receives a fresh `ctx`.
-- **`egotop.line_editor({ id = "..." })`**: Rust stores persisted `(value, cursor)` in an `EditorStateStore` keyed by `(container_name, editor_id)`. On reload, a new `line_editor` with the same `id` automatically restores its prior value & cursor if the container still exists.
-- **Focus, scroll**: Focused container ID and per-Canvas scroll offsets survive a successful reload if those container IDs still exist; if removed, focus falls back to the first focusable active container (or `None`). Failed reloads preserve the entire last-known-good state untouched.
-
----
+- **Successful reload**:
+  - **Page stack**: each container's stack of `(page_name, params, scroll_offset)` is snapshotted before VM teardown and reconciled on reload:
+    - If all page names still exist in `M.pages`, the full stack (names, `params`, and per-frame scroll offsets) is preserved.
+    - If any upper page name disappeared, the stack is truncated to the **longest valid prefix**.
+    - If the root page disappeared, the stack resets to the container's `initial_page`.
+  - **`ctx.page_state` and `ctx.state`**: because they are Lua tables and the Lua VM is rebuilt on reload, they are freshly recreated and `M.init` runs again.
+  - **`egotop.line_editor({ id = ... })`**: continues preserving value and cursor across reloads by `id`.
+  - **Focus**: preserved if the focused container still exists and is focusable; `capture` resets to `"none"`.
+- **Failed reload**: the last good runtime state (including page stacks, `page_state`, `ctx.state`, and scroll offsets) is preserved completely untouched.
 
 ## 17. Terminal Capability Reporting (`egotop doctor` & `:check`)
 
@@ -311,10 +333,7 @@ return M
 
 ## 20. Deferred Items & Explicit Non-Goals
 
-- **Deferred to future releases**:
-  - `hover = true` and `hover_fg` / `hover_bg` visual feedback on `canvas:region`.
-    - `ctx.run_command` for `:config`, `:configs off`, `:reload` (potential future manifest-declared capability).
-- **Explicit non-goals**:
-  - Process execution, `kill`/signals, filesystem I/O, or network access from Lua handlers.
-  - **Overlays and pop-ups**: containers never overlap; multi-view UIs use stateful pages inside a single container.
-- Nested containers or mouse drag-resizing of Mosaic splits.
+- **Lua overlays, modals, or pop-ups**: permanently out of scope (containers never overlap; only native Rust engine modals such as `:`, customizer, help, and toasts exist).
+- **Free navigation graphs, forward history, or parallel pages inside the same container**: out of scope for the per-container page stack.
+- **Process signals / destructive actions** (`kill`, `renice`): out of scope.
+- **Additional `ctx.run_command` verbs** beyond `:colorscheme` and `:layout`: deferred.

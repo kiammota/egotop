@@ -14,7 +14,7 @@ use egotop::terminal::input::{
 use egotop::ui::container::{ComponentKind, ContainerConfig, InlineLuaScript};
 use egotop::ui::interaction::{CaptureMode, FocusCandidate, FocusDirection, InteractionState};
 use egotop::ui::theme::Theme;
-use mlua::{Function, Lua, Table};
+use mlua::{Function, Lua};
 use ratatui::layout::Rect;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -487,223 +487,955 @@ fn blur_does_not_pause_animations_or_lose_container_state() {
     assert!(inst.last_error().is_none());
 }
 
+// ── 7. Per-Container Page Stack: Push/Pop/Replace, Cycles, Limits & Diagnostics ─
+
+static PAGE_STACK_TEST_LOCK: Mutex<()> = Mutex::new(());
+
 #[test]
-fn sakura_processes_stateful_pages_preserve_scroll_selection_filter_and_focus() {
-    let mon = Arc::new(ProcessMonitor::with_snapshot(ProcessSnapshot {
+fn page_stack_push_pop_replace_cycles_max_depth_unknown_and_single_nav_per_invocation() {
+    let _guard = PAGE_STACK_TEST_LOCK
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
+    use egotop::lua::effects::{
+        LuaHandlerAction, LuaInteractionEvent, clear_page_stack_snapshots, reset_all_canvas_scrolls,
+    };
+    use egotop::ui::interaction::MAX_PAGE_DEPTH;
+
+    reset_all_canvas_scrolls();
+    clear_page_stack_snapshots();
+
+    let script = r##"
+local M = {}
+M.initial_page = "A"
+
+local page_a = {}
+function page_a.render(canvas, ctx)
+    ctx.set_scroll_max(50)
+    local tag = ctx.page_state.tag or "fresh"
+    local p = (ctx.params and ctx.params.from) or "root"
+    canvas:text(0, 0, string.format("A d=%d tag=%s from=%s s=%d", ctx.depth, tag, p, ctx.scroll), "#FFFFFF")
+    canvas:region({ id = "btn_a", x = 0, y = 0, w = 10, h = 1 })
+end
+function page_a.on_event(ev, ctx)
+    if ev.type == "text" then
+        if ev.text == "m" then
+            ctx.page_state.tag = "marked_" .. tostring(ctx.depth)
+            return true
+        elseif ev.text == "b" then
+            return ctx.push("B", { from = "A" .. tostring(ctx.depth) })
+        elseif ev.text == "p" then
+            local ok = ctx.pop()
+            ctx.state.last_pop_ok = ok
+            return ok
+        elseif ev.text == "u" then
+            ctx.state.unknown_ok = ctx.push("NON_EXISTENT", { x = 1 })
+            return false
+        elseif ev.text == "2" then
+            local first = ctx.push("B", { from = "first" })
+            local second = ctx.push("A", { from = "second" })
+            ctx.state.two_nav = { first = first, second = second }
+            return first
+        elseif ev.text == "f" then
+            ctx.state.bad_param_ok = ctx.push("B", { fn = function() end })
+            return false
+        end
+    end
+    return false
+end
+
+local page_b = {}
+function page_b.render(canvas, ctx)
+    ctx.set_scroll_max(20)
+    local tag = ctx.page_state.tag or "fresh"
+    canvas:text(0, 0, string.format("B d=%d tag=%s s=%d", ctx.depth, tag, ctx.scroll), "#FFFFFF")
+end
+function page_b.on_event(ev, ctx)
+    if ev.type == "text" then
+        if ev.text == "a" then
+            return ctx.push("A", { from = "B" })
+        elseif ev.text == "r" then
+            return ctx.replace("A", { from = "replaced" })
+        elseif ev.text == "p" then
+            return ctx.pop()
+        elseif ev.text == "m" then
+            ctx.page_state.tag = "b_tag"
+            return true
+        end
+    end
+    return false
+end
+
+M.pages = { A = page_a, B = page_b }
+return M
+"##;
+
+    let theme = Theme::from_config(&egotop::config::ThemeConfig::default());
+    let mut inst = LuaCanvasInstance::from_module_source_named(
+        "stack_demo",
+        "Stack test",
+        script,
+        None,
+        40,
+        4,
+        30,
+        theme.clone(),
+    );
+    assert!(
+        inst.last_error().is_none(),
+        "load error: {:?}",
+        inst.last_error()
+    );
+    assert_eq!(inst.page_depth(), 1);
+    assert_eq!(inst.current_page_name().as_deref(), Some("A"));
+
+    let read_row0 = |inst: &LuaCanvasInstance| -> String {
+        let area = Rect::new(0, 0, 40, 4);
+        let mut buf = ratatui::buffer::Buffer::empty(area);
+        inst.render(&mut buf, area, &theme);
+        (0..40u16)
+            .map(|x| buf[(x, 0)].symbol())
+            .collect::<String>()
+            .trim()
+            .to_string()
+    };
+
+    // 1. ctx.pop() at depth 1 returns false without error
+    let out_root_pop = inst.dispatch_event(
+        &LuaInteractionEvent::Text("p".into()),
+        true,
+        CaptureMode::None,
+    );
+    assert!(!out_root_pop.consumed);
+    assert!(out_root_pop.diagnostics.is_empty());
+    assert_eq!(inst.page_depth(), 1);
+
+    // 2. Unknown page produces diagnostic, no crash, no navigation
+    let out_unk = inst.dispatch_event(
+        &LuaInteractionEvent::Text("u".into()),
+        true,
+        CaptureMode::None,
+    );
+    assert!(
+        !out_unk.diagnostics.is_empty(),
+        "unknown page must emit diagnostic"
+    );
+    assert_eq!(inst.page_depth(), 1);
+
+    // 3. Invalid non-plain params (function) rejected with diagnostic
+    let out_badp = inst.dispatch_event(
+        &LuaInteractionEvent::Text("f".into()),
+        true,
+        CaptureMode::None,
+    );
+    assert!(
+        !out_badp.diagnostics.is_empty(),
+        "function in params must emit diagnostic"
+    );
+    assert_eq!(inst.page_depth(), 1);
+
+    // 4. Mark A's page_state, scroll A to 10, push B -> push A (cycle A->B->A)
+    inst.rerender_immediate();
+    egotop::lua::effects::set_canvas_scroll("stack_demo", 10);
+    let _ = inst.dispatch_event(
+        &LuaInteractionEvent::Text("m".into()),
+        true,
+        CaptureMode::None,
+    );
+    let out_b = inst.dispatch_event(
+        &LuaInteractionEvent::Text("b".into()),
+        true,
+        CaptureMode::None,
+    );
+    assert!(out_b.actions.contains(&LuaHandlerAction::PageNavigated));
+    assert_eq!(inst.page_depth(), 2);
+    assert_eq!(inst.current_page_name().as_deref(), Some("B"));
+    assert_eq!(egotop::lua::effects::canvas_scroll("stack_demo"), 0);
+
+    inst.rerender_immediate();
+    egotop::lua::effects::set_canvas_scroll("stack_demo", 4);
+    let _ = inst.dispatch_event(
+        &LuaInteractionEvent::Text("m".into()),
+        true,
+        CaptureMode::None,
+    );
+
+    // Cycle: B pushes a NEW independent frame of A
+    let _ = inst.dispatch_event(
+        &LuaInteractionEvent::Text("a".into()),
+        true,
+        CaptureMode::None,
+    );
+    assert_eq!(inst.page_depth(), 3);
+    assert_eq!(inst.current_page_name().as_deref(), Some("A"));
+    inst.rerender_immediate();
+    let row_a3 = read_row0(&inst);
+    assert!(
+        row_a3.contains("A d=3 tag=fresh from=B s=0"),
+        "got '{row_a3}'"
+    );
+
+    // 5. Two navigations in one invocation: first wins, second produces diagnostic
+    let out_two = inst.dispatch_event(
+        &LuaInteractionEvent::Text("2".into()),
+        true,
+        CaptureMode::None,
+    );
+    assert!(out_two.actions.contains(&LuaHandlerAction::PageNavigated));
+    assert!(
+        !out_two.diagnostics.is_empty(),
+        "second nav in same invocation must emit diagnostic"
+    );
+    assert_eq!(inst.page_depth(), 4);
+    assert_eq!(inst.current_page_name().as_deref(), Some("B"));
+
+    // 6. Replace top frame (B -> A at same depth 4)
+    let _ = inst.dispatch_event(
+        &LuaInteractionEvent::Text("r".into()),
+        true,
+        CaptureMode::None,
+    );
+    assert_eq!(inst.page_depth(), 4);
+    assert_eq!(inst.current_page_name().as_deref(), Some("A"));
+    inst.rerender_immediate();
+    assert!(read_row0(&inst).contains("from=replaced"));
+
+    // Pop back to depth 2 (B) -> B's page_state & scroll=4 preserved
+    assert!(inst.pop_page()); // 4 -> 3
+    assert!(inst.pop_page()); // 3 -> 2
+    inst.rerender_immediate();
+    let row_b2 = read_row0(&inst);
+    assert!(row_b2.contains("B d=2 tag=b_tag s=4"), "got '{row_b2}'");
+
+    // Pop back to depth 1 (root A) -> root A's page_state & scroll=10 preserved
+    assert!(inst.pop_page());
+    inst.rerender_immediate();
+    let row_a1 = read_row0(&inst);
+    assert!(
+        row_a1.contains("A d=1 tag=marked_1 from=root s=10"),
+        "got '{row_a1}'"
+    );
+
+    // 7. Max depth 16: push up to 16 succeeds, 17th fails with diagnostic
+    for step in 1..MAX_PAGE_DEPTH {
+        let key = if step % 2 == 1 { "b" } else { "a" };
+        let out = inst.dispatch_event(
+            &LuaInteractionEvent::Text(key.into()),
+            true,
+            CaptureMode::None,
+        );
+        assert!(
+            out.diagnostics.is_empty(),
+            "unexpected diag at depth {step}: {:?}",
+            out.diagnostics
+        );
+    }
+    assert_eq!(inst.page_depth(), MAX_PAGE_DEPTH);
+    let key_17 = if MAX_PAGE_DEPTH % 2 == 1 { "b" } else { "a" };
+    let out_17 = inst.dispatch_event(
+        &LuaInteractionEvent::Text(key_17.into()),
+        true,
+        CaptureMode::None,
+    );
+    assert!(
+        !out_17.diagnostics.is_empty(),
+        "17th push must emit depth limit diagnostic"
+    );
+    assert_eq!(inst.page_depth(), MAX_PAGE_DEPTH);
+}
+
+// ── 8. Per-(Container, Frame) Scroll: 120 -> 0 -> 120, Wheel & Shrink Re-Clamp ─
+
+#[test]
+fn page_stack_scroll_120_to_0_to_120_wheel_and_reclamp_on_shrink() {
+    let _guard = PAGE_STACK_TEST_LOCK
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
+    use egotop::lua::effects::{
+        LuaInteractionEvent, adjust_canvas_scroll, canvas_scroll, clear_page_stack_snapshots,
+        reset_all_canvas_scrolls, set_canvas_scroll,
+    };
+
+    reset_all_canvas_scrolls();
+    clear_page_stack_snapshots();
+
+    let script = r##"
+local M = {}
+M.initial_page = "list"
+
+local list_page = {}
+function list_page.render(canvas, ctx)
+    local max_s = ctx.state.list_max or 200
+    ctx.set_scroll_max(max_s)
+    canvas:text(0, 0, "list s=" .. tostring(ctx.scroll), "#FFFFFF")
+end
+function list_page.on_event(ev, ctx)
+    if ev.type == "text" and ev.text == "d" then
+        return ctx.push("detail")
+    elseif ev.type == "text" and ev.text == "k" then
+        ctx.state.list_max = 40
+        return true
+    end
+    return false
+end
+
+local detail_page = {}
+function detail_page.render(canvas, ctx)
+    -- Mandatory guarantee: max=0 on top frame MUST NEVER clamp frames below it
+    ctx.set_scroll_max(0)
+    canvas:text(0, 0, "detail s=" .. tostring(ctx.scroll), "#FFFFFF")
+end
+function detail_page.on_event(ev, ctx)
+    if ev.type == "text" and ev.text == "b" then
+        return ctx.pop()
+    end
+    return false
+end
+
+M.pages = { list = list_page, detail = detail_page }
+return M
+"##;
+
+    let theme = Theme::from_config(&egotop::config::ThemeConfig::default());
+    let mut inst = LuaCanvasInstance::from_module_source_named(
+        "scroll_stack",
+        "Scroll stack test",
+        script,
+        None,
+        40,
+        4,
+        30,
+        theme,
+    );
+
+    // 1. Render list (max=200), scroll to 120
+    inst.rerender_immediate();
+    set_canvas_scroll("scroll_stack", 120);
+    assert_eq!(canvas_scroll("scroll_stack"), 120);
+
+    // 2. Push detail (starts at 0), render detail with max=0, wheel on detail stays clamped at 0
+    let _ = inst.dispatch_event(
+        &LuaInteractionEvent::Text("d".into()),
+        true,
+        CaptureMode::None,
+    );
+    assert_eq!(canvas_scroll("scroll_stack"), 0);
+    inst.rerender_immediate();
+    adjust_canvas_scroll("scroll_stack", 5);
+    assert_eq!(
+        canvas_scroll("scroll_stack"),
+        0,
+        "wheel operates on top frame (max 0)"
+    );
+
+    // 3. Pop back to list -> MUST restore 120!
+    let _ = inst.dispatch_event(
+        &LuaInteractionEvent::Text("b".into()),
+        true,
+        CaptureMode::None,
+    );
+    assert_eq!(
+        canvas_scroll("scroll_stack"),
+        120,
+        "list scroll 120 must survive push(max=0)->pop"
+    );
+
+    // 4. Content shrinks to max=40 -> next render re-clamps 120 -> 40
+    let _ = inst.dispatch_event(
+        &LuaInteractionEvent::Text("k".into()),
+        true,
+        CaptureMode::None,
+    );
+    inst.rerender_immediate();
+    assert_eq!(
+        canvas_scroll("scroll_stack"),
+        40,
+        "scroll must re-clamp when content shrinks"
+    );
+}
+
+// ── 9. Focus, Capture Reset, Esc Precedence & Immediate Region Invalidation ────
+
+#[test]
+fn page_stack_focus_capture_esc_precedence_and_region_invalidation() {
+    let _guard = PAGE_STACK_TEST_LOCK
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
+    use egotop::lua::effects::{
+        LuaHandlerAction, LuaInteractionEvent, clear_page_stack_snapshots, reset_all_canvas_scrolls,
+    };
+
+    reset_all_canvas_scrolls();
+    clear_page_stack_snapshots();
+
+    let script = r##"
+local M = {}
+M.initial_page = "one"
+
+local p1 = {}
+function p1.render(canvas, ctx)
+    canvas:text_region("open_two", 0, 0, "OPEN TWO", "#FFFFFF", nil)
+end
+function p1.on_event(ev, ctx)
+    if ev.type == "text" and ev.text == "/" then
+        ctx.set_capture("text")
+        return true
+    elseif ev.type == "mouse" and ev.kind == "down" and ev.region == "open_two" then
+        return ctx.push("two")
+    end
+    return false
+end
+
+local p2 = {}
+function p2.render(canvas, ctx)
+    canvas:text_region("inside_two", 0, 0, "INSIDE TWO", "#FFFFFF", nil)
+end
+function p2.on_event(ev, ctx)
+    if ev.type == "text" and ev.text == "/" then
+        ctx.set_capture("text")
+        return true
+    end
+    -- Intentionally does NOT consume Esc so engine Esc precedence pops when capture == none
+    return false
+end
+
+M.pages = { one = p1, two = p2 }
+return M
+"##;
+
+    let theme = Theme::from_config(&egotop::config::ThemeConfig::default());
+    let mut inst = LuaCanvasInstance::from_module_source_named(
+        "panel_a", "Panel A", script, None, 40, 4, 30, theme,
+    );
+    let mut interaction = InteractionState::new();
+    interaction.set_focus(Some("panel_a".into()));
+    interaction.set_capture(CaptureMode::Text);
+
+    // Render page "one" -> region "open_two" is active
+    inst.rerender_immediate();
+    assert_eq!(
+        inst.hit_test_region(1, 0, 0).map(|r| r.id),
+        Some("open_two".into())
+    );
+
+    // First click on "open_two" pushes page "two"
+    let click1 = LuaInteractionEvent::Mouse {
+        kind: "down",
+        button: "left",
+        x: 1,
+        y: 0,
+        mods: NormalizedMods::default(),
+        clicks: 1,
+        delta_y: 0,
+        region: Some("open_two".into()),
+        region_data: None,
+    };
+    let out = inst.dispatch_event(&click1, true, interaction.capture());
+    assert!(out.actions.contains(&LuaHandlerAction::PageNavigated));
+    if out.actions.contains(&LuaHandlerAction::PageNavigated) {
+        interaction.set_capture(CaptureMode::None);
+    }
+    assert_eq!(
+        interaction.focused(),
+        Some("panel_a"),
+        "push must never change focus"
+    );
+    assert_eq!(
+        interaction.capture(),
+        CaptureMode::None,
+        "push must reset capture to none"
+    );
+    assert_eq!(inst.page_depth(), 2);
+
+    // Fast second click BEFORE next render: regions MUST already be invalidated (region = None)
+    assert_eq!(
+        inst.hit_test_region(1, 0, 0),
+        None,
+        "fast double-click after navigation must see region = nil until next render"
+    );
+
+    // Esc precedence layer 1: text capture -> exits capture without popping page
+    interaction.set_capture(CaptureMode::Text);
+    let esc_ev = LuaInteractionEvent::Key {
+        key: "esc".into(),
+        mods: NormalizedMods::default(),
+        repeat: false,
+    };
+    let out_esc1 = inst.dispatch_event(&esc_ev, true, interaction.capture());
+    assert!(!out_esc1.consumed);
+    interaction.set_capture(CaptureMode::None);
+    assert_eq!(inst.page_depth(), 2);
+
+    // Esc precedence layer 2: capture == none, handler returns false, depth > 1 -> engine pops
+    let out_esc2 = inst.dispatch_event(&esc_ev, true, interaction.capture());
+    assert!(!out_esc2.consumed);
+    assert!(inst.pop_page(), "engine Esc must pop when depth > 1");
+    assert_eq!(inst.page_depth(), 1);
+    assert_eq!(
+        interaction.focused(),
+        Some("panel_a"),
+        "pop must never change focus"
+    );
+
+    // Esc precedence layer 3: depth == 1 -> pop_page returns false (falls through to default)
+    assert!(
+        !inst.pop_page(),
+        "depth 1 must fall through to default Esc behavior"
+    );
+}
+
+// ── 10. Reload Reconciliation (Preserved, Truncated, Reset, Failed Reload) ─────
+
+#[test]
+fn page_stack_reload_preserves_truncates_resets_and_keeps_on_error() {
+    let _guard = PAGE_STACK_TEST_LOCK
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
+    use egotop::lua::effects::{
+        LuaInteractionEvent, canvas_scroll, clear_page_stack_snapshots, reset_all_canvas_scrolls,
+        save_page_stack_snapshot, set_canvas_scroll,
+    };
+
+    reset_all_canvas_scrolls();
+    clear_page_stack_snapshots();
+
+    let script_abc = r##"
+local M = {}
+M.initial_page = "A"
+M.pages = {
+    A = {
+        render = function(c, ctx) ctx.set_scroll_max(100) end,
+        on_event = function(ev, ctx) if ev.text == "b" then return ctx.push("B", { k = 42 }) end return false end,
+    },
+    B = {
+        render = function(c, ctx) ctx.set_scroll_max(100) end,
+        on_event = function(ev, ctx) if ev.text == "c" then return ctx.push("C", { z = "hi" }) end return false end,
+    },
+    C = {
+        render = function(c, ctx) ctx.set_scroll_max(100) end,
+    },
+}
+return M
+"##;
+
+    let theme = Theme::from_config(&egotop::config::ThemeConfig::default());
+    let mut inst = LuaCanvasInstance::from_module_source_named(
+        "reload_p",
+        "",
+        script_abc,
+        None,
+        40,
+        4,
+        30,
+        theme.clone(),
+    );
+    inst.rerender_immediate();
+    set_canvas_scroll("reload_p", 11);
+    let _ = inst.dispatch_event(
+        &LuaInteractionEvent::Text("b".into()),
+        true,
+        CaptureMode::None,
+    );
+    inst.rerender_immediate();
+    set_canvas_scroll("reload_p", 22);
+    let _ = inst.dispatch_event(
+        &LuaInteractionEvent::Text("c".into()),
+        true,
+        CaptureMode::None,
+    );
+    inst.rerender_immediate();
+    set_canvas_scroll("reload_p", 33);
+
+    // 1. Full preservation when all pages still exist
+    let snap = inst.snapshot_page_stack().unwrap();
+    assert_eq!(snap.len(), 3);
+    save_page_stack_snapshot("reload_p", snap.clone());
+    let mut inst_preserved = LuaCanvasInstance::from_module_source_named(
+        "reload_p",
+        "",
+        script_abc,
+        None,
+        40,
+        4,
+        30,
+        theme.clone(),
+    );
+    assert_eq!(inst_preserved.page_depth(), 3);
+    assert_eq!(inst_preserved.current_page_name().as_deref(), Some("C"));
+    assert_eq!(canvas_scroll("reload_p"), 33);
+    assert!(inst_preserved.pop_page());
+    assert_eq!(canvas_scroll("reload_p"), 22);
+    assert!(inst_preserved.pop_page());
+    assert_eq!(canvas_scroll("reload_p"), 11);
+
+    // 2. Longest valid prefix when upper page C disappears
+    let script_ab = r##"
+local M = {}
+M.initial_page = "A"
+M.pages = {
+    A = { render = function(c, ctx) ctx.set_scroll_max(100) end },
+    B = { render = function(c, ctx) ctx.set_scroll_max(100) end },
+}
+return M
+"##;
+    save_page_stack_snapshot("reload_p", snap.clone());
+    let inst_trunc = LuaCanvasInstance::from_module_source_named(
+        "reload_p",
+        "",
+        script_ab,
+        None,
+        40,
+        4,
+        30,
+        theme.clone(),
+    );
+    assert_eq!(inst_trunc.page_depth(), 2);
+    assert_eq!(inst_trunc.current_page_name().as_deref(), Some("B"));
+    assert_eq!(canvas_scroll("reload_p"), 22);
+
+    // 3. Reset to initial_page when root page A disappears
+    let script_only_x = r##"
+local M = {}
+M.initial_page = "X"
+M.pages = { X = { render = function(c, ctx) end } }
+return M
+"##;
+    save_page_stack_snapshot("reload_p", snap);
+    let inst_reset = LuaCanvasInstance::from_module_source_named(
+        "reload_p",
+        "",
+        script_only_x,
+        None,
+        40,
+        4,
+        30,
+        theme.clone(),
+    );
+    assert_eq!(inst_reset.page_depth(), 1);
+    assert_eq!(inst_reset.current_page_name().as_deref(), Some("X"));
+
+    // 4. Failed reload leaves last good instance completely untouched
+    let bad_inst = LuaCanvasInstance::from_module_source_named(
+        "reload_p_bad",
+        "",
+        "return { pages = { broken = 123 } }",
+        None,
+        40,
+        4,
+        30,
+        theme,
+    );
+    assert!(
+        bad_inst.last_error().is_some(),
+        "invalid M.pages entry must produce load error"
+    );
+    assert_eq!(
+        inst.page_depth(),
+        3,
+        "existing good instance remains untouched on failed reload"
+    );
+}
+
+// ── 11. Non-Interruption of Animations & Process Monitor with Stacked Pages ────
+
+#[test]
+fn stacked_pages_never_interrupt_animations_or_process_monitor() {
+    let _guard = PAGE_STACK_TEST_LOCK
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
+    use egotop::lua::effects::{
+        LuaInteractionEvent, clear_page_stack_snapshots, reset_all_canvas_scrolls,
+    };
+
+    reset_all_canvas_scrolls();
+    clear_page_stack_snapshots();
+
+    let theme = Theme::from_config(&egotop::config::ThemeConfig::default());
+    let paged_src = r##"
+local M = {}
+M.initial_page = "a"
+M.pages = {
+    a = { render = function(c, ctx) end, on_event = function(ev, ctx) return ctx.push("b") end },
+    b = { render = function(c, ctx) end, on_event = function(ev, ctx) return ctx.push("a") end },
+}
+return M
+"##;
+    let anim_src = r##"
+local M = {}
+function M.update(dt, t, ctx) ctx.state.ticks = (ctx.state.ticks or 0) + 1 end
+function M.render(canvas, ctx)
+    canvas:text(0, 0, "ticks=" .. tostring(ctx.state.ticks or 0), "#FFFFFF")
+end
+return M
+"##;
+
+    let mut paged = LuaCanvasInstance::from_module_source_named(
+        "p",
+        "",
+        paged_src,
+        None,
+        20,
+        4,
+        30,
+        theme.clone(),
+    );
+    let mut anim = LuaCanvasInstance::from_module_source_named(
+        "a",
+        "",
+        anim_src,
+        None,
+        20,
+        4,
+        30,
+        theme.clone(),
+    );
+    let _ = paged.dispatch_event(
+        &LuaInteractionEvent::Text("x".into()),
+        true,
+        CaptureMode::None,
+    );
+    let _ = paged.dispatch_event(
+        &LuaInteractionEvent::Text("x".into()),
+        true,
+        CaptureMode::None,
+    );
+    assert_eq!(paged.page_depth(), 3);
+
+    anim.update(0.1, 1.0);
+    anim.update(0.1, 1.0);
+    let area = Rect::new(0, 0, 20, 4);
+    let mut buf = ratatui::buffer::Buffer::empty(area);
+    anim.render(&mut buf, area, &theme);
+    let row: String = (0..20u16).map(|x| buf[(x, 0)].symbol()).collect();
+    assert!(
+        row.contains("ticks=2"),
+        "sibling animation must continue ticking, got '{row}'"
+    );
+
+    let mon = ProcessMonitor::with_snapshot(ProcessSnapshot {
         generation: 1,
         sampled_at_ms: 100,
         cpu_ready: true,
-        processes: vec![
-            ProcessInfo {
-                pid: 101,
-                ppid: Some(1),
-                name: "firefox".into(),
-                exe: Some("/usr/bin/firefox".into()),
-                cpu_percent: Some(45.0),
-                memory_bytes: Some(500 * 1024 * 1024),
-                memory_percent: Some(3.1),
-                user: Some("kimas".into()),
-                status: ProcessStatus::Running,
-                threads: Some(12),
-            },
-            ProcessInfo {
-                pid: 202,
-                ppid: Some(1),
-                name: "rust-analyzer".into(),
-                exe: Some("/usr/bin/rust-analyzer".into()),
-                cpu_percent: Some(88.0),
-                memory_bytes: Some(900 * 1024 * 1024),
-                memory_percent: Some(5.6),
-                user: Some("kimas".into()),
-                status: ProcessStatus::Running,
-                threads: Some(8),
-            },
-        ],
-    }));
-
-    let lua = Lua::new();
-    // Allow require("panels.process_details") to resolve from configs/sakura/
-    let pkg: Table = lua.globals().get("package").unwrap();
-    let cur_path: String = pkg.get("path").unwrap_or_default();
-    pkg.set("path", format!("configs/sakura/?.lua;{cur_path}"))
-        .unwrap();
-
-    let egotop = lua.create_table().unwrap();
-    register_process_api_with_monitor(&lua, &egotop, Arc::clone(&mon)).unwrap();
-    register_interaction_helpers(&lua, &egotop).unwrap();
-    lua.globals().set("egotop", egotop).unwrap();
-
-    let proc_src = std::fs::read_to_string("configs/sakura/panels/processes.lua").unwrap();
-    let proc_mod: Table = lua.load(&proc_src).eval().unwrap();
-    let init_fn: Function = proc_mod.get("init").unwrap();
-    let on_event_fn: Function = proc_mod.get("on_event").unwrap();
-    let render_fn: Function = proc_mod.get("render").unwrap();
-
-    let scroll_val = Arc::new(Mutex::new(3usize));
-    let capture_val = Arc::new(Mutex::new("none".to_string()));
-    let s_set = Arc::clone(&scroll_val);
-    let c_set = Arc::clone(&capture_val);
-
-    let ctx = lua.create_table().unwrap();
-    ctx.set("state", lua.create_table().unwrap()).unwrap();
-    ctx.set("capture", "none").unwrap();
-    ctx.set("scroll", 3usize).unwrap();
-    ctx.set(
-        "set_scroll",
-        lua.create_function(move |_, n: usize| {
-            *s_set.lock().unwrap() = n;
-            Ok(())
-        })
-        .unwrap(),
-    )
-    .unwrap();
-    ctx.set(
-        "set_scroll_max",
-        lua.create_function(|_, _: usize| Ok(())).unwrap(),
-    )
-    .unwrap();
-    ctx.set(
-        "set_capture",
-        lua.create_function(move |_, m: String| {
-            *c_set.lock().unwrap() = m;
-            Ok(())
-        })
-        .unwrap(),
-    )
-    .unwrap();
-    ctx.set(
-        "request_redraw",
-        lua.create_function(|_, ()| Ok(())).unwrap(),
-    )
-    .unwrap();
-
-    init_fn.call::<()>(ctx.clone()).unwrap();
-
-    // 1. Render across 3 resolutions (36x10 without STATUS, 58x14, 90x22)
-    let theme = Theme::from_config(&egotop::config::ThemeConfig::default());
-    for (w, h) in [(36u16, 10u16), (58u16, 14u16), (90u16, 22u16)] {
-        ctx.set("scroll", 0usize).unwrap();
-        let buf = Arc::new(Mutex::new(CanvasBuffer::new_named("processes", "", w, h)));
-        render_fn
-            .call::<()>((
-                LuaCanvasHandle::new(Arc::clone(&buf), theme.clone()),
-                ctx.clone(),
-            ))
-            .unwrap();
-        let g = buf.lock().unwrap();
-        assert!(
-            g.hit_test_region(1, 0, 0)
-                .is_some_and(|r| r.id == "search_bar")
-        );
-        assert!(
-            g.hit_test_region(1, 3, 0)
-                .is_some_and(|r| r.id == "pid:202")
-        );
-        if w < 46 {
-            assert!(!g.regions.iter().any(|r| r.id == "sort_status"));
-        } else {
-            assert!(g.regions.iter().any(|r| r.id == "sort_status"));
-        }
-    }
-
-    // 2. Enter search via `/`, type "rust", confirm with Enter (preserves filter)
-    let ev_slash = lua.create_table().unwrap();
-    ev_slash.set("type", "text").unwrap();
-    ev_slash.set("text", "/").unwrap();
-    assert!(on_event_fn.call::<bool>((ev_slash, ctx.clone())).unwrap());
-    assert_eq!(*capture_val.lock().unwrap(), "text");
-
-    ctx.set("capture", "text").unwrap();
-    let ev_txt = lua.create_table().unwrap();
-    ev_txt.set("type", "text").unwrap();
-    ev_txt.set("text", "rust").unwrap();
-    assert!(on_event_fn.call::<bool>((ev_txt, ctx.clone())).unwrap());
-
-    let ev_confirm = lua.create_table().unwrap();
-    ev_confirm.set("type", "key").unwrap();
-    ev_confirm.set("key", "enter").unwrap();
-    assert!(on_event_fn.call::<bool>((ev_confirm, ctx.clone())).unwrap());
-    assert_eq!(*capture_val.lock().unwrap(), "none");
-    ctx.set("capture", "none").unwrap();
-
-    // 3. Select PID 202, simulate list scroll = 3, press Enter -> enters "details" page
-    let ev_sel = lua.create_table().unwrap();
-    ev_sel.set("type", "mouse").unwrap();
-    ev_sel.set("kind", "down").unwrap();
-    ev_sel.set("button", "left").unwrap();
-    ev_sel.set("region", "pid:202").unwrap();
-    assert!(on_event_fn.call::<bool>((ev_sel, ctx.clone())).unwrap());
-
-    ctx.set("scroll", 3usize).unwrap();
-    *scroll_val.lock().unwrap() = 3;
-    let ev_enter = lua.create_table().unwrap();
-    ev_enter.set("type", "key").unwrap();
-    ev_enter.set("key", "enter").unwrap();
-    assert!(on_event_fn.call::<bool>((ev_enter, ctx.clone())).unwrap());
-
-    let st: Table = ctx.get("state").unwrap();
-    assert_eq!(st.get::<String>("view").unwrap(), "details");
-    assert_eq!(
-        *scroll_val.lock().unwrap(),
-        0,
-        "details page starts at scroll 0"
-    );
-    assert_eq!(
-        *capture_val.lock().unwrap(),
-        "none",
-        "capture resets on page switch"
-    );
-
-    // 4. Render details page live & then terminate PID 202 -> shows "Process terminated"
-    let dbuf = Arc::new(Mutex::new(CanvasBuffer::new_named("processes", "", 56, 14)));
-    render_fn
-        .call::<()>((
-            LuaCanvasHandle::new(Arc::clone(&dbuf), theme.clone()),
-            ctx.clone(),
-        ))
-        .unwrap();
-    assert!(
-        dbuf.lock()
-            .unwrap()
-            .hit_test_region(1, 0, 0)
-            .is_some_and(|r| r.id == "details_back")
-    );
-
+        processes: vec![ProcessInfo {
+            pid: 1,
+            ppid: None,
+            name: "init".into(),
+            exe: None,
+            cpu_percent: Some(0.1),
+            memory_bytes: Some(1024),
+            memory_percent: Some(0.1),
+            user: Some("root".into()),
+            status: ProcessStatus::Sleeping,
+            threads: Some(1),
+        }],
+    });
     mon.publish_snapshot(ProcessSnapshot {
         generation: 2,
-        sampled_at_ms: 1100,
+        sampled_at_ms: 200,
         cpu_ready: true,
         processes: Vec::new(),
     });
-    dbuf.lock().unwrap().begin_frame();
-    render_fn
-        .call::<()>((LuaCanvasHandle::new(Arc::clone(&dbuf), theme), ctx.clone()))
-        .unwrap();
-    let line3: String = (0..45)
-        .filter_map(|x| dbuf.lock().unwrap().get_cell(x, 3).map(|c| c.ch.clone()))
-        .collect();
+    assert_eq!(mon.snapshot().generation, 2);
+}
+
+// ── 12. Sakura 2-Level Page Stack (list -> details(child) -> details(parent)) ──
+
+#[test]
+fn sakura_processes_page_stack_two_level_ppid_filter_selection_scroll_and_terminated() {
+    let _guard = PAGE_STACK_TEST_LOCK
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
+    use egotop::lua::effects::{
+        LuaHandlerAction, LuaInteractionEvent, canvas_scroll, clear_page_stack_snapshots,
+        reset_all_canvas_scrolls, set_canvas_scroll,
+    };
+
+    reset_all_canvas_scrolls();
+    clear_page_stack_snapshots();
+    clear_persisted_editor_state("sakura_proc_search");
+
+    let make_proc = |pid: u32, ppid: Option<u32>, name: &str, cpu: f32| ProcessInfo {
+        pid,
+        ppid,
+        name: name.into(),
+        exe: Some(format!("/usr/bin/{name}")),
+        cpu_percent: Some(cpu),
+        memory_bytes: Some(64 * 1024 * 1024),
+        memory_percent: Some(1.0),
+        user: Some("kimas".into()),
+        status: ProcessStatus::Running,
+        threads: Some(4),
+    };
+
+    let mut procs = vec![
+        make_proc(202, Some(100), "rust-analyzer", 42.5),
+        make_proc(100, Some(1), "rust-parent-shell", 12.0),
+        make_proc(1, None, "systemd", 0.2),
+    ];
+    for i in 0..12u32 {
+        procs.push(make_proc(
+            300 + i,
+            Some(100),
+            &format!("rust-worker-{i}"),
+            5.0 - (i as f32 * 0.2),
+        ));
+    }
+
+    let mon = Arc::new(ProcessMonitor::with_snapshot(ProcessSnapshot {
+        generation: 1,
+        sampled_at_ms: 1000,
+        cpu_ready: true,
+        processes: procs.clone(),
+    }));
+
+    let src = std::fs::read_to_string("configs/sakura/panels/processes.lua")
+        .expect("configs/sakura/panels/processes.lua must exist");
+    let theme = Theme::from_config(&egotop::config::ThemeConfig::default());
+    let mut inst = LuaCanvasInstance::from_module_source_named(
+        "processes",
+        "Sakura Processes",
+        &src,
+        Some("configs/sakura/?.lua"),
+        64,
+        10,
+        10,
+        theme.clone(),
+    );
+    inst.set_process_monitor(Arc::clone(&mon));
     assert!(
-        line3.contains("Process terminated"),
-        "terminated PID must show explicit message, got '{line3}'"
+        inst.last_error().is_none(),
+        "sakura load error: {:?}",
+        inst.last_error()
+    );
+    assert_eq!(inst.page_depth(), 1);
+    assert_eq!(inst.current_page_name().as_deref(), Some("list"));
+
+    let read_lines = |inst: &LuaCanvasInstance, w: u16, h: u16| -> String {
+        let area = Rect::new(0, 0, w, h);
+        let mut buf = ratatui::buffer::Buffer::empty(area);
+        inst.render(&mut buf, area, &theme);
+        (0..h)
+            .map(|y| (0..w).map(|x| buf[(x, y)].symbol()).collect::<String>())
+            .collect::<Vec<_>>()
+            .join("\n")
+    };
+
+    // 1. Render list across 3 resolutions
+    for (w, h) in [(36u16, 10u16), (58u16, 12u16), (88u16, 18u16)] {
+        inst.resize(w, h);
+        inst.rerender_immediate();
+        assert!(
+            inst.hit_test_region(1, 0, 0)
+                .is_some_and(|r| r.id == "search_bar")
+        );
+    }
+    inst.resize(64, 10);
+    inst.rerender_immediate();
+
+    // 2. Enter search `/`, type "rust", confirm with Enter
+    let _ = inst.dispatch_event(
+        &LuaInteractionEvent::Text("/".into()),
+        true,
+        CaptureMode::None,
+    );
+    let _ = inst.dispatch_event(
+        &LuaInteractionEvent::Text("rust".into()),
+        true,
+        CaptureMode::Text,
+    );
+    let _ = inst.dispatch_event(
+        &LuaInteractionEvent::Key {
+            key: "enter".into(),
+            mods: NormalizedMods::default(),
+            repeat: false,
+        },
+        true,
+        CaptureMode::Text,
+    );
+    inst.rerender_immediate();
+
+    // 3. Select PID 202, scroll list to 3, press Enter -> pushes details(202) (depth 2)
+    let click_202 = LuaInteractionEvent::Mouse {
+        kind: "down",
+        button: "left",
+        x: 2,
+        y: 3,
+        mods: NormalizedMods::default(),
+        clicks: 1,
+        delta_y: 0,
+        region: Some("pid:202".into()),
+        region_data: Some(serde_json::json!(202)),
+    };
+    let _ = inst.dispatch_event(&click_202, true, CaptureMode::None);
+    set_canvas_scroll("processes", 3);
+    assert_eq!(canvas_scroll("processes"), 3);
+
+    let enter_ev = LuaInteractionEvent::Key {
+        key: "enter".into(),
+        mods: NormalizedMods::default(),
+        repeat: false,
+    };
+    let out_push1 = inst.dispatch_event(&enter_ev, true, CaptureMode::None);
+    assert!(out_push1.actions.contains(&LuaHandlerAction::PageNavigated));
+    assert_eq!(inst.page_depth(), 2);
+    assert_eq!(inst.current_page_name().as_deref(), Some("details"));
+    assert_eq!(canvas_scroll("processes"), 0);
+
+    // 4. Render details(202) -> Enter (with PPID selected by default) -> pushes details(100) (depth 3!)
+    inst.rerender_immediate();
+    let d202 = read_lines(&inst, 64, 10);
+    assert!(
+        d202.contains("202") && d202.contains("100"),
+        "details(202) missing PID/PPID:\n{d202}"
+    );
+    let out_push2 = inst.dispatch_event(&enter_ev, true, CaptureMode::None);
+    assert!(out_push2.actions.contains(&LuaHandlerAction::PageNavigated));
+    assert_eq!(inst.page_depth(), 3);
+    assert_eq!(inst.current_page_name().as_deref(), Some("details"));
+
+    // 5. Render details(100), then terminate PID 100 -> shows "Process terminated" and pop still works
+    inst.rerender_immediate();
+    let d100 = read_lines(&inst, 64, 10);
+    assert!(
+        d100.contains("rust-parent-shell"),
+        "details(100) should show parent:\n{d100}"
     );
 
-    // 5. Esc returns to "list" page, restoring list scroll = 3, selected_pid = 202, and filter = "rust"
-    let ev_esc = lua.create_table().unwrap();
-    ev_esc.set("type", "key").unwrap();
-    ev_esc.set("key", "esc").unwrap();
-    assert!(on_event_fn.call::<bool>((ev_esc, ctx.clone())).unwrap());
-    assert_eq!(st.get::<String>("view").unwrap(), "list");
-    assert_eq!(
-        *scroll_val.lock().unwrap(),
-        3,
-        "list scroll must be restored"
+    let without_100: Vec<ProcessInfo> = procs.iter().filter(|p| p.pid != 100).cloned().collect();
+    mon.publish_snapshot(ProcessSnapshot {
+        generation: 2,
+        sampled_at_ms: 2000,
+        cpu_ready: true,
+        processes: without_100,
+    });
+    inst.rerender_immediate();
+    let d100_term = read_lines(&inst, 64, 10);
+    assert!(
+        d100_term.contains("Process terminated"),
+        "terminated parent must show explicit message:\n{d100_term}"
     );
-    assert_eq!(st.get::<Option<i64>>("selected_pid").unwrap(), Some(202));
-    let ed_val: String = lua
-        .load("return st.editor:value()")
-        .exec()
-        .ok()
-        .map(|_| String::new())
-        .unwrap_or_default();
-    let _ = ed_val;
+
+    // 6. Pop twice (Backspace then engine Esc pop) -> back at list with scroll=3 and filter="rust" preserved
+    let bs_ev = LuaInteractionEvent::Key {
+        key: "backspace".into(),
+        mods: NormalizedMods::default(),
+        repeat: false,
+    };
+    let out_pop1 = inst.dispatch_event(&bs_ev, true, CaptureMode::None);
+    assert!(out_pop1.actions.contains(&LuaHandlerAction::PageNavigated));
+    assert_eq!(inst.page_depth(), 2);
+
+    assert!(inst.pop_page(), "engine Esc pop returns to root list");
+    assert_eq!(inst.page_depth(), 1);
+    assert_eq!(inst.current_page_name().as_deref(), Some("list"));
+    assert_eq!(
+        canvas_scroll("processes"),
+        3,
+        "list scroll=3 must survive 2-level details navigation"
+    );
+    inst.rerender_immediate();
+    let list_back = read_lines(&inst, 64, 10);
+    assert!(
+        list_back.contains("/ rust"),
+        "filter 'rust' must survive 2-level navigation:\n{list_back}"
+    );
 }

@@ -102,6 +102,12 @@ impl CanvasBuffer {
         self.regions.clear();
     }
 
+    /// Immediately invalidates all clickable regions (e.g. after page push/pop/replace)
+    /// so queued mouse events in the same input pass receive `region = nil` until next render.
+    pub fn clear_regions(&mut self) {
+        self.regions.clear();
+    }
+
     /// Registers an interactive clickable region in local Canvas coordinates.
     pub fn register_region(&mut self, region: InteractiveRegion) {
         if region.w == 0 || region.h == 0 || region.id.is_empty() {

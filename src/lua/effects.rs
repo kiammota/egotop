@@ -11,7 +11,10 @@ use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
 use std::sync::{Arc, Mutex};
 
-use std::collections::HashMap;
+use crate::ui::interaction::{
+    MAX_PAGE_DEPTH, MAX_PAGE_PARAMS_BYTES, MAX_PAGE_PARAMS_DEPTH, PageStack, PageStackSnapshotFrame,
+};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::sync::{OnceLock, RwLock};
 
 const DEFAULT_SCROLL_CANVAS: &str = "__default__";
@@ -31,31 +34,40 @@ impl Default for CanvasScrollState {
     }
 }
 
+/// Per-(container, frame) scroll registry.
+/// Non-paged containers use `frame_id = 0`; paged containers use each `PageFrame::id`.
 #[derive(Default)]
 struct ScrollRegistry {
-    canvases: HashMap<String, CanvasScrollState>,
+    frames: HashMap<(String, u64), CanvasScrollState>,
+    active_frame: HashMap<String, u64>,
     active: Option<String>,
 }
 
 impl ScrollRegistry {
+    fn active_frame_for(&self, owner_id: &str) -> u64 {
+        self.active_frame.get(owner_id).copied().unwrap_or(0)
+    }
+
     fn resolve_active_key(&self) -> String {
         if let Some(ref key) = self.active {
             return key.clone();
         }
         // Fallback for keyboard navigation before any mouse hover/click:
-        // prefer the first registered canvas that has scrollable content (max_scroll > 0),
-        // or the sole registered canvas if only one exists.
-        if let Some((k, _)) = self
-            .canvases
-            .iter()
-            .find(|(_, st)| st.max_scroll > 0 && st.max_scroll != usize::MAX)
-        {
+        // prefer the first registered container whose active top frame is scrollable,
+        // or the sole registered container if only one exists.
+        if let Some(((k, _), _)) = self.frames.iter().find(|((owner, fid), st)| {
+            *fid == self.active_frame_for(owner) && st.max_scroll > 0 && st.max_scroll != usize::MAX
+        }) {
             return k.clone();
         }
-        if self.canvases.len() == 1
-            && let Some(k) = self.canvases.keys().next()
+        let mut owners: HashSet<&str> = HashSet::new();
+        for (owner, _) in self.frames.keys() {
+            owners.insert(owner.as_str());
+        }
+        if owners.len() == 1
+            && let Some(only) = owners.into_iter().next()
         {
-            return k.clone();
+            return only.to_string();
         }
         DEFAULT_SCROLL_CANVAS.to_string()
     }
@@ -65,6 +77,42 @@ static SCROLL_REGISTRY: OnceLock<RwLock<ScrollRegistry>> = OnceLock::new();
 
 fn scroll_registry() -> &'static RwLock<ScrollRegistry> {
     SCROLL_REGISTRY.get_or_init(|| RwLock::new(ScrollRegistry::default()))
+}
+
+/// Sets the active top `frame_id` for a container's scroll operations.
+/// When `initial_offset` is `Some(off)`, initializes that frame's scroll offset (e.g. on push or reload).
+pub fn set_active_canvas_frame(owner_id: &str, frame_id: u64, initial_offset: Option<usize>) {
+    if let Ok(mut reg) = scroll_registry().write() {
+        reg.active_frame.insert(owner_id.to_string(), frame_id);
+        let entry = reg
+            .frames
+            .entry((owner_id.to_string(), frame_id))
+            .or_default();
+        if let Some(off) = initial_offset {
+            entry.offset = off;
+            entry.max_scroll = usize::MAX;
+        }
+    }
+}
+
+/// Removes scroll state belonging to a popped or replaced frame.
+pub fn remove_canvas_frame_scroll(owner_id: &str, frame_id: u64) {
+    if let Ok(mut reg) = scroll_registry().write() {
+        reg.frames.remove(&(owner_id.to_string(), frame_id));
+    }
+}
+
+/// Reads the saved scroll offset for a specific `(container, frame_id)` pair.
+pub fn canvas_frame_scroll(owner_id: &str, frame_id: u64) -> usize {
+    scroll_registry()
+        .read()
+        .ok()
+        .and_then(|reg| {
+            reg.frames
+                .get(&(owner_id.to_string(), frame_id))
+                .map(|st| st.offset)
+        })
+        .unwrap_or(0)
 }
 
 /// Sets the active Canvas/Container ID that receives keyboard scroll navigation.
@@ -79,11 +127,12 @@ pub fn active_scroll_canvas() -> Option<String> {
     scroll_registry().read().ok().and_then(|r| r.active.clone())
 }
 
-/// Adjusts the scroll offset for a single Canvas/Container (`owner_id`), clamped strictly
-/// to `0..=max_scroll` without affecting any other Canvas.
+/// Adjusts the scroll offset for the active top frame of `owner_id`, clamped strictly
+/// to `0..=max_scroll` without affecting any other frame or container.
 pub fn adjust_canvas_scroll(owner_id: &str, delta: i32) {
     if let Ok(mut reg) = scroll_registry().write() {
-        let entry = reg.canvases.entry(owner_id.to_string()).or_default();
+        let fid = reg.active_frame_for(owner_id);
+        let entry = reg.frames.entry((owner_id.to_string(), fid)).or_default();
         let clamped_cur = entry.offset.min(entry.max_scroll);
         let next = if delta < 0 {
             clamped_cur.saturating_sub(delta.unsigned_abs() as usize)
@@ -96,11 +145,12 @@ pub fn adjust_canvas_scroll(owner_id: &str, delta: i32) {
     }
 }
 
-/// Reports the maximum valid scroll offset for a single Canvas/Container (`owner_id`)
-/// and immediately clamps its current scroll offset to `0..=max_scroll`.
+/// Reports the maximum valid scroll offset for the active top frame of `owner_id`
+/// and clamps ONLY that frame's offset. Frames below it on the stack are never touched.
 pub fn report_canvas_scroll_max(owner_id: &str, max_scroll: usize) {
     if let Ok(mut reg) = scroll_registry().write() {
-        let entry = reg.canvases.entry(owner_id.to_string()).or_default();
+        let fid = reg.active_frame_for(owner_id);
+        let entry = reg.frames.entry((owner_id.to_string(), fid)).or_default();
         entry.max_scroll = max_scroll;
         if entry.offset > max_scroll {
             entry.offset = max_scroll;
@@ -108,30 +158,358 @@ pub fn report_canvas_scroll_max(owner_id: &str, max_scroll: usize) {
     }
 }
 
-/// Returns the isolated scroll offset for a single Canvas/Container (`owner_id`).
+/// Returns the isolated scroll offset for the active top frame of `owner_id`.
 pub fn canvas_scroll(owner_id: &str) -> usize {
     scroll_registry()
         .read()
         .ok()
-        .and_then(|reg| reg.canvases.get(owner_id).map(|st| st.offset))
+        .and_then(|reg| {
+            let fid = reg.active_frame_for(owner_id);
+            reg.frames
+                .get(&(owner_id.to_string(), fid))
+                .map(|st| st.offset)
+        })
         .unwrap_or(0)
 }
 
-/// Resets the scroll offset for a single Canvas/Container (`owner_id`) back to 0.
+/// Resets the scroll offset for the active top frame of `owner_id` back to 0.
 pub fn reset_canvas_scroll(owner_id: &str) {
     if let Ok(mut reg) = scroll_registry().write() {
-        if let Some(entry) = reg.canvases.get_mut(owner_id) {
+        let fid = reg.active_frame_for(owner_id);
+        if let Some(entry) = reg.frames.get_mut(&(owner_id.to_string(), fid)) {
             entry.offset = 0;
         }
     }
 }
 
-/// Sets the isolated scroll offset for a single Canvas/Container (`owner_id`), clamped to its max.
+/// Sets the isolated scroll offset for the active top frame of `owner_id`, clamped to its max.
 pub fn set_canvas_scroll(owner_id: &str, offset: usize) {
     if let Ok(mut reg) = scroll_registry().write() {
-        let entry = reg.canvases.entry(owner_id.to_string()).or_default();
+        let fid = reg.active_frame_for(owner_id);
+        let entry = reg.frames.entry((owner_id.to_string(), fid)).or_default();
         entry.offset = offset.min(entry.max_scroll);
     }
+}
+
+// ── Reload-Persistent Page Stack Snapshots ─────────────────────────────────────
+
+static PAGE_STACK_STORE: OnceLock<RwLock<HashMap<String, Vec<PageStackSnapshotFrame>>>> =
+    OnceLock::new();
+
+fn page_stack_store() -> &'static RwLock<HashMap<String, Vec<PageStackSnapshotFrame>>> {
+    PAGE_STACK_STORE.get_or_init(|| RwLock::new(HashMap::new()))
+}
+
+pub fn save_page_stack_snapshot(owner_id: &str, frames: Vec<PageStackSnapshotFrame>) {
+    if let Ok(mut store) = page_stack_store().write() {
+        store.insert(owner_id.to_string(), frames);
+    }
+}
+
+pub fn take_page_stack_snapshot(owner_id: &str) -> Option<Vec<PageStackSnapshotFrame>> {
+    page_stack_store()
+        .write()
+        .ok()
+        .and_then(|mut store| store.remove(owner_id))
+}
+
+pub fn clear_page_stack_snapshots() {
+    if let Ok(mut store) = page_stack_store().write() {
+        store.clear();
+    }
+}
+
+// ── Plain-Data Params Validation & Lua Conversion ──────────────────────────────
+
+/// Validates that `params` passed to `ctx.push` / `ctx.replace` contains only plain data
+/// (nil, boolean, finite number, string, and non-cyclic tables of those) within size/depth caps.
+pub fn validate_lua_page_params(val: Value) -> Result<Option<serde_json::Value>, String> {
+    if matches!(val, Value::Nil) {
+        return Ok(None);
+    }
+    let mut visited = HashSet::new();
+    let json = lua_value_to_plain_json(val, 0, &mut visited)?;
+    let bytes =
+        serde_json::to_vec(&json).map_err(|e| format!("Failed to serialize page params: {e}"))?;
+    if bytes.len() > MAX_PAGE_PARAMS_BYTES {
+        return Err(format!(
+            "Page params exceed maximum size of {MAX_PAGE_PARAMS_BYTES} bytes (got {} bytes)",
+            bytes.len()
+        ));
+    }
+    Ok(Some(json))
+}
+
+fn lua_value_to_plain_json(
+    val: Value,
+    depth: usize,
+    visited: &mut HashSet<usize>,
+) -> Result<serde_json::Value, String> {
+    match val {
+        Value::Nil => Ok(serde_json::Value::Null),
+        Value::Boolean(b) => Ok(serde_json::Value::Bool(b)),
+        Value::Integer(i) => Ok(serde_json::Value::Number(i.into())),
+        Value::Number(n) => {
+            if !n.is_finite() {
+                return Err("Page params cannot contain NaN or infinite numbers".into());
+            }
+            serde_json::Number::from_f64(n)
+                .map(serde_json::Value::Number)
+                .ok_or_else(|| "Page params contain non-representable float".into())
+        }
+        Value::String(s) => s
+            .to_str()
+            .map(|st| serde_json::Value::String(st.to_string()))
+            .map_err(|_| "Page params strings must be valid UTF-8".into()),
+        Value::Table(t) => {
+            if depth >= MAX_PAGE_PARAMS_DEPTH {
+                return Err(format!(
+                    "Page params exceed maximum nesting depth ({MAX_PAGE_PARAMS_DEPTH})"
+                ));
+            }
+            let ptr = t.to_pointer() as usize;
+            if !visited.insert(ptr) {
+                return Err("Page params cannot contain cyclic table references".into());
+            }
+            let mut entries: Vec<(Value, Value)> = Vec::new();
+            for pair in t.pairs::<Value, Value>() {
+                let (k, v) = pair.map_err(|e| format!("Invalid page params table: {e}"))?;
+                entries.push((k, v));
+            }
+            // Check whether keys form a dense 1..=N array
+            let is_array = !entries.is_empty()
+                && entries
+                    .iter()
+                    .all(|(k, _)| matches!(k, Value::Integer(i) if *i >= 1))
+                && {
+                    let mut idxs: Vec<i64> = entries
+                        .iter()
+                        .filter_map(|(k, _)| match k {
+                            Value::Integer(i) => Some(*i),
+                            _ => None,
+                        })
+                        .collect();
+                    idxs.sort_unstable();
+                    idxs.iter()
+                        .enumerate()
+                        .all(|(pos, &v)| v == (pos as i64) + 1)
+                };
+
+            let res = if is_array {
+                let mut arr = vec![serde_json::Value::Null; entries.len()];
+                for (k, v) in entries {
+                    if let Value::Integer(i) = k {
+                        let jv = lua_value_to_plain_json(v, depth + 1, visited)?;
+                        arr[(i - 1) as usize] = jv;
+                    }
+                }
+                Ok(serde_json::Value::Array(arr))
+            } else {
+                let mut map = serde_json::Map::new();
+                for (k, v) in entries {
+                    let key_str = match k {
+                        Value::String(ks) => {
+                            ks.to_str().map(|st| st.to_string()).map_err(|_| {
+                                "Page params table keys must be valid UTF-8".to_string()
+                            })?
+                        }
+                        Value::Integer(i) => i.to_string(),
+                        _ => {
+                            return Err("Page params table keys must be strings or integers".into());
+                        }
+                    };
+                    let jv = lua_value_to_plain_json(v, depth + 1, visited)?;
+                    map.insert(key_str, jv);
+                }
+                Ok(serde_json::Value::Object(map))
+            };
+            visited.remove(&ptr);
+            res
+        }
+        _ => Err(
+            "Page params must contain only plain data (string, number, boolean, or tables thereof)"
+                .into(),
+        ),
+    }
+}
+
+fn json_to_lua_value(lua: &Lua, val: &serde_json::Value) -> mlua::Result<Value> {
+    match val {
+        serde_json::Value::Null => Ok(Value::Nil),
+        serde_json::Value::Bool(b) => Ok(Value::Boolean(*b)),
+        serde_json::Value::Number(n) => {
+            if let Some(i) = n.as_i64() {
+                Ok(Value::Integer(i))
+            } else if let Some(u) = n.as_u64() {
+                if u <= i64::MAX as u64 {
+                    Ok(Value::Integer(u as i64))
+                } else {
+                    Ok(Value::Number(u as f64))
+                }
+            } else {
+                Ok(Value::Number(n.as_f64().unwrap_or(0.0)))
+            }
+        }
+        serde_json::Value::String(s) => Ok(Value::String(lua.create_string(s)?)),
+        serde_json::Value::Array(arr) => {
+            let tbl = lua.create_table()?;
+            for (i, item) in arr.iter().enumerate() {
+                tbl.set(i + 1, json_to_lua_value(lua, item)?)?;
+            }
+            Ok(Value::Table(tbl))
+        }
+        serde_json::Value::Object(map) => {
+            let tbl = lua.create_table()?;
+            for (k, v) in map {
+                tbl.set(k.as_str(), json_to_lua_value(lua, v)?)?;
+            }
+            Ok(Value::Table(tbl))
+        }
+    }
+}
+
+/// Validates optional `M.pages` / `M.initial_page` declarations on a container module at load time,
+/// reconciling against any reload-persisted page stack snapshot.
+fn validate_and_build_page_stack(owner_id: &str, fx: &Table) -> Result<Option<PageStack>, String> {
+    let pages_val = fx
+        .get::<Value>("pages")
+        .map_err(|e| format!("Failed reading M.pages: {e}"))?;
+    if matches!(pages_val, Value::Nil) {
+        // Non-paged container: keep frame_id = 0 and exact existing behavior.
+        let _ = take_page_stack_snapshot(owner_id);
+        return Ok(None);
+    }
+    let Value::Table(pages_tbl) = pages_val else {
+        return Err(
+            "M.pages must be a table mapping page names to page modules or render functions".into(),
+        );
+    };
+
+    let mut valid_pages = BTreeSet::new();
+    for pair in pages_tbl.pairs::<Value, Value>() {
+        let (k, v) = pair.map_err(|e| format!("Invalid M.pages entry: {e}"))?;
+        let Value::String(ks) = k else {
+            return Err("M.pages keys must be non-empty strings".into());
+        };
+        let name = ks
+            .to_str()
+            .map_err(|_| "M.pages keys must be valid UTF-8".to_string())?
+            .to_string();
+        if name.trim().is_empty() {
+            return Err("M.pages keys must be non-empty strings".into());
+        }
+        match v {
+            Value::Function(_) => {}
+            Value::Table(pt) => {
+                let render_v = pt
+                    .get::<Value>("render")
+                    .map_err(|e| format!("Failed reading page '{name}.render': {e}"))?;
+                if !matches!(render_v, Value::Function(_)) {
+                    return Err(format!(
+                        "Page '{name}' in M.pages must define a render(canvas, ctx) function"
+                    ));
+                }
+                let ev_v = pt
+                    .get::<Value>("on_event")
+                    .map_err(|e| format!("Failed reading page '{name}.on_event': {e}"))?;
+                if !matches!(ev_v, Value::Nil | Value::Function(_)) {
+                    return Err(format!(
+                        "Page '{name}.on_event' in M.pages must be a function or nil"
+                    ));
+                }
+            }
+            _ => {
+                return Err(format!(
+                    "Page '{name}' in M.pages must be a table with render (and optional on_event) or a render function"
+                ));
+            }
+        }
+        valid_pages.insert(name);
+    }
+
+    if valid_pages.is_empty() {
+        return Err("M.pages must declare at least one page".into());
+    }
+
+    let initial_page = match fx.get::<Value>("initial_page") {
+        Ok(Value::String(s)) => {
+            let name = s
+                .to_str()
+                .map_err(|_| "M.initial_page must be valid UTF-8".to_string())?
+                .to_string();
+            if !valid_pages.contains(&name) {
+                return Err(format!(
+                    "M.initial_page '{name}' is not declared in M.pages"
+                ));
+            }
+            name
+        }
+        Ok(Value::Nil) | Err(_) => {
+            // ASSUMPTION: when M.initial_page is omitted, prefer "main", then "list",
+            // then the first page name in deterministic lexicographical order.
+            if valid_pages.contains("main") {
+                "main".to_string()
+            } else if valid_pages.contains("list") {
+                "list".to_string()
+            } else {
+                valid_pages.iter().next().cloned().unwrap_or_default()
+            }
+        }
+        Ok(_) => return Err("M.initial_page must be a string".into()),
+    };
+
+    let stack = if let Some(snap) = take_page_stack_snapshot(owner_id) {
+        let reconciled = PageStack::reconcile_from_snapshot(initial_page, valid_pages, &snap);
+        for f in reconciled.frames() {
+            set_active_canvas_frame(owner_id, f.id, Some(f.scroll_offset));
+        }
+        set_active_canvas_frame(owner_id, reconciled.top().id, None);
+        reconciled
+    } else {
+        let fresh = PageStack::new(initial_page, valid_pages);
+        set_active_canvas_frame(owner_id, fresh.top().id, Some(0));
+        fresh
+    };
+
+    Ok(Some(stack))
+}
+
+fn resolve_active_render_fn(fx: &Table, stack: Option<&PageStack>) -> Option<Function> {
+    if let Some(st) = stack {
+        let pages = fx.get::<Table>("pages").ok()?;
+        let entry = pages.get::<Value>(st.top().page_name.as_str()).ok()?;
+        return match entry {
+            Value::Function(f) => Some(f),
+            Value::Table(pt) => pt.get::<Function>("render").ok(),
+            _ => None,
+        };
+    }
+    fx.get::<Function>("render").ok()
+}
+
+fn resolve_active_on_event_fn(fx: &Table, stack: Option<&PageStack>) -> Option<Function> {
+    if let Some(st) = stack
+        && let Ok(pages) = fx.get::<Table>("pages")
+        && let Ok(Value::Table(pt)) = pages.get::<Value>(st.top().page_name.as_str())
+        && let Ok(f) = pt.get::<Function>("on_event")
+    {
+        return Some(f);
+    }
+    fx.get::<Function>("on_event").ok()
+}
+
+fn get_or_create_page_state(
+    lua: &Lua,
+    page_states: &mut HashMap<u64, RegistryKey>,
+    frame_id: u64,
+) -> mlua::Result<Table> {
+    if let Some(key) = page_states.get(&frame_id) {
+        return lua.registry_value::<Table>(key);
+    }
+    let tbl = lua.create_table()?;
+    let key = lua.create_registry_value(tbl.clone())?;
+    page_states.insert(frame_id, key);
+    Ok(tbl)
 }
 
 #[derive(Debug, Default, Clone)]
@@ -163,7 +541,8 @@ pub fn focused_render_state() -> (Option<String>, crate::ui::interaction::Captur
 /// Resets all per-Canvas scroll states (e.g. on terminal resize or configuration reload).
 pub fn reset_all_canvas_scrolls() {
     if let Ok(mut reg) = scroll_registry().write() {
-        reg.canvases.clear();
+        reg.frames.clear();
+        reg.active_frame.clear();
         reg.active = None;
     }
 }
@@ -272,6 +651,8 @@ struct LuaScriptInner {
     lua: Lua,
     module_key: RegistryKey,
     state_key: RegistryKey,
+    page_stack: Option<PageStack>,
+    page_states: HashMap<u64, RegistryKey>,
     init_called: bool,
     width: u16,
     height: u16,
@@ -403,6 +784,41 @@ impl LuaCanvasInstance {
         inst
     }
 
+    /// Loads a standalone Lua module source string (supporting `M.pages`, `M.render`, `M.on_event`)
+    /// into an isolated `LuaCanvasInstance` with optional extra `package.path` prefix.
+    #[allow(clippy::too_many_arguments)]
+    pub fn from_module_source_named(
+        owner_name: impl Into<String>,
+        owner_description: impl Into<String>,
+        lua_source: &str,
+        package_path_extra: Option<&str>,
+        width: u16,
+        height: u16,
+        fps: u32,
+        theme: Theme,
+    ) -> Self {
+        let name = owner_name.into();
+        let desc = owner_description.into();
+        let mut inst = Self {
+            owner_name: name.clone(),
+            owner_description: desc.clone(),
+            script_name: format!("module:{name}"),
+            inner: None,
+            canvas_buf: Arc::new(Mutex::new(CanvasBuffer::new_named(
+                name, desc, width, height,
+            ))),
+            theme_snapshot: theme,
+        };
+        inst.initialize_with_module_source(
+            lua_source,
+            package_path_extra,
+            width,
+            height,
+            fps.clamp(1, 60),
+        );
+        inst
+    }
+
     pub fn set_theme(&mut self, theme: Theme) {
         self.theme_snapshot = theme;
     }
@@ -459,7 +875,7 @@ impl LuaCanvasInstance {
             self.canvas_buf.lock().unwrap().begin_frame();
             let canvas_handle =
                 LuaCanvasHandle::new(Arc::clone(&self.canvas_buf), self.theme_snapshot.clone());
-            if let Ok(Value::Function(render_fn)) = fx.get::<Value>("render")
+            if let Some(render_fn) = resolve_active_render_fn(&fx, inner.page_stack.as_ref())
                 && let Err(e) = render_fn.call::<()>((canvas_handle, ctx))
             {
                 inner.last_error = Some(e.to_string());
@@ -500,6 +916,12 @@ impl LuaCanvasInstance {
         ) else {
             return;
         };
+        let _ = attach_page_ctx_fields(
+            &inner.lua,
+            &ctx,
+            inner.page_stack.as_ref(),
+            &mut inner.page_states,
+        );
 
         if !inner.init_called {
             inner.init_called = true;
@@ -531,7 +953,7 @@ impl LuaCanvasInstance {
         let canvas_handle =
             LuaCanvasHandle::new(Arc::clone(&self.canvas_buf), self.theme_snapshot.clone());
 
-        if let Ok(Value::Function(render_fn)) = fx.get::<Value>("render")
+        if let Some(render_fn) = resolve_active_render_fn(&fx, inner.page_stack.as_ref())
             && let Err(e) = crate::lua::editor::run_with_invocation_limits(
                 &inner.lua,
                 crate::lua::editor::RENDER_INSTRUCTION_BUDGET,
@@ -572,6 +994,12 @@ impl LuaCanvasInstance {
         ) else {
             return;
         };
+        let _ = attach_page_ctx_fields(
+            &inner.lua,
+            &ctx,
+            inner.page_stack.as_ref(),
+            &mut inner.page_states,
+        );
 
         if !inner.init_called {
             inner.init_called = true;
@@ -592,7 +1020,7 @@ impl LuaCanvasInstance {
         let canvas_handle =
             LuaCanvasHandle::new(Arc::clone(&self.canvas_buf), self.theme_snapshot.clone());
 
-        if let Ok(Value::Function(render_fn)) = fx.get::<Value>("render")
+        if let Some(render_fn) = resolve_active_render_fn(&fx, inner.page_stack.as_ref())
             && let Err(e) = crate::lua::editor::run_with_invocation_limits(
                 &inner.lua,
                 crate::lua::editor::RENDER_INSTRUCTION_BUDGET,
@@ -676,6 +1104,8 @@ impl LuaCanvasInstance {
             lua,
             module_key,
             state_key,
+            page_stack: None,
+            page_states: HashMap::new(),
             init_called: false,
             width,
             height,
@@ -683,6 +1113,82 @@ impl LuaCanvasInstance {
             accum_dt: 1.0,
             elapsed: 0.0,
             last_error: init_err,
+        });
+    }
+
+    fn initialize_with_module_source(
+        &mut self,
+        lua_source: &str,
+        package_path_extra: Option<&str>,
+        width: u16,
+        height: u16,
+        fps: u32,
+    ) {
+        let lua = Lua::new();
+        if configure_lua_vm(&lua, None).is_err() {
+            return;
+        }
+        if let Some(extra) = package_path_extra
+            && let Ok(pkg) = lua.globals().get::<Table>("package")
+        {
+            let cur: String = pkg.get("path").unwrap_or_default();
+            let _ = pkg.set("path", format!("{extra};{cur}"));
+        }
+        let fx_tbl: Table = match lua.load(lua_source).eval::<Table>() {
+            Ok(t) => t,
+            Err(e) => {
+                if let (Ok(empty), Ok(st)) = (lua.create_table(), lua.create_table())
+                    && let (Ok(mk), Ok(sk)) = (
+                        lua.create_registry_value(empty),
+                        lua.create_registry_value(st),
+                    )
+                {
+                    self.inner = Some(LuaScriptInner {
+                        lua,
+                        module_key: mk,
+                        state_key: sk,
+                        page_stack: None,
+                        page_states: HashMap::new(),
+                        init_called: false,
+                        width,
+                        height,
+                        fps,
+                        accum_dt: 1.0,
+                        elapsed: 0.0,
+                        last_error: Some(e.to_string()),
+                    });
+                }
+                return;
+            }
+        };
+        let (page_stack, page_err) = match validate_and_build_page_stack(&self.owner_name, &fx_tbl)
+        {
+            Ok(st) => (st, None),
+            Err(err) => (None, Some(err)),
+        };
+        let resolved_fps = fx_tbl.get::<u32>("fps").unwrap_or(fps).clamp(1, 60);
+        let Ok(module_key) = lua.create_registry_value(fx_tbl) else {
+            return;
+        };
+        let Ok(state_tbl) = lua.create_table() else {
+            return;
+        };
+        let Ok(state_key) = lua.create_registry_value(state_tbl) else {
+            return;
+        };
+        self.inner = Some(LuaScriptInner {
+            lua,
+            module_key,
+            state_key,
+            page_stack,
+            page_states: HashMap::new(),
+            init_called: false,
+            width,
+            height,
+            fps: resolved_fps,
+            accum_dt: 1.0,
+            elapsed: 0.0,
+            last_error: page_err,
         });
     }
 
@@ -771,6 +1277,11 @@ impl LuaCanvasInstance {
             }
         };
 
+        let (page_stack, page_err) = match validate_and_build_page_stack(&self.owner_name, &fx_tbl)
+        {
+            Ok(st) => (st, None),
+            Err(err) => (None, Some(err)),
+        };
         let fps = fx_tbl.get::<u32>("fps").unwrap_or(spec.fps).clamp(1, 60);
         let Ok(module_key) = lua.create_registry_value(fx_tbl) else {
             return;
@@ -786,13 +1297,15 @@ impl LuaCanvasInstance {
             lua,
             module_key,
             state_key,
+            page_stack,
+            page_states: HashMap::new(),
             init_called: false,
             width,
             height,
             fps,
             accum_dt: 1.0,
             elapsed: 0.0,
-            last_error: None,
+            last_error: page_err,
         });
     }
 }
@@ -897,6 +1410,7 @@ pub enum LuaHandlerAction {
     RequestRedraw,
     SetScroll(usize),
     RunCommand(String),
+    PageNavigated,
 }
 
 /// Outcome of invoking a container's Lua `on_event(ev, ctx)` handler.
@@ -905,7 +1419,47 @@ pub struct LuaEventDispatchOutcome {
     pub handled_by_script: bool,
     pub consumed: bool,
     pub actions: Vec<LuaHandlerAction>,
+    pub diagnostics: Vec<String>,
     pub error: Option<String>,
+}
+
+#[derive(Debug, Clone)]
+enum PendingPageNav {
+    Push {
+        page_name: String,
+        params: Option<serde_json::Value>,
+    },
+    Pop,
+    Replace {
+        page_name: String,
+        params: Option<serde_json::Value>,
+    },
+}
+
+fn attach_page_ctx_fields(
+    lua: &Lua,
+    ctx: &Table,
+    page_stack: Option<&PageStack>,
+    page_states: &mut HashMap<u64, RegistryKey>,
+) -> mlua::Result<()> {
+    if let Some(stack) = page_stack {
+        let top = stack.top();
+        ctx.set("page", top.page_name.as_str())?;
+        ctx.set("depth", stack.depth())?;
+        match &top.params {
+            Some(pv) => ctx.set("params", json_to_lua_value(lua, pv)?)?,
+            None => ctx.set("params", Value::Nil)?,
+        }
+        let ps = get_or_create_page_state(lua, page_states, top.id)?;
+        ctx.set("page_state", ps)?;
+    } else {
+        ctx.set("page", Value::Nil)?;
+        ctx.set("params", Value::Nil)?;
+        ctx.set("depth", 1usize)?;
+        let ps = get_or_create_page_state(lua, page_states, 0)?;
+        ctx.set("page_state", ps)?;
+    }
+    Ok(())
 }
 
 /// Validates that `cmd` is inside the v1 `ctx.run_command` allowlist (`:colorscheme` or `:layout` ONLY).
@@ -943,7 +1497,89 @@ impl LuaCanvasInstance {
             .cloned()
     }
 
-    /// Invokes `M.on_event(ev, ctx)` under strict per-invocation instruction & wall-clock limits.
+    /// Replaces the `egotop.processes` binding on this instance's Lua VM with a custom monitor
+    /// (useful for deterministic process-list & details page testing).
+    pub fn set_process_monitor(&mut self, monitor: Arc<crate::system::processes::ProcessMonitor>) {
+        if let Some(inner) = self.inner.as_mut()
+            && let Ok(egotop) = inner.lua.globals().get::<Table>("egotop")
+        {
+            let _ = crate::lua::processes::register_process_api_with_monitor(
+                &inner.lua, &egotop, monitor,
+            );
+        }
+    }
+
+    /// Immediately clears all clickable regions on this container's canvas.
+    pub fn invalidate_regions(&self) {
+        if let Ok(mut guard) = self.canvas_buf.lock() {
+            guard.clear_regions();
+        }
+    }
+
+    /// Current page stack depth (`1` for non-paged containers or root page).
+    pub fn page_depth(&self) -> usize {
+        self.inner
+            .as_ref()
+            .and_then(|i| i.page_stack.as_ref())
+            .map(PageStack::depth)
+            .unwrap_or(1)
+    }
+
+    /// Current active page name (`None` for non-paged containers).
+    pub fn current_page_name(&self) -> Option<String> {
+        self.inner
+            .as_ref()
+            .and_then(|i| i.page_stack.as_ref())
+            .map(|s| s.top().page_name.clone())
+    }
+
+    /// Current active frame ID (`0` for non-paged containers).
+    pub fn current_frame_id(&self) -> u64 {
+        self.inner
+            .as_ref()
+            .and_then(|i| i.page_stack.as_ref())
+            .map(|s| s.top().id)
+            .unwrap_or(0)
+    }
+
+    /// Snapshots the page stack with up-to-date per-frame scroll offsets for hot-reload preservation.
+    pub fn snapshot_page_stack(&self) -> Option<Vec<PageStackSnapshotFrame>> {
+        let stack = self.inner.as_ref()?.page_stack.as_ref()?;
+        let frames = stack
+            .frames()
+            .iter()
+            .map(|f| PageStackSnapshotFrame {
+                page_name: f.page_name.clone(),
+                params: f.params.clone(),
+                scroll_offset: canvas_frame_scroll(&self.owner_name, f.id),
+            })
+            .collect();
+        Some(frames)
+    }
+
+    /// Engine-level pop (e.g. triggered by `Esc` when handler did not consume and depth > 1).
+    /// Restores previous frame's scroll, drops popped frame's `page_state`, and invalidates regions.
+    pub fn pop_page(&mut self) -> bool {
+        let Some(inner) = self.inner.as_mut() else {
+            return false;
+        };
+        let Some(stack) = inner.page_stack.as_mut() else {
+            return false;
+        };
+        let Some(popped) = stack.pop() else {
+            return false;
+        };
+        inner.page_states.remove(&popped.id);
+        remove_canvas_frame_scroll(&self.owner_name, popped.id);
+        let new_top_id = stack.top().id;
+        set_active_canvas_frame(&self.owner_name, new_top_id, None);
+        self.invalidate_regions();
+        true
+    }
+
+    /// Invokes the active page's (or container's) `on_event(ev, ctx)` under strict per-invocation limits.
+    /// Navigation actions (`ctx.push`, `ctx.pop`, `ctx.replace`) are applied AFTER the handler returns,
+    /// with at most one navigation action per invocation.
     pub fn dispatch_event(
         &mut self,
         ev: &LuaInteractionEvent,
@@ -976,6 +1612,12 @@ impl LuaCanvasInstance {
                     inner.fps,
                     Some(st.clone()),
                 ) {
+                    let _ = attach_page_ctx_fields(
+                        &inner.lua,
+                        &init_ctx,
+                        inner.page_stack.as_ref(),
+                        &mut inner.page_states,
+                    );
                     let _ = crate::lua::editor::run_with_invocation_limits(
                         &inner.lua,
                         crate::lua::editor::HANDLER_INSTRUCTION_BUDGET,
@@ -986,11 +1628,21 @@ impl LuaCanvasInstance {
             }
         }
 
-        let Ok(Value::Function(on_event_fn)) = fx.get::<Value>("on_event") else {
+        let Some(on_event_fn) = resolve_active_on_event_fn(&fx, inner.page_stack.as_ref()) else {
             return LuaEventDispatchOutcome::default();
         };
 
         let actions: Arc<Mutex<Vec<LuaHandlerAction>>> = Arc::new(Mutex::new(Vec::new()));
+        let pending_nav: Arc<Mutex<Option<PendingPageNav>>> = Arc::new(Mutex::new(None));
+        let nav_diags: Arc<Mutex<Vec<String>>> = Arc::new(Mutex::new(Vec::new()));
+        let valid_pages_snap: BTreeSet<String> = inner
+            .page_stack
+            .as_ref()
+            .map(|s| s.valid_pages().clone())
+            .unwrap_or_default();
+        let current_depth = inner.page_stack.as_ref().map(PageStack::depth).unwrap_or(1);
+        let has_pages = inner.page_stack.is_some();
+
         let Ok(ctx) = build_script_ctx(
             &self.owner_name,
             &self.owner_description,
@@ -1006,8 +1658,129 @@ impl LuaCanvasInstance {
             return LuaEventDispatchOutcome::default();
         };
 
+        let _ = attach_page_ctx_fields(
+            &inner.lua,
+            &ctx,
+            inner.page_stack.as_ref(),
+            &mut inner.page_states,
+        );
         let _ = ctx.set("focused", focused);
         let _ = ctx.set("capture", capture.as_str());
+
+        // Page stack navigation callbacks: ctx.push, ctx.pop, ctx.replace
+        {
+            let pnav = Arc::clone(&pending_nav);
+            let diags = Arc::clone(&nav_diags);
+            let vpages = valid_pages_snap.clone();
+            let _ = ctx.set(
+                "push",
+                inner
+                    .lua
+                    .create_function(move |_, (name, params): (String, Option<Value>)| {
+                        let mut slot = pnav.lock().unwrap();
+                        if slot.is_some() {
+                            diags.lock().unwrap().push(format!(
+                                "Only one navigation action is allowed per handler invocation; ignoring ctx.push('{name}')"
+                            ));
+                            return Ok(false);
+                        }
+                        if !has_pages || !vpages.contains(&name) {
+                            diags.lock().unwrap().push(format!(
+                                "Unknown page '{name}' in ctx.push(); navigation ignored"
+                            ));
+                            return Ok(false);
+                        }
+                        if current_depth >= MAX_PAGE_DEPTH {
+                            diags.lock().unwrap().push(format!(
+                                "Page stack depth limit ({MAX_PAGE_DEPTH}) exceeded; ctx.push('{name}') ignored"
+                            ));
+                            return Ok(false);
+                        }
+                        let parsed_params = match params {
+                            Some(v) => match validate_lua_page_params(v) {
+                                Ok(p) => p,
+                                Err(msg) => {
+                                    diags.lock().unwrap().push(msg);
+                                    return Ok(false);
+                                }
+                            },
+                            None => None,
+                        };
+                        *slot = Some(PendingPageNav::Push {
+                            page_name: name,
+                            params: parsed_params,
+                        });
+                        Ok(true)
+                    })
+                    .unwrap(),
+            );
+        }
+        {
+            let pnav = Arc::clone(&pending_nav);
+            let diags = Arc::clone(&nav_diags);
+            let _ = ctx.set(
+                "pop",
+                inner
+                    .lua
+                    .create_function(move |_, ()| {
+                        let mut slot = pnav.lock().unwrap();
+                        if slot.is_some() {
+                            diags.lock().unwrap().push(
+                                "Only one navigation action is allowed per handler invocation; ignoring ctx.pop()"
+                                    .to_string(),
+                            );
+                            return Ok(false);
+                        }
+                        if !has_pages || current_depth <= 1 {
+                            return Ok(false);
+                        }
+                        *slot = Some(PendingPageNav::Pop);
+                        Ok(true)
+                    })
+                    .unwrap(),
+            );
+        }
+        {
+            let pnav = Arc::clone(&pending_nav);
+            let diags = Arc::clone(&nav_diags);
+            let vpages = valid_pages_snap;
+            let _ = ctx.set(
+                "replace",
+                inner
+                    .lua
+                    .create_function(move |_, (name, params): (String, Option<Value>)| {
+                        let mut slot = pnav.lock().unwrap();
+                        if slot.is_some() {
+                            diags.lock().unwrap().push(format!(
+                                "Only one navigation action is allowed per handler invocation; ignoring ctx.replace('{name}')"
+                            ));
+                            return Ok(false);
+                        }
+                        if !has_pages || !vpages.contains(&name) {
+                            diags.lock().unwrap().push(format!(
+                                "Unknown page '{name}' in ctx.replace(); navigation ignored"
+                            ));
+                            return Ok(false);
+                        }
+                        let parsed_params = match params {
+                            Some(v) => match validate_lua_page_params(v) {
+                                Ok(p) => p,
+                                Err(msg) => {
+                                    diags.lock().unwrap().push(msg);
+                                    return Ok(false);
+                                }
+                            },
+                            None => None,
+                        };
+                        *slot = Some(PendingPageNav::Replace {
+                            page_name: name,
+                            params: parsed_params,
+                        });
+                        Ok(true)
+                    })
+                    .unwrap(),
+            );
+        }
 
         // Allowlisted action callbacks
         {
@@ -1096,20 +1869,64 @@ impl LuaCanvasInstance {
             || on_event_fn.call::<Value>((ev_tbl, ctx)),
         );
 
-        let collected = actions.lock().unwrap().clone();
+        let mut collected = actions.lock().unwrap().clone();
+        let mut diagnostics = nav_diags.lock().unwrap().clone();
+        let queued_nav = pending_nav.lock().unwrap().take();
+
         match call_res {
-            Ok(Value::Boolean(true)) => LuaEventDispatchOutcome {
-                handled_by_script: true,
-                consumed: true,
-                actions: collected,
-                error: None,
-            },
-            Ok(_) => LuaEventDispatchOutcome {
-                handled_by_script: true,
-                consumed: false,
-                actions: collected,
-                error: None,
-            },
+            Ok(ret_val) => {
+                // Apply deferred page navigation AFTER handler returns (zero reentrancy)
+                if let Some(nav) = queued_nav
+                    && let Some(stack) = inner.page_stack.as_mut()
+                {
+                    let mut navigated = false;
+                    match nav {
+                        PendingPageNav::Push { page_name, params } => {
+                            match stack.push(&page_name, params) {
+                                Ok(new_id) => {
+                                    set_active_canvas_frame(&self.owner_name, new_id, Some(0));
+                                    navigated = true;
+                                }
+                                Err(msg) => diagnostics.push(msg),
+                            }
+                        }
+                        PendingPageNav::Pop => {
+                            if let Some(popped) = stack.pop() {
+                                inner.page_states.remove(&popped.id);
+                                remove_canvas_frame_scroll(&self.owner_name, popped.id);
+                                let new_top = stack.top().id;
+                                set_active_canvas_frame(&self.owner_name, new_top, None);
+                                navigated = true;
+                            }
+                        }
+                        PendingPageNav::Replace { page_name, params } => {
+                            match stack.replace(&page_name, params) {
+                                Ok((old_id, new_id)) => {
+                                    inner.page_states.remove(&old_id);
+                                    remove_canvas_frame_scroll(&self.owner_name, old_id);
+                                    set_active_canvas_frame(&self.owner_name, new_id, Some(0));
+                                    navigated = true;
+                                }
+                                Err(msg) => diagnostics.push(msg),
+                            }
+                        }
+                    }
+                    if navigated {
+                        if let Ok(mut guard) = self.canvas_buf.lock() {
+                            guard.clear_regions();
+                        }
+                        collected.push(LuaHandlerAction::PageNavigated);
+                    }
+                }
+
+                LuaEventDispatchOutcome {
+                    handled_by_script: true,
+                    consumed: matches!(ret_val, Value::Boolean(true)),
+                    actions: collected,
+                    diagnostics,
+                    error: None,
+                }
+            }
             Err(e) => {
                 let msg = e.to_string();
                 inner.last_error = Some(msg.clone());
@@ -1117,6 +1934,7 @@ impl LuaCanvasInstance {
                     handled_by_script: true,
                     consumed: false,
                     actions: Vec::new(),
+                    diagnostics,
                     error: Some(msg),
                 }
             }

@@ -43,7 +43,7 @@ Global borders live in `Config.border`. A container with no local `border` inher
 | `src/runtime/` | Resource registry, Lua-only parse/validation pipeline, diagnostics, last-known-good state, file watcher, debouncer, reload coordinator. |
 | `src/system/` | System snapshot collection and Linux/desktop/session helpers. |
 | `src/terminal/` | Crossterm terminal lifecycle, input abstraction, centralized frame renderer, diagnostics. |
-| `src/ui/interaction.rs` | Runtime-owned focus model, capture mode, pointer capture, stateful pages, and circuit-breaker. |
+| `src/ui/interaction.rs` | Runtime-owned focus model, capture mode, pointer capture, per-container page stack (`PageStack`/`PageFrame`, no Lua overlays), and circuit-breaker. |
 | `src/lua/editor.rs` | Native `egotop.line_editor`, `egotop.fuzzy`, grapheme clusters, and per-invocation sandbox hooks. |
 | `src/ui/canvas.rs` | Native `Canvas`, `CanvasNode`, `TextNode`, `AnimationNode`, `CanvasLayoutConfig`, `NodeLayout`, and deterministic automatic tiling layout engine (`compute_canvas_layout`). |
 | `src/ui/container.rs` | `ContainerConfig` owning `Canvas`, border resolution, container style/size types. |

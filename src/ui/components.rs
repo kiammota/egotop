@@ -186,6 +186,63 @@ impl ComponentAnimationStore {
         crate::lua::effects::LuaEventDispatchOutcome::default()
     }
 
+    /// Snapshots all container page stacks (names, params, per-frame scroll offsets)
+    /// into the reload store before clearing animations on a successful hot-reload.
+    pub fn save_page_stack_snapshots(&self) {
+        for state in self.states.values() {
+            if let ComponentAnimState::LuaCanvas(st) = state
+                && let Some(frames) = st.instance.snapshot_page_stack()
+            {
+                crate::lua::effects::save_page_stack_snapshot(&st.instance.owner_name, frames);
+            }
+        }
+    }
+
+    /// Returns the active page stack depth for `container_id` (`1` if non-paged or at root).
+    pub fn container_page_depth(&self, container_id: &str) -> usize {
+        if let Some(ComponentAnimState::LuaCanvas(st)) = self.states.get(container_id) {
+            return st.instance.page_depth();
+        }
+        let prefix = format!("{container_id}::node::");
+        for (key, state) in &self.states {
+            if key.starts_with(&prefix)
+                && let ComponentAnimState::LuaCanvas(st) = state
+            {
+                let d = st.instance.page_depth();
+                if d > 1 {
+                    return d;
+                }
+            }
+        }
+        1
+    }
+
+    /// Engine-level pop (e.g. `Esc` when handler did not consume and depth > 1).
+    /// Restores previous frame's scroll and immediately invalidates clickable regions.
+    pub fn pop_container_page(&mut self, container_id: &str) -> bool {
+        if let Some(ComponentAnimState::LuaCanvas(st)) = self.states.get_mut(container_id)
+            && st.instance.pop_page()
+        {
+            return true;
+        }
+        let prefix = format!("{container_id}::node::");
+        let mut node_keys: Vec<String> = self
+            .states
+            .keys()
+            .filter(|k| k.starts_with(&prefix))
+            .cloned()
+            .collect();
+        node_keys.sort();
+        for key in node_keys {
+            if let Some(ComponentAnimState::LuaCanvas(st)) = self.states.get_mut(&key)
+                && st.instance.pop_page()
+            {
+                return true;
+            }
+        }
+        false
+    }
+
     pub fn canvas_overlay(&self, name: &str) -> Option<&LuaCanvasState> {
         self.canvas_overlays.get(name)
     }

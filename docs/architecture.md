@@ -116,4 +116,4 @@ The ownership invariants are enforced directly by Rust types and module privacy 
 
 ## Interactivity & Focus Architecture
 
-Focus, text capture, pointer capture, stateful pages, and handler circuit-breakers are owned in Rust (`src/ui/interaction.rs`), while Lua panels implement `M.on_event(ev, ctx)` and register local-coordinate regions via `canvas:region` / `canvas:text_region`. See [docs/specs/interaction.md](specs/interaction.md) and [docs/lua-api/interaction.md](lua-api/interaction.md).
+Focus, text capture, pointer capture, per-container page stacks (`PageStack`/`PageFrame` with per-`(container, frame)` scroll and zero Lua overlays), and handler circuit-breakers are owned in Rust (`src/ui/interaction.rs`), while Lua panels implement `M.on_event(ev, ctx)` and register local-coordinate regions via `canvas:region` / `canvas:text_region`. See [docs/specs/interaction.md](specs/interaction.md) and [docs/lua-api/interaction.md](lua-api/interaction.md).

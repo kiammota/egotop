@@ -671,7 +671,12 @@ impl App {
             self.interaction.record_handler_success(container_id);
         }
 
+        if let Some(diag) = outcome.diagnostics.first() {
+            self.set_toast(format!("Page navigation ({container_id}): {diag}"));
+        }
+
         let mut needs_redraw = false;
+        let mut page_navigated = false;
         for action in outcome.actions {
             match action {
                 crate::lua::effects::LuaHandlerAction::SetCapture(mode) => {
@@ -692,6 +697,16 @@ impl App {
                 }
                 crate::lua::effects::LuaHandlerAction::RequestRedraw
                 | crate::lua::effects::LuaHandlerAction::SetScroll(_) => {
+                    needs_redraw = true;
+                }
+                crate::lua::effects::LuaHandlerAction::PageNavigated => {
+                    // Switching pages NEVER changes focus, ALWAYS resets capture to None,
+                    // and leaves regions invalidated until the next frame render.
+                    if self.interaction.focused() == Some(container_id) {
+                        self.interaction
+                            .set_capture(crate::ui::interaction::CaptureMode::None);
+                    }
+                    page_navigated = true;
                     needs_redraw = true;
                 }
                 crate::lua::effects::LuaHandlerAction::RunCommand(cmd_str) => {
@@ -720,7 +735,11 @@ impl App {
                 self.interaction.focused().map(str::to_string),
                 self.interaction.capture(),
             );
-            self.anim_store.refresh_container_canvas(container_id);
+            // When a page push/pop/replace just occurred, keep regions invalidated
+            // for any remaining events in this input drain pass until the next frame render.
+            if !page_navigated {
+                self.anim_store.refresh_container_canvas(container_id);
+            }
         }
 
         outcome.consumed
@@ -1334,6 +1353,17 @@ impl App {
                         );
                         self.anim_store.refresh_container_canvas(&focused);
                     }
+                    return Ok(());
+                }
+                // Esc precedence (2): if handler did not consume and depth > 1, engine pops page
+                // (never changes focus, resets capture to none, invalidates regions until next render).
+                if key.code == KeyCode::Esc && self.anim_store.pop_container_page(&focused) {
+                    self.interaction
+                        .set_capture(crate::ui::interaction::CaptureMode::None);
+                    crate::lua::effects::publish_focus_render_state(
+                        self.interaction.focused().map(str::to_string),
+                        self.interaction.capture(),
+                    );
                     return Ok(());
                 }
             }
@@ -2155,6 +2185,7 @@ impl App {
         if commit.full_reload || commit.config_updated {
             self.view_mode = self.config.general.view_mode;
             self.refresh_container_ids();
+            self.anim_store.save_page_stack_snapshots();
             self.anim_store.clear();
             self.effect = BackgroundPipeline::from_config_and_lua(
                 &self.config.background,
