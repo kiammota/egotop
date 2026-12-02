@@ -53,7 +53,6 @@ The command registry in `src/command/registry.rs` defines the commands that appe
 | `:animation [action] [arg]` | `:anim` | Open animation picker or control supported scene playback. |
 | `:background <action> [arg]` | `:bg` | List, select, add, remove, pause, resume, toggle, stop, or speed-scale background layers. |
 | `:intro <name/set/replay/off>` | — | Play a named intro, explicitly set a name, replay, or disable the startup intro. |
-| `:canvas <container-id> <name/off/pause/resume>` | — | Assign/control a container Canvas script. |
 | `:border [target/style] [style/color]` | `:borders` | Change global border style, target a container/background border, or set a border glyph property. |
 | `:layout [load\|mode] [name]` | — | Change view mode or load a layout preset. |
 | `:container <subcommand> ...` | — | List, inspect, add, remove, set, gradient, or reset containers. |
@@ -78,7 +77,6 @@ The command registry in `src/command/registry.rs` defines the commands that appe
 :background remove matrix
 :intro curtains
 :intro replay
-:canvas system delorean
 :border double
 :border system ascii
 :border system color #39FF88
@@ -87,7 +85,7 @@ The command registry in `src/command/registry.rs` defines the commands that appe
 :reload
 ```
 
-` :animation play <name>` is for supported user scene entries; built-in intro transitions belong to `:intro <name>`. Container Canvas assignment uses `:canvas`.
+` :animation play <name>` is for supported user scene entries; built-in intro transitions belong to `:intro <name>`.
 
 The `:set` command currently recognizes background properties such as `background` and `background.transparent`, container presentation properties such as `containers.transparent` and `containers.background`, global `border.style`, and theme border glyph properties under `border.<property>`. Unknown property names are rejected with a toast.
 

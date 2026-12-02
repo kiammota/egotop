@@ -3,9 +3,9 @@ use crate::animation::{
     BackgroundPipeline, TransitionPlayer,
 };
 use crate::command::{
-    AnimationAction, BackgroundCommand, BorderCommand, CanvasCommand, CommandLineState,
-    CommandRegistry, CompletionContext, ContainerCommand, ContainerProperty, IntroCommand,
-    LayoutSelection, ParsedCommand, parse_command,
+    AnimationAction, BackgroundCommand, BorderCommand, CommandLineState, CommandRegistry,
+    CompletionContext, ContainerCommand, ContainerProperty, IntroCommand, LayoutSelection,
+    ParsedCommand, parse_command,
 };
 use crate::config::{
     BorderStyle, Config, EffectKind, StartupMode, StartupTrigger, ThemeEntry, ViewMode,
@@ -1289,103 +1289,7 @@ impl App {
                     }
                 }
             },
-            ParsedCommand::Canvas(cmd) => match cmd {
-                CanvasCommand::Set {
-                    container_id,
-                    script,
-                } => {
-                    if !has_container(&self.config.ui.containers, &container_id) {
-                        self.set_toast(format!("Unknown container '{container_id}'"));
-                    } else {
-                        match crate::lua::validate_script_for_slot(
-                            &script,
-                            crate::animation::AnimSlotKind::Canvas,
-                        ) {
-                            Ok(()) => {
-                                if let Some(c) = self
-                                    .config
-                                    .ui
-                                    .containers
-                                    .iter_mut()
-                                    .find(|c| c.name == container_id)
-                                {
-                                    c.kind = ComponentKind::Canvas;
-                                    c.category = ComponentCategory::Animated;
-                                    c.inline_lua = None;
-                                    c.content.preset = None;
-                                    c.content.script = Some(script.clone());
-                                }
-                                self.anim_store.resume_canvas(&container_id);
-                                self.set_toast(format!(
-                                    "Canvas '{script}' assigned to '{container_id}' (layout reload required)"
-                                ));
-                            }
-                            Err(e) => self.set_toast(e),
-                        }
-                    }
-                }
-                CanvasCommand::Off { container_id } => {
-                    if !has_container(&self.config.ui.containers, &container_id) {
-                        self.set_toast(format!("Unknown container '{container_id}'"));
-                    } else if let Some(c) = self
-                        .config
-                        .ui
-                        .containers
-                        .iter_mut()
-                        .find(|c| c.name == container_id)
-                    {
-                        c.kind = ComponentKind::Text;
-                        c.category = ComponentCategory::Static;
-                        c.inline_lua = None;
-                        c.content.script = None;
-                        c.content.preset = None;
-                        self.anim_store.resume_canvas(&container_id);
-                        self.set_toast(format!("Canvas animation cleared from '{container_id}'"));
-                    }
-                }
-                CanvasCommand::Pause { container_id } => {
-                    if !has_container(&self.config.ui.containers, &container_id) {
-                        self.set_toast(format!("Unknown container '{container_id}'"));
-                    } else if !self
-                        .config
-                        .ui
-                        .containers
-                        .iter()
-                        .any(|c| c.name == container_id && c.kind == ComponentKind::Canvas)
-                    {
-                        self.set_toast(format!(
-                            "Container '{container_id}' has no Canvas animation"
-                        ));
-                    } else if self.anim_store.pause_canvas(&container_id) {
-                        self.set_toast(format!("Canvas animation paused for '{container_id}'"));
-                    } else {
-                        self.set_toast(format!(
-                            "Canvas animation already paused for '{container_id}'"
-                        ));
-                    }
-                }
-                CanvasCommand::Resume { container_id } => {
-                    if !has_container(&self.config.ui.containers, &container_id) {
-                        self.set_toast(format!("Unknown container '{container_id}'"));
-                    } else if !self
-                        .config
-                        .ui
-                        .containers
-                        .iter()
-                        .any(|c| c.name == container_id && c.kind == ComponentKind::Canvas)
-                    {
-                        self.set_toast(format!(
-                            "Container '{container_id}' has no Canvas animation"
-                        ));
-                    } else if self.anim_store.resume_canvas(&container_id) {
-                        self.set_toast(format!("Canvas animation resumed for '{container_id}'"));
-                    } else {
-                        self.set_toast(format!(
-                            "Canvas animation is not paused for '{container_id}'"
-                        ));
-                    }
-                }
-            },
+
             ParsedCommand::Layout(None) => {
                 self.customizer.open_tab(CustomizerTab::Layout);
             }

@@ -5,7 +5,6 @@ pub enum CompletionProviderKind {
     Animation,
     Background,
     Intro,
-    Canvas,
     Border,
     Layout,
     Container,
@@ -113,14 +112,6 @@ impl CommandRegistry {
                     usage: ":intro <name|replay|off>",
                     args: &[],
                     provider: CompletionProviderKind::Intro,
-                },
-                CommandDescriptor {
-                    name: "canvas",
-                    aliases: &[],
-                    description: "Set or control a container canvas animation",
-                    usage: ":canvas <container_id> <name|off|pause|resume>",
-                    args: &[],
-                    provider: CompletionProviderKind::Canvas,
                 },
                 CommandDescriptor {
                     name: "border",

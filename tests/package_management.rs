@@ -440,13 +440,12 @@ fn t16_through_t27_install_coexist_switch_rollback_remove_and_rebuild() {
         anim_store: ComponentAnimationStore::new(),
         lua_anim: None,
     };
-    rt_state.anim_store.pause_canvas("stale_container");
 
     let p1 = switch_runtime_profile(&pkg_paths, "matrix@1.0.0", &mut rt_state).unwrap();
     assert_eq!(p1.display_label(), "matrix@1.0.0");
     assert_eq!(rt_state.config.general.name, "Matrix V1");
     assert!(
-        !rt_state.anim_store.is_canvas_paused("stale_container"),
+        rt_state.anim_store.get("stale_container").is_none(),
         "previous runtime resources must be cleared"
     );
 

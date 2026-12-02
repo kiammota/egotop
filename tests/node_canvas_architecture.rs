@@ -647,6 +647,6 @@ fn default_egotop_lua_renders_node_based_canvas_end_to_end() {
             rendered_text.push_str(buf[(x, y)].symbol());
         }
     }
-    assert!(rendered_text.contains("Canvas"));
+    assert!(rendered_text.contains("Background"));
     assert!(rendered_text.contains("Monitoring system telemetry"));
 }

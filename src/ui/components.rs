@@ -83,7 +83,6 @@ pub enum ComponentAnimState {
 pub struct ComponentAnimationStore {
     states: HashMap<String, ComponentAnimState>,
     canvas_overlays: HashMap<String, LuaCanvasState>,
-    paused_canvases: HashSet<String>,
 }
 
 impl ComponentAnimationStore {
@@ -94,21 +93,6 @@ impl ComponentAnimationStore {
     pub fn clear(&mut self) {
         self.states.clear();
         self.canvas_overlays.clear();
-        self.paused_canvases.clear();
-    }
-
-    /// Pause updates for a container-local Canvas without discarding its last frame.
-    pub fn pause_canvas(&mut self, name: &str) -> bool {
-        self.paused_canvases.insert(name.to_string())
-    }
-
-    /// Resume updates for a container-local Canvas.
-    pub fn resume_canvas(&mut self, name: &str) -> bool {
-        self.paused_canvases.remove(name)
-    }
-
-    pub fn is_canvas_paused(&self, name: &str) -> bool {
-        self.paused_canvases.contains(name)
     }
 
     pub fn get(&self, name: &str) -> Option<&ComponentAnimState> {
@@ -160,8 +144,6 @@ impl ComponentAnimationStore {
             .retain(|name, _| active_state_keys.contains(name));
         self.canvas_overlays
             .retain(|name, _| active_containers.contains(name));
-        self.paused_canvases
-            .retain(|name| active_containers.contains(name));
 
         for placed in &layout.containers {
             let cont = &placed.config;
@@ -203,16 +185,12 @@ impl ComponentAnimationStore {
             if !cont.canvas.is_empty() {
                 let local_area = Rect::new(0, 0, w, h);
                 let allocations = cont.canvas.compute_allocations(local_area);
-                let canvas_paused = self.paused_canvases.contains(&cont.name);
                 for alloc in allocations {
                     let Some(CanvasNode::Animation(anim_node)) =
                         cont.canvas.nodes().get(alloc.index)
                     else {
                         continue;
                     };
-                    if canvas_paused {
-                        continue;
-                    }
                     let state_key = Canvas::node_state_key(&cont.name, alloc.index);
                     let nw = alloc.rect.width.max(1);
                     let nh = alloc.rect.height.max(1);
@@ -244,8 +222,6 @@ impl ComponentAnimationStore {
                         .to_string();
                     (sname, None)
                 };
-
-                let canvas_paused = self.paused_canvases.contains(&cont.name);
                 let needs_recreate = match self.states.get(&cont.name) {
                     Some(ComponentAnimState::LuaCanvas(st)) => st.script_key != script_key,
                     _ => true,
@@ -274,9 +250,7 @@ impl ComponentAnimationStore {
                             theme,
                         )
                     };
-                    if !canvas_paused {
-                        instance.update(dt_secs, speed);
-                    }
+                    instance.update(dt_secs, speed);
                     self.states.insert(
                         cont.name.clone(),
                         ComponentAnimState::LuaCanvas(LuaCanvasState {
@@ -295,9 +269,7 @@ impl ComponentAnimationStore {
                         st.width = w;
                         st.height = h;
                     }
-                    if !canvas_paused {
-                        st.instance.update(dt_secs, speed);
-                    }
+                    st.instance.update(dt_secs, speed);
                 }
                 continue;
             }
@@ -1242,31 +1214,5 @@ fn fill_bg(buf: &mut Buffer, area: Rect, bg: Color) {
                 cell.set_bg(bg);
             }
         }
-    }
-}
-
-#[cfg(test)]
-mod canvas_pause_tests {
-    use super::ComponentAnimationStore;
-
-    #[test]
-    fn canvas_pause_and_resume_are_idempotent() {
-        let mut store = ComponentAnimationStore::new();
-
-        assert!(!store.is_canvas_paused("system"));
-        assert!(store.pause_canvas("system"));
-        assert!(store.is_canvas_paused("system"));
-        assert!(!store.pause_canvas("system"));
-        assert!(store.resume_canvas("system"));
-        assert!(!store.is_canvas_paused("system"));
-        assert!(!store.resume_canvas("system"));
-    }
-
-    #[test]
-    fn clearing_animation_store_clears_paused_canvas_state() {
-        let mut store = ComponentAnimationStore::new();
-        store.pause_canvas("system");
-        store.clear();
-        assert!(!store.is_canvas_paused("system"));
     }
 }

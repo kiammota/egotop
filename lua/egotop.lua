@@ -55,7 +55,7 @@ registry:register("distro", egotop.container({
     },
     content = {
         egotop.text({
-            content = "    /\\\n   /__\\\n\nCanvas      :canvas\nBackground  :background\nIntro       :intro\nWrite/Quit  :write / :quit",
+            content = "    /\\\n   /__\\\n\nBackground  :background\nIntro       :intro\nWrite/Quit  :write / :quit",
             alignment = "left",
             foreground = {
                 color = "#39FF88",

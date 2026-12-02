@@ -526,7 +526,7 @@ fn full_dashboard_and_cursor_startup_render_via_test_backend() {
     }
     assert!(dumped.contains("system"));
     assert!(dumped.contains("DeLorean DMC-12") || dumped.contains("delorean dmc-12"));
-    assert!(dumped.contains(":canvas"));
+    assert!(dumped.contains(":intro"));
     assert!(dumped.contains(":background"));
     assert!(dumped.contains("━"));
 

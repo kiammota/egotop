@@ -4,8 +4,8 @@ pub mod registry;
 
 pub use completion::{CompletionContext, CompletionEngine, CompletionItem, CompletionResult};
 pub use parser::{
-    AnimationAction, BackgroundCommand, BorderCommand, CanvasCommand, ContainerCommand,
-    ContainerProperty, IntroCommand, LayoutSelection, ParsedCommand, parse_command,
+    AnimationAction, BackgroundCommand, BorderCommand, ContainerCommand, ContainerProperty,
+    IntroCommand, LayoutSelection, ParsedCommand, parse_command,
 };
 pub use registry::{CommandDescriptor, CommandRegistry, CompletionProviderKind};
 

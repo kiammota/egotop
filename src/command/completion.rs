@@ -241,39 +241,7 @@ impl CompletionEngine {
                         Vec::new()
                     }
                 }
-                CompletionProviderKind::Canvas => {
-                    let p = current_token.to_ascii_lowercase();
-                    if prev_args.is_empty() {
-                        complete_from_pairs(
-                            &p,
-                            &ctx.containers
-                                .iter()
-                                .map(|n| (n.as_str(), "Canvas container"))
-                                .collect::<Vec<_>>(),
-                            None,
-                        )
-                    } else if prev_args.len() == 1
-                        && ctx
-                            .containers
-                            .iter()
-                            .any(|c| c.eq_ignore_ascii_case(&prev_args[0]))
-                    {
-                        let mut items = complete_from_pairs(
-                            &p,
-                            &[
-                                ("off", "Disable this canvas"),
-                                ("clear", "Clear this canvas"),
-                                ("pause", "Pause this canvas"),
-                                ("resume", "Resume this canvas"),
-                            ],
-                            None,
-                        );
-                        items.extend(script_completions(crate::animation::AnimSlotKind::Canvas));
-                        items
-                    } else {
-                        Vec::new()
-                    }
-                }
+
                 CompletionProviderKind::Border => {
                     complete_border(&prev_args, &current_token, ctx.containers)
                 }
@@ -828,8 +796,8 @@ mod tests {
         let q = tokenize_command_line(":background set ", 16);
         assert_eq!(q.query.arg_index, 2);
         assert_eq!(q.query.tokens, ["set"]);
-        let q = tokenize_command_line(":canvas \"hello panel\" de", 24);
-        assert_eq!(q.command.as_deref(), Some(":canvas"));
+        let q = tokenize_command_line(":border \"hello panel\" do", 24);
+        assert_eq!(q.command.as_deref(), Some(":border"));
         assert_eq!(q.query.arg_index, 2);
         assert_eq!(q.query.tokens, ["hello panel"]);
     }
@@ -871,14 +839,10 @@ mod tests {
                 .iter()
                 .any(|i| i.insert_text == "christmas_tree")
         );
-        let canvas = CompletionEngine::complete(":canvas ", 8, &registry, &ctx);
-        assert_eq!(
-            canvas
-                .items
-                .iter()
-                .map(|i| i.insert_text.as_str())
-                .collect::<Vec<_>>(),
-            ["system"]
+        let removed = CompletionEngine::complete(":canvas ", 8, &registry, &ctx);
+        assert!(
+            removed.items.is_empty(),
+            ":canvas command should be removed"
         );
     }
 }

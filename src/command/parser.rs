@@ -71,22 +71,6 @@ pub enum IntroCommand {
     Set(String),
 }
 
-/// Commands for the `:canvas` slot (per-container animations).
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum CanvasCommand {
-    /// Set a canvas animation on a specific container.
-    Set {
-        container_id: String,
-        script: String,
-    },
-    /// Disable the canvas animation on a container.
-    Off { container_id: String },
-    /// Pause the canvas animation on a container.
-    Pause { container_id: String },
-    /// Resume the canvas animation on a container.
-    Resume { container_id: String },
-}
-
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum BorderCommand {
     GlobalStyle(BorderStyle),
@@ -113,7 +97,6 @@ pub enum ParsedCommand {
     },
     Background(BackgroundCommand),
     Intro(IntroCommand),
-    Canvas(CanvasCommand),
     Border(BorderCommand),
     Layout(Option<LayoutSelection>),
     Container(ContainerCommand),
@@ -155,7 +138,6 @@ pub fn parse_command(raw: &str) -> Result<ParsedCommand, String> {
         "animation" | "anim" => parse_animation_command(&rest),
         "background" | "bg" => parse_background_command(&rest),
         "intro" => parse_intro_command(&rest),
-        "canvas" => parse_canvas_command(&rest),
         "border" | "borders" => parse_border_command(&rest),
         "layout" => parse_layout_command(&rest),
         "container" => parse_container_command(&rest),
@@ -396,31 +378,6 @@ fn parse_intro_command(args: &[&str]) -> Result<ParsedCommand, String> {
     };
 
     Ok(ParsedCommand::Intro(cmd))
-}
-
-fn parse_canvas_command(args: &[&str]) -> Result<ParsedCommand, String> {
-    let Some(container_id) = args.first() else {
-        return Err("Usage: :canvas <container_id> <name|off|pause|resume>".to_string());
-    };
-    let container_id = container_id.to_string();
-
-    let Some(sub) = args.get(1).map(|s| s.to_ascii_lowercase()) else {
-        return Err(format!(
-            "Usage: :canvas {container_id} <name|off|pause|resume>"
-        ));
-    };
-
-    let cmd = match sub.as_str() {
-        "off" | "none" | "disable" => CanvasCommand::Off { container_id },
-        "pause" => CanvasCommand::Pause { container_id },
-        "resume" => CanvasCommand::Resume { container_id },
-        script => CanvasCommand::Set {
-            container_id,
-            script: script.to_string(),
-        },
-    };
-
-    Ok(ParsedCommand::Canvas(cmd))
 }
 
 fn parse_layout_command(args: &[&str]) -> Result<ParsedCommand, String> {
