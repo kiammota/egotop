@@ -246,6 +246,10 @@ impl App {
         );
         if let Some(la) = &mut self.lua_anim {
             la.resize(initial_size.width, initial_size.height);
+            if la.is_intro() {
+                // Re-render frame 0 at the actual terminal dimensions before the first draw.
+                la.render_initial_frame();
+            }
         }
 
         let now0 = Instant::now();

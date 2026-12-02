@@ -175,6 +175,7 @@ impl LuaAnimationRuntime {
         if duration_ms > 0 {
             *rt.shared.duration_limit_ms.lock().unwrap() = Some(duration_ms as f32);
         }
+        rt.render_initial_frame();
         rt
     }
 
@@ -644,6 +645,69 @@ impl LuaAnimationRuntime {
         Some(ctx)
     }
 
+    /// Renders the initial frame (`t = 0`) for shader-based animations immediately after setup
+    /// or resize, bypassing the FPS accumulator so the first draw never flashes underlying UI.
+    pub fn render_initial_frame(&mut self) {
+        if *self.shared.finished.lock().unwrap() || self.shared.paused {
+            return;
+        }
+        let Some(lua) = self.lua.clone() else {
+            return;
+        };
+        self.step_shader(&lua, 0.0);
+    }
+
+    fn step_shader(&mut self, lua: &Lua, step_dt: f32) {
+        let shader_mod_key_present = self.shared.shader_module.lock().unwrap().is_some();
+        if !shader_mod_key_present {
+            return;
+        }
+        let (cw, ch) = self.effective_canvas_dims();
+        let t_secs = self.shared.elapsed_ms / 1000.0;
+        let theme = Theme::from_config(&crate::config::ThemeConfig::default());
+        let ctx_opt = self.build_shader_ctx(lua, cw, ch, step_dt);
+
+        let mod_tbl_opt = self
+            .shared
+            .shader_module
+            .lock()
+            .unwrap()
+            .as_ref()
+            .and_then(|k| lua.registry_value::<Table>(k).ok());
+
+        if let (Some(mod_tbl), Some(ctx)) = (mod_tbl_opt, ctx_opt) {
+            let mut init_called = self.shared.shader_init_called.lock().unwrap();
+            if !*init_called {
+                *init_called = true;
+                if let Ok(Value::Function(init_fn)) = mod_tbl.get::<Value>("init")
+                    && let Err(e) = init_fn.call::<()>(ctx.clone())
+                {
+                    self.last_error = Some(e.to_string());
+                }
+            }
+            drop(init_called);
+
+            if let Ok(Value::Function(upd_fn)) = mod_tbl.get::<Value>("update")
+                && let Err(e) = upd_fn.call::<()>((step_dt, t_secs, ctx.clone()))
+            {
+                self.last_error = Some(e.to_string());
+            }
+
+            {
+                let mut guard = self.shared.canvas_buf.lock().unwrap();
+                guard.resize(cw, ch);
+                guard.begin_frame();
+            }
+            let canvas_handle =
+                LuaCanvasHandle::new(Arc::clone(&self.shared.canvas_buf), theme);
+            if let Ok(Value::Function(ren_fn)) = mod_tbl.get::<Value>("render")
+                && let Err(e) = ren_fn.call::<()>((canvas_handle, ctx))
+            {
+                self.last_error = Some(e.to_string());
+            }
+        }
+    }
+
     pub fn update(&mut self, dt_secs: f32) {
         if *self.shared.finished.lock().unwrap() || self.shared.paused {
             return;
@@ -660,7 +724,7 @@ impl LuaAnimationRuntime {
         self.shared.dt_secs = step_dt;
         self.shared.elapsed_ms += step_dt * 1000.0;
 
-        let Some(lua) = self.lua.as_ref() else {
+        let Some(lua) = self.lua.clone() else {
             return;
         };
 
@@ -772,60 +836,14 @@ impl LuaAnimationRuntime {
         }
 
         // 5. Shader lifecycle (`init(ctx)` / `update(dt, t, ctx)` / `render(canvas, ctx)`)
-        let shader_mod_key_present = self.shared.shader_module.lock().unwrap().is_some();
-        if shader_mod_key_present {
-            let (cw, ch) = self.effective_canvas_dims();
-            let t_secs = self.shared.elapsed_ms / 1000.0;
-            let theme = Theme::from_config(&crate::config::ThemeConfig::default());
-            let ctx_opt = self.build_shader_ctx(lua, cw, ch, step_dt);
-
-            let mod_tbl_opt = self
-                .shared
-                .shader_module
-                .lock()
-                .unwrap()
-                .as_ref()
-                .and_then(|k| lua.registry_value::<Table>(k).ok());
-
-            if let (Some(mod_tbl), Some(ctx)) = (mod_tbl_opt, ctx_opt) {
-                let mut init_called = self.shared.shader_init_called.lock().unwrap();
-                if !*init_called {
-                    *init_called = true;
-                    if let Ok(Value::Function(init_fn)) = mod_tbl.get::<Value>("init")
-                        && let Err(e) = init_fn.call::<()>(ctx.clone())
-                    {
-                        self.last_error = Some(e.to_string());
-                    }
-                }
-                drop(init_called);
-
-                if let Ok(Value::Function(upd_fn)) = mod_tbl.get::<Value>("update")
-                    && let Err(e) = upd_fn.call::<()>((step_dt, t_secs, ctx.clone()))
-                {
-                    self.last_error = Some(e.to_string());
-                }
-
-                {
-                    let mut guard = self.shared.canvas_buf.lock().unwrap();
-                    guard.resize(cw, ch);
-                    guard.begin_frame();
-                }
-                let canvas_handle =
-                    LuaCanvasHandle::new(Arc::clone(&self.shared.canvas_buf), theme);
-                if let Ok(Value::Function(ren_fn)) = mod_tbl.get::<Value>("render")
-                    && let Err(e) = ren_fn.call::<()>((canvas_handle, ctx))
-                {
-                    self.last_error = Some(e.to_string());
-                }
-            }
-
-            if let Some(limit_ms) = *self.shared.duration_limit_ms.lock().unwrap()
-                && self.shared.elapsed_ms >= limit_ms
-            {
-                *self.shared.finished.lock().unwrap() = true;
-                *self.shared.reveal_progress.lock().unwrap() = 1.0;
-                self.shared.canvas_buf.lock().unwrap().begin_frame();
-            }
+        self.step_shader(&lua, step_dt);
+        if self.shared.shader_module.lock().unwrap().is_some()
+            && let Some(limit_ms) = *self.shared.duration_limit_ms.lock().unwrap()
+            && self.shared.elapsed_ms >= limit_ms
+        {
+            *self.shared.finished.lock().unwrap() = true;
+            *self.shared.reveal_progress.lock().unwrap() = 1.0;
+            self.shared.canvas_buf.lock().unwrap().begin_frame();
         }
     }
 

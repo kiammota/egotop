@@ -487,6 +487,19 @@ fn sakura_intro_loads_renders_and_finishes_within_duration() {
     assert!(intro.is_intro());
     assert!(!intro.is_finished());
 
+    // Frame 0 must already cover the buffer without flashing dashboard content underneath.
+    let area = Rect::new(0, 0, 100, 30);
+    let mut frame0 = Buffer::empty(area);
+    for y in 0..30 {
+        frame0.set_string(0, y, "DASHBOARD_LEAK_SENTINEL", ratatui::style::Style::default());
+    }
+    intro.compose_intro(&mut frame0, area, &theme);
+    let frame0_rendered: String = frame0.content().iter().map(|c| c.symbol()).collect();
+    assert!(
+        !frame0_rendered.contains("DASHBOARD_LEAK_SENTINEL"),
+        "frame 0 of intro must cover the entire buffer without flashing dashboard content"
+    );
+
     // Advance mid-intro and render
     for _ in 0..10 {
         intro.update(0.05);
