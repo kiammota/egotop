@@ -7,6 +7,7 @@ pub mod manifest;
 pub mod remote;
 pub mod runtime_switch;
 pub mod security;
+pub mod update;
 
 pub use archive::{
     InstallOutcome, InstallResolution, PublishOutcome, PublishProgress, PublishedPackageSummary,
@@ -57,4 +58,8 @@ pub use runtime_switch::{
 pub use security::{
     SecurityAuditReport, SecurityCategory, SecurityViolation, audit_lua_bytes,
     audit_package_directory, audit_package_directory_with_limits,
+};
+pub use update::{
+    ConflictResolution, GitChangeSummary, UpdateResult, select_update_targets,
+    update_installed_remote_record,
 };
