@@ -1,3 +1,4 @@
+use crate::cli::ui::writeln_stdout;
 use anyhow::Result;
 use clap::{Args, Subcommand};
 
@@ -15,11 +16,13 @@ pub enum ContextCommand {
 
 pub fn handle(args: ContextArgs) -> Result<i32> {
     match args.command {
-        ContextCommand::List => {
-            println!(
-                "No contexts available: runtime contexts are not implemented in this version of egotop."
-            );
-            Ok(0)
-        }
+        ContextCommand::List => list_command(),
     }
+}
+
+pub fn list_command() -> Result<i32> {
+    let _ = writeln_stdout(
+        "No contexts available: runtime contexts are not implemented in this version of egotop.",
+    )?;
+    Ok(0)
 }
