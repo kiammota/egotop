@@ -1091,10 +1091,10 @@ impl LuaCanvasInstance {
         let Ok(state_tbl) = lua.create_table() else {
             return;
         };
-        if let Some(fields) = &inline.fields {
-            if let Ok(fields_tbl) = lua.create_sequence_from(fields.iter().cloned()) {
-                let _ = state_tbl.set("fields", fields_tbl);
-            }
+        if let Some(fields) = &inline.fields
+            && let Ok(fields_tbl) = lua.create_sequence_from(fields.iter().cloned())
+        {
+            let _ = state_tbl.set("fields", fields_tbl);
         }
         let Ok(state_key) = lua.create_registry_value(state_tbl) else {
             return;
@@ -1374,8 +1374,8 @@ fn build_script_ctx(
     Ok(ctx)
 }
 
-/// Hosts a Lua effect module (`effects.<name>`) behind EgoTop's `BackgroundEffect` trait,
-/// rendering strictly onto the background's exclusive `CanvasBuffer` at its configured FPS.
+// Hosts a Lua effect module (`effects.<name>`) behind EgoTop's `BackgroundEffect` trait,
+// rendering strictly onto the background's exclusive `CanvasBuffer` at its configured FPS.
 
 /// Normalized interaction event delivered to a container's `M.on_event(ev, ctx)` callback.
 #[derive(Debug, Clone)]
@@ -1599,8 +1599,8 @@ impl LuaCanvasInstance {
         // Ensure M.init(ctx) ran at least once before first event
         if !inner.init_called {
             inner.init_called = true;
-            if let Ok(Value::Function(init_fn)) = fx.get::<Value>("init") {
-                if let Ok(init_ctx) = build_script_ctx(
+            if let Ok(Value::Function(init_fn)) = fx.get::<Value>("init")
+                && let Ok(init_ctx) = build_script_ctx(
                     &self.owner_name,
                     &self.owner_description,
                     &self.theme_snapshot,
@@ -1611,20 +1611,20 @@ impl LuaCanvasInstance {
                     inner.elapsed,
                     inner.fps,
                     Some(st.clone()),
-                ) {
-                    let _ = attach_page_ctx_fields(
-                        &inner.lua,
-                        &init_ctx,
-                        inner.page_stack.as_ref(),
-                        &mut inner.page_states,
-                    );
-                    let _ = crate::lua::editor::run_with_invocation_limits(
-                        &inner.lua,
-                        crate::lua::editor::HANDLER_INSTRUCTION_BUDGET,
-                        crate::lua::editor::INVOCATION_WALL_TIMEOUT_MS,
-                        || init_fn.call::<()>(init_ctx),
-                    );
-                }
+                )
+            {
+                let _ = attach_page_ctx_fields(
+                    &inner.lua,
+                    &init_ctx,
+                    inner.page_stack.as_ref(),
+                    &mut inner.page_states,
+                );
+                let _ = crate::lua::editor::run_with_invocation_limits(
+                    &inner.lua,
+                    crate::lua::editor::HANDLER_INSTRUCTION_BUDGET,
+                    crate::lua::editor::INVOCATION_WALL_TIMEOUT_MS,
+                    || init_fn.call::<()>(init_ctx),
+                );
             }
         }
 

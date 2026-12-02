@@ -1414,7 +1414,7 @@ fn global_border_style_applies_to_all_containers_and_none_removes_all() {
             layout
                 .containers
                 .iter()
-                .all(|c| c.outer_rect.bottom() <= area.bottom() - 1),
+                .all(|c| c.outer_rect.bottom() < area.bottom()),
             "dashboard layout must leave bottom row free for Vim command line"
         );
 
@@ -4249,7 +4249,7 @@ fn unified_background_canvas_layers_borders_and_per_container_canvas_isolation()
         themes: &themes,
         animations: &catalog,
         layouts: &Vec::new(),
-        containers: &vec!["system".to_string(), "hardware".to_string()],
+        containers: &["system".to_string(), "hardware".to_string()],
     };
     let border_comp = CompletionEngine::complete("border d", 8, &reg, &cctx);
     assert!(border_comp.items.iter().any(|i| i.insert_text == "double"));

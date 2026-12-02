@@ -75,7 +75,7 @@ pub struct ProcessInfo {
 }
 
 /// Immutable point-in-time snapshot of all accessible system processes.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Default)]
 pub struct ProcessSnapshot {
     /// Monotonically increasing generation counter; Lua consumers can skip re-building tables
     /// when the generation has not changed.
@@ -85,17 +85,6 @@ pub struct ProcessSnapshot {
     /// True once at least two samples have been collected so CPU deltas are meaningful.
     pub cpu_ready: bool,
     pub processes: Vec<ProcessInfo>,
-}
-
-impl Default for ProcessSnapshot {
-    fn default() -> Self {
-        Self {
-            generation: 0,
-            sampled_at_ms: 0,
-            cpu_ready: false,
-            processes: Vec::new(),
-        }
-    }
 }
 
 /// Stateful per-sample collector that computes CPU deltas between consecutive refreshes.

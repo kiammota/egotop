@@ -68,6 +68,7 @@ pub struct LuaCanvasState {
     pub height: u16,
 }
 
+#[allow(clippy::large_enum_variant)]
 pub enum ComponentAnimState {
     Spinner(SpinnerState),
     Typewriter(TypewriterState),

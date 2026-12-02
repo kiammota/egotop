@@ -115,12 +115,16 @@ fn keyboard_normalization_is_context_independent_and_handles_abnt2_and_shift() {
 
 #[test]
 fn focus_model_header_footer_defaults_ordering_directional_and_overlays() {
-    let mut header = ContainerConfig::default();
-    header.kind = ComponentKind::Header;
+    let header = ContainerConfig {
+        kind: ComponentKind::Header,
+        ..ContainerConfig::default()
+    };
     assert!(!InteractionState::is_container_focusable(&header));
 
-    let mut footer = ContainerConfig::default();
-    footer.name = "footer".into();
+    let footer = ContainerConfig {
+        name: "footer".into(),
+        ..ContainerConfig::default()
+    };
     assert!(!InteractionState::is_container_focusable(&footer));
 
     let body = ContainerConfig::default();

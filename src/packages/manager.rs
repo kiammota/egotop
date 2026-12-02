@@ -54,6 +54,7 @@ impl PackagePaths {
 /// Represents whether Egotop is running the user's original configuration or an isolated
 /// external configuration profile.
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[allow(clippy::large_enum_variant)]
 pub enum ActiveProfileContext {
     Original {
         config_path: PathBuf,
@@ -457,6 +458,7 @@ pub fn resolve_active_profile(paths: &PackagePaths) -> ActiveProfileContext {
 /// - Never removes the user's original configuration.
 /// - Never removes published ZIP archives.
 /// - If the target configuration is currently active, restores the original configuration first.
+///
 /// Returns `(removed_record, restored_to_original)`.
 pub fn remove_configuration(
     paths: &PackagePaths,

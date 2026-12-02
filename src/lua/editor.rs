@@ -551,11 +551,11 @@ impl UserData for LuaLineEditor {
 
                 match ev_type.as_str() {
                     "text" | "paste" => {
-                        if let Ok(text) = ev.get::<String>("text") {
-                            if inner.insert_str(&text) {
-                                changed = true;
-                                value_changed = true;
-                            }
+                        if let Ok(text) = ev.get::<String>("text")
+                            && inner.insert_str(&text)
+                        {
+                            changed = true;
+                            value_changed = true;
                         }
                     }
                     "key" => {

@@ -84,8 +84,8 @@ fn list_command() -> Result<i32> {
     };
 
     println!(
-        "  {:<22} {:<12} {:<10} {:<14} {}",
-        "NAME", "AUTHOR", "VERSION", "IDENTITY", "STATUS"
+        "  {:<22} {:<12} {:<10} {:<14} STATUS",
+        "NAME", "AUTHOR", "VERSION", "IDENTITY"
     );
     let orig_status = if active_identity.is_none() {
         "active"

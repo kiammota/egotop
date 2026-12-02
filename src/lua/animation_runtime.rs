@@ -1015,8 +1015,10 @@ mod intro_compositor_tests {
     #[test]
     fn animation_canvas_context_uses_the_resolved_application_theme() {
         let lua = Lua::new();
-        let mut theme_config = crate::config::ThemeConfig::default();
-        theme_config.primary = "#123456".to_string();
+        let theme_config = crate::config::ThemeConfig {
+            primary: "#123456".to_string(),
+            ..crate::config::ThemeConfig::default()
+        };
         let theme = Theme::from_config(&theme_config);
         let animation = LuaAnimationRuntime::start_with_theme("fade", 40, 12, 30, theme);
         let state = lua.create_table().unwrap();

@@ -231,39 +231,38 @@ impl BackgroundLayerRuntime {
         }
 
         // Unified Lua canvas resolution for all named animations/effects without special-casing any effect.
-        if !matches!(
+        if (!matches!(
             spec.effect,
             BackgroundLayerKind::Gradient | BackgroundLayerKind::CustomAscii
         ) || spec
             .asset
             .as_deref()
-            .is_some_and(|a| crate::lua::resolve_canvas_module_name(a).is_some())
+            .is_some_and(|a| crate::lua::resolve_canvas_module_name(a).is_some()))
+            && let Some(mod_name) = crate::lua::resolve_canvas_module_name(candidate)
         {
-            if let Some(mod_name) = crate::lua::resolve_canvas_module_name(candidate) {
-                let _ = mod_name;
-                let lua_spec = crate::lua::LuaEffectSpec {
-                    name: candidate.to_string(),
-                    fps: 30,
-                    density: spec.density,
-                    speed: spec.speed,
-                    color: spec.color.clone(),
-                    head_color: spec.secondary_color.clone(),
-                    charset: spec.chars.clone(),
-                    spacing: None,
-                    char_glyph: None,
-                    count: None,
-                };
-                let theme = theme_opt
-                    .cloned()
-                    .unwrap_or_else(|| Theme::from_config(&crate::config::ThemeConfig::default()));
-                let adapter =
-                    crate::lua::LuaEffectAdapter::from_spec(lua_spec, width, height, theme);
-                return Self::Lua {
-                    name: candidate.to_ascii_lowercase(),
-                    spec: Box::new(spec),
-                    adapter: Box::new(adapter),
-                };
-            }
+            let _ = mod_name;
+            let lua_spec = crate::lua::LuaEffectSpec {
+                name: candidate.to_string(),
+                fps: 30,
+                density: spec.density,
+                speed: spec.speed,
+                color: spec.color.clone(),
+                head_color: spec.secondary_color.clone(),
+                charset: spec.chars.clone(),
+                spacing: None,
+                char_glyph: None,
+                count: None,
+            };
+            let theme = theme_opt
+                .cloned()
+                .unwrap_or_else(|| Theme::from_config(&crate::config::ThemeConfig::default()));
+            let adapter =
+                crate::lua::LuaEffectAdapter::from_spec(lua_spec, width, height, theme);
+            return Self::Lua {
+                name: candidate.to_ascii_lowercase(),
+                spec: Box::new(spec),
+                adapter: Box::new(adapter),
+            };
         }
 
         match spec.effect {

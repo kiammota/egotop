@@ -702,6 +702,7 @@ fn detail_for(width: u16, height: u16) -> f64 {
     ((width as f64 * height as f64 / 2400.0).sqrt()).clamp(0.0, 1.0)
 }
 
+#[allow(clippy::too_many_arguments)]
 fn raster_line(
     buffer: &mut CanvasBuffer,
     mut x0: i32,
@@ -788,124 +789,6 @@ fn raster_polygon(
 pub struct LuaCanvasHandle {
     buffer: Arc<Mutex<CanvasBuffer>>,
     theme: Theme,
-}
-
-#[cfg(test)]
-mod responsive_canvas_tests {
-    use super::*;
-
-    #[test]
-    fn normalized_geometry_subpixels_shading_and_sampling_rasterize_in_bounds() {
-        let lua = Lua::new();
-        let buffer = Arc::new(Mutex::new(CanvasBuffer::new(20, 10)));
-        let theme = Theme::from_config(&crate::config::ThemeConfig::default());
-        lua.globals()
-            .set("canvas", LuaCanvasHandle::new(buffer.clone(), theme))
-            .unwrap();
-        lua.load(r##"
-            assert(canvas.width == 20 and canvas.height == 10)
-            assert(math.abs(canvas.aspect - 1.0) < 0.001)
-            assert(canvas.detail > 0 and canvas.detail < 1)
-            canvas:set_cell_aspect(0.4)
-            assert(math.abs(canvas.aspect - 0.8) < 0.001)
-            canvas:line_uv(0, 0, 1, 1, "#FFFFFF")
-            canvas:dot_uv(0.5, 0.5, "#FF0000")
-            canvas:shade(2, 2, 0.8, "#00FF00")
-            canvas:sample(function(u, v, t) return (u > 0.45 and u < 0.55 and v > 0.45 and v < 0.55) and "X" or " " end, 1.25)
-        "##).exec().unwrap();
-        let guard = buffer.lock().unwrap();
-        assert!(guard.get_cell(0, 0).is_some());
-        assert!(guard.get_cell(10, 5).is_some());
-        assert!(guard.cells.iter().flatten().count() <= 200);
-    }
-
-    #[test]
-    fn explicit_canvas_script_types_resolve_without_cross_slot_leaks() {
-        assert!(
-            crate::lua::list_scripts_for_slot(crate::animation::AnimSlotKind::Canvas)
-                .iter()
-                .any(|name| name == "delorean")
-        );
-        assert!(
-            !crate::lua::list_scripts_for_slot(crate::animation::AnimSlotKind::Background)
-                .iter()
-                .any(|name| name == "delorean")
-        );
-        assert!(
-            crate::lua::validate_script_for_slot(
-                "delorean",
-                crate::animation::AnimSlotKind::Canvas
-            )
-            .is_ok()
-        );
-        assert!(
-            crate::lua::validate_script_for_slot(
-                "delorean",
-                crate::animation::AnimSlotKind::Background
-            )
-            .is_err()
-        );
-    }
-
-    #[test]
-    fn delorean_canvas_resizes_from_small_to_large_without_runtime_errors() {
-        let theme = Theme::from_config(&crate::config::ThemeConfig::default());
-        let mut scene = crate::lua::LuaCanvasInstance::from_script_name_named(
-            "logo",
-            "Test canvas",
-            "delorean",
-            8,
-            5,
-            24,
-            1.0,
-            1.0,
-            theme.clone(),
-        );
-        scene.update(1.0 / 24.0, 1.0);
-        assert!(
-            scene.last_error().is_none(),
-            "small render: {:?}",
-            scene.last_error()
-        );
-        let mut small = Buffer::empty(Rect::new(0, 0, 8, 5));
-        scene.render(&mut small, Rect::new(0, 0, 8, 5), &theme);
-        assert!(small.content.iter().any(|cell| cell.symbol() != " "));
-        scene.resize(100, 40);
-        scene.update(1.0 / 24.0, 1.0);
-        assert!(
-            scene.last_error().is_none(),
-            "large render: {:?}",
-            scene.last_error()
-        );
-        let mut buffer = Buffer::empty(Rect::new(0, 0, 100, 40));
-        scene.render(&mut buffer, Rect::new(0, 0, 100, 40), &theme);
-        assert!(buffer.content.iter().any(|cell| cell.symbol() != " "));
-
-        let mut tree = crate::lua::LuaCanvasInstance::from_script_name_named(
-            "system",
-            "Tree canvas",
-            "christmas_tree",
-            8,
-            5,
-            24,
-            1.0,
-            1.0,
-            theme.clone(),
-        );
-        tree.update(1.0 / 24.0, 1.0);
-        assert!(
-            tree.last_error().is_none(),
-            "small tree: {:?}",
-            tree.last_error()
-        );
-        tree.resize(100, 40);
-        tree.update(1.0 / 24.0, 1.0);
-        assert!(
-            tree.last_error().is_none(),
-            "resized tree: {:?}",
-            tree.last_error()
-        );
-    }
 }
 
 impl LuaCanvasHandle {
@@ -1155,23 +1038,20 @@ impl UserData for LuaCanvasHandle {
                 let bits = [[0u8, 1, 2, 6], [3, 4, 5, 7]];
                 for y in 0..h {
                     for x in 0..w {
-                        for sy in 0..4 {
-                            for sx in 0..2 {
+                        for (sx, col) in bits.iter().enumerate() {
+                            for (sy, &bit) in col.iter().enumerate() {
                                 let u = (x as f64 + (sx as f64 + 0.5) / 2.0) / w.max(1) as f64;
                                 let v = (y as f64 + (sy as f64 + 0.5) / 4.0) / h.max(1) as f64;
                                 let value = func.call::<Value>((u, v, time.unwrap_or(0.0)));
                                 match value {
                                     Ok(Value::Boolean(true)) => {
-                                        masks[y as usize * w as usize + x as usize] |=
-                                            1 << bits[sx][sy]
+                                        masks[y as usize * w as usize + x as usize] |= 1 << bit
                                     }
                                     Ok(Value::Integer(n)) if n > 0 => {
-                                        masks[y as usize * w as usize + x as usize] |=
-                                            1 << bits[sx][sy]
+                                        masks[y as usize * w as usize + x as usize] |= 1 << bit
                                     }
                                     Ok(Value::Number(n)) if n >= 0.5 => {
-                                        masks[y as usize * w as usize + x as usize] |=
-                                            1 << bits[sx][sy]
+                                        masks[y as usize * w as usize + x as usize] |= 1 << bit
                                     }
                                     Ok(Value::String(s)) => {
                                         glyphs[y as usize * w as usize + x as usize] =
@@ -2387,4 +2267,122 @@ pub fn value_noise_3d(x: f64, y: f64, z: f64) -> f64 {
     let y1 = lerp(x01, x11, v);
 
     lerp(y0, y1, w)
+}
+
+#[cfg(test)]
+mod responsive_canvas_tests {
+    use super::*;
+
+    #[test]
+    fn normalized_geometry_subpixels_shading_and_sampling_rasterize_in_bounds() {
+        let lua = Lua::new();
+        let buffer = Arc::new(Mutex::new(CanvasBuffer::new(20, 10)));
+        let theme = Theme::from_config(&crate::config::ThemeConfig::default());
+        lua.globals()
+            .set("canvas", LuaCanvasHandle::new(buffer.clone(), theme))
+            .unwrap();
+        lua.load(r##"
+            assert(canvas.width == 20 and canvas.height == 10)
+            assert(math.abs(canvas.aspect - 1.0) < 0.001)
+            assert(canvas.detail > 0 and canvas.detail < 1)
+            canvas:set_cell_aspect(0.4)
+            assert(math.abs(canvas.aspect - 0.8) < 0.001)
+            canvas:line_uv(0, 0, 1, 1, "#FFFFFF")
+            canvas:dot_uv(0.5, 0.5, "#FF0000")
+            canvas:shade(2, 2, 0.8, "#00FF00")
+            canvas:sample(function(u, v, t) return (u > 0.45 and u < 0.55 and v > 0.45 and v < 0.55) and "X" or " " end, 1.25)
+        "##).exec().unwrap();
+        let guard = buffer.lock().unwrap();
+        assert!(guard.get_cell(0, 0).is_some());
+        assert!(guard.get_cell(10, 5).is_some());
+        assert!(guard.cells.iter().flatten().count() <= 200);
+    }
+
+    #[test]
+    fn explicit_canvas_script_types_resolve_without_cross_slot_leaks() {
+        assert!(
+            crate::lua::list_scripts_for_slot(crate::animation::AnimSlotKind::Canvas)
+                .iter()
+                .any(|name| name == "delorean")
+        );
+        assert!(
+            !crate::lua::list_scripts_for_slot(crate::animation::AnimSlotKind::Background)
+                .iter()
+                .any(|name| name == "delorean")
+        );
+        assert!(
+            crate::lua::validate_script_for_slot(
+                "delorean",
+                crate::animation::AnimSlotKind::Canvas
+            )
+            .is_ok()
+        );
+        assert!(
+            crate::lua::validate_script_for_slot(
+                "delorean",
+                crate::animation::AnimSlotKind::Background
+            )
+            .is_err()
+        );
+    }
+
+    #[test]
+    fn delorean_canvas_resizes_from_small_to_large_without_runtime_errors() {
+        let theme = Theme::from_config(&crate::config::ThemeConfig::default());
+        let mut scene = crate::lua::LuaCanvasInstance::from_script_name_named(
+            "logo",
+            "Test canvas",
+            "delorean",
+            8,
+            5,
+            24,
+            1.0,
+            1.0,
+            theme.clone(),
+        );
+        scene.update(1.0 / 24.0, 1.0);
+        assert!(
+            scene.last_error().is_none(),
+            "small render: {:?}",
+            scene.last_error()
+        );
+        let mut small = Buffer::empty(Rect::new(0, 0, 8, 5));
+        scene.render(&mut small, Rect::new(0, 0, 8, 5), &theme);
+        assert!(small.content.iter().any(|cell| cell.symbol() != " "));
+        scene.resize(100, 40);
+        scene.update(1.0 / 24.0, 1.0);
+        assert!(
+            scene.last_error().is_none(),
+            "large render: {:?}",
+            scene.last_error()
+        );
+        let mut buffer = Buffer::empty(Rect::new(0, 0, 100, 40));
+        scene.render(&mut buffer, Rect::new(0, 0, 100, 40), &theme);
+        assert!(buffer.content.iter().any(|cell| cell.symbol() != " "));
+
+        let mut tree = crate::lua::LuaCanvasInstance::from_script_name_named(
+            "system",
+            "Tree canvas",
+            "christmas_tree",
+            8,
+            5,
+            24,
+            1.0,
+            1.0,
+            theme.clone(),
+        );
+        tree.update(1.0 / 24.0, 1.0);
+        assert!(
+            tree.last_error().is_none(),
+            "small tree: {:?}",
+            tree.last_error()
+        );
+        tree.resize(100, 40);
+        tree.update(1.0 / 24.0, 1.0);
+        assert!(
+            tree.last_error().is_none(),
+            "resized tree: {:?}",
+            tree.last_error()
+        );
+    }
 }

@@ -204,24 +204,13 @@ impl<'de> Deserialize<'de> for ContainerSize {
     }
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, Default)]
 #[serde(default)]
 pub struct ContainerBorderConfig {
     pub enabled: bool,
     pub style: Option<BorderStyle>,
     pub color: Option<String>,
     pub title: Option<String>,
-}
-
-impl Default for ContainerBorderConfig {
-    fn default() -> Self {
-        Self {
-            enabled: false,
-            style: None,
-            color: None,
-            title: None,
-        }
-    }
 }
 
 impl ContainerBorderConfig {

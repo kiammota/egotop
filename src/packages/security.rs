@@ -633,35 +633,34 @@ fn audit_member_access(
                 }
             }
         }
-        ("string", "rep") => {
+        ("string", "rep")
             // Detect obvious memory bomb like `string.rep("a", 10000000)`
             if tokens
                 .get(idx + 3)
-                .is_some_and(|t| t.kind == TokenKind::Punct('('))
-            {
-                let mut j = idx + 4;
-                let mut saw_comma = false;
-                while j < tokens.len() && tokens[j].kind != TokenKind::Punct(')') {
-                    if tokens[j].kind == TokenKind::Punct(',') {
-                        saw_comma = true;
-                    } else if saw_comma
-                        && let TokenKind::Number(n) = &tokens[j].kind
-                        && let Ok(val) = n.replace('_', "").parse::<f64>()
-                        && val >= 100_000.0
-                    {
-                        violations.push(SecurityViolation {
-                            file: rel_path.to_string(),
-                            line: Some(line),
-                            category: SecurityCategory::ResourceExhaustion,
-                            rule: "string.rep-memory-bomb".into(),
-                            detail: format!(
-                                "Excessive string.rep repetition count ({n}) risks memory exhaustion"
-                            ),
-                        });
-                        break;
-                    }
-                    j += 1;
+                .is_some_and(|t| t.kind == TokenKind::Punct('(')) =>
+        {
+            let mut j = idx + 4;
+            let mut saw_comma = false;
+            while j < tokens.len() && tokens[j].kind != TokenKind::Punct(')') {
+                if tokens[j].kind == TokenKind::Punct(',') {
+                    saw_comma = true;
+                } else if saw_comma
+                    && let TokenKind::Number(n) = &tokens[j].kind
+                    && let Ok(val) = n.replace('_', "").parse::<f64>()
+                    && val >= 100_000.0
+                {
+                    violations.push(SecurityViolation {
+                        file: rel_path.to_string(),
+                        line: Some(line),
+                        category: SecurityCategory::ResourceExhaustion,
+                        rule: "string.rep-memory-bomb".into(),
+                        detail: format!(
+                            "Excessive string.rep repetition count ({n}) risks memory exhaustion"
+                        ),
+                    });
+                    break;
                 }
+                j += 1;
             }
         }
         _ => {}

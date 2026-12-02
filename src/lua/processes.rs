@@ -272,20 +272,20 @@ impl LuaProcessView {
                         &["name", "user", "status", "pid", "min_cpu", "min_memory"],
                     )?;
                     let mut df = DeclarativeFilter::default();
-                    if let Some(s) = get_opt_string(&ftbl, "name", "filter.name")? {
-                        if !s.is_empty() {
-                            df.name_contains = Some(s.to_ascii_lowercase());
-                        }
+                    if let Some(s) = get_opt_string(&ftbl, "name", "filter.name")?
+                        && !s.is_empty()
+                    {
+                        df.name_contains = Some(s.to_ascii_lowercase());
                     }
-                    if let Some(s) = get_opt_string(&ftbl, "user", "filter.user")? {
-                        if !s.is_empty() {
-                            df.user_contains = Some(s.to_ascii_lowercase());
-                        }
+                    if let Some(s) = get_opt_string(&ftbl, "user", "filter.user")?
+                        && !s.is_empty()
+                    {
+                        df.user_contains = Some(s.to_ascii_lowercase());
                     }
-                    if let Some(s) = get_opt_string(&ftbl, "status", "filter.status")? {
-                        if !s.is_empty() {
-                            df.status_eq = Some(s.to_ascii_lowercase());
-                        }
+                    if let Some(s) = get_opt_string(&ftbl, "status", "filter.status")?
+                        && !s.is_empty()
+                    {
+                        df.status_eq = Some(s.to_ascii_lowercase());
                     }
                     match ftbl.get::<Value>("pid")? {
                         Value::Nil => {}

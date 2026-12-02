@@ -108,10 +108,10 @@ fn render_placed_container(
     }
 
     let style_override = ctx.config.container_styles.get(&placed.name);
-    if let Some(ov) = style_override {
-        if let Some(fg) = &ov.foreground {
-            cont.color = Some(fg.clone());
-        }
+    if let Some(ov) = style_override
+        && let Some(fg) = &ov.foreground
+    {
+        cont.color = Some(fg.clone());
     }
 
     let eff_grad = style_override
@@ -633,12 +633,12 @@ fn render_ascii_block(
                 break;
             }
             let x = block_x + col as u16;
-            if x < area.x + area.width {
-                if let Some(cell) = buf.cell_mut((x, y)) {
-                    let mut enc = [0u8; 4];
-                    cell.set_symbol(ch.encode_utf8(&mut enc));
-                    cell.set_style(style);
-                }
+            if x < area.x + area.width
+                && let Some(cell) = buf.cell_mut((x, y))
+            {
+                let mut enc = [0u8; 4];
+                cell.set_symbol(ch.encode_utf8(&mut enc));
+                cell.set_style(style);
             }
             col += w;
         }
@@ -1065,8 +1065,10 @@ mod header_render_tests {
         let theme = Theme::from_config(&config.theme);
         let mut collector = SystemCollector::new();
         let snapshot = collector.collect(20, 2);
-        let mut container = ContainerConfig::default();
-        container.kind = ComponentKind::Header;
+        let container = ContainerConfig {
+            kind: ComponentKind::Header,
+            ..ContainerConfig::default()
+        };
         let area = Rect::new(0, 0, 20, 1);
         let mut buffer = Buffer::empty(area);
         let reveal = RevealState::complete();

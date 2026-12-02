@@ -257,12 +257,16 @@ fn complete_runtime_configuration_round_trips_through_write_serializer() {
     cfg.ui.gap = 3;
     cfg.ui.min_container_width = 19;
 
-    let mut first = egotop::ui::container::ContainerConfig::default();
-    first.name = "persist_first".into();
-    first.category = egotop::ui::container::ComponentCategory::Animated;
-    first.kind = ComponentKind::Frames;
-    let mut second = egotop::ui::container::ContainerConfig::default();
-    second.name = "persist_second".into();
+    let first = egotop::ui::container::ContainerConfig {
+        name: "persist_first".into(),
+        category: egotop::ui::container::ComponentCategory::Animated,
+        kind: ComponentKind::Frames,
+        ..Default::default()
+    };
+    let second = egotop::ui::container::ContainerConfig {
+        name: "persist_second".into(),
+        ..Default::default()
+    };
     cfg.ui.containers = vec![first, second];
     let first_id = "persist_first".to_string();
     let second_id = "persist_second".to_string();

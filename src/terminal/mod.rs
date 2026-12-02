@@ -50,8 +50,8 @@ impl TerminalGuard {
             return Err(error);
         }
 
-        if crossterm::terminal::supports_keyboard_enhancement().unwrap_or(false) {
-            if execute!(
+        if crossterm::terminal::supports_keyboard_enhancement().unwrap_or(false)
+            && execute!(
                 stdout,
                 PushKeyboardEnhancementFlags(
                     KeyboardEnhancementFlags::DISAMBIGUATE_ESCAPE_CODES
@@ -59,9 +59,8 @@ impl TerminalGuard {
                 )
             )
             .is_ok()
-            {
-                KITTY_KEYBOARD_ACTIVE.store(true, Ordering::SeqCst);
-            }
+        {
+            KITTY_KEYBOARD_ACTIVE.store(true, Ordering::SeqCst);
         }
 
         let backend = CrosstermBackend::new(stdout);

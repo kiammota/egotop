@@ -209,9 +209,10 @@ impl ConfigurationRuntime {
             ),
         );
         let mut commit = self.reload_all();
-        if !commit.had_errors && commit.summary.is_empty() {
-            commit.summary = "Configuration automatically reloaded".to_string();
-        } else if !commit.had_errors && commit.summary == "Configuration successfully reloaded" {
+        if !commit.had_errors
+            && (commit.summary.is_empty()
+                || commit.summary == "Configuration successfully reloaded")
+        {
             commit.summary = "Configuration automatically reloaded".to_string();
         }
         Some(commit)

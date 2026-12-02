@@ -124,10 +124,10 @@ fn lex_command_line(input: &str) -> Vec<LexToken> {
             }
         } else if ch == '\'' || ch == '"' {
             quote = Some(ch);
-        } else if ch.is_whitespace() {
-            if let Some(s) = start.take() {
-                out.push(LexToken { start: s, end: idx });
-            }
+        } else if ch.is_whitespace()
+            && let Some(s) = start.take()
+        {
+            out.push(LexToken { start: s, end: idx });
         }
     }
     if let Some(s) = start {
@@ -213,21 +213,21 @@ impl CompletionEngine {
                 CompletionProviderKind::None => Vec::new(),
                 CompletionProviderKind::Colorscheme => {
                     if prev_args.is_empty() {
-                        complete_themes(&current_token, ctx.themes)
+                        complete_themes(current_token, ctx.themes)
                     } else {
                         Vec::new()
                     }
                 }
                 CompletionProviderKind::Animation => {
-                    complete_animation(&prev_args, &current_token, ctx.animations)
+                    complete_animation(prev_args, current_token, ctx.animations)
                 }
                 CompletionProviderKind::Background => {
-                    complete_background(&prev_args, &current_token)
+                    complete_background(prev_args, current_token)
                 }
                 CompletionProviderKind::Intro => {
                     if prev_args.is_empty() {
                         complete_from_pairs(
-                            &current_token,
+                            current_token,
                             &[
                                 ("set", "Choose an intro"),
                                 ("replay", "Replay the configured intro"),
@@ -243,20 +243,20 @@ impl CompletionEngine {
                 }
 
                 CompletionProviderKind::Border => {
-                    complete_border(&prev_args, &current_token, ctx.containers)
+                    complete_border(prev_args, current_token, ctx.containers)
                 }
                 CompletionProviderKind::Layout => {
-                    complete_layout(&prev_args, &current_token, ctx.layouts)
+                    complete_layout(prev_args, current_token, ctx.layouts)
                 }
                 CompletionProviderKind::Container => {
-                    complete_container(&prev_args, &current_token, ctx.containers)
+                    complete_container(prev_args, current_token, ctx.containers)
                 }
-                CompletionProviderKind::ConfigProfile => complete_config_profile(&current_token),
+                CompletionProviderKind::ConfigProfile => complete_config_profile(current_token),
                 CompletionProviderKind::SetOption => {
-                    complete_set_option(&prev_args, &current_token)
+                    complete_set_option(prev_args, current_token)
                 }
             },
-            &current_token,
+            current_token,
         );
 
         CompletionResult {
@@ -787,6 +787,39 @@ fn complete_from_pairs(
         .collect()
 }
 
+fn complete_config_profile(current_token: &str) -> Vec<CompletionItem> {
+    let mut items = vec![CompletionItem {
+        insert_text: "off".to_string(),
+        label: "off".to_string(),
+        description: "Restore original user configuration".to_string(),
+        expected_arg: None,
+    }];
+    let pkg_paths = crate::packages::PackagePaths::default_paths();
+    if let Ok((records, _)) = crate::packages::list_installed_configs(&pkg_paths) {
+        for rec in records {
+            items.push(CompletionItem {
+                insert_text: rec.name.clone(),
+                label: format!("{}@{}", rec.name, rec.version),
+                description: format!(
+                    "by {} ({})",
+                    rec.author,
+                    crate::packages::short_identity(&rec.identity_hash)
+                ),
+                expected_arg: None,
+            });
+        }
+    }
+    let lead = current_token.to_ascii_lowercase();
+    items
+        .into_iter()
+        .filter(|item| {
+            lead.is_empty()
+                || item.insert_text.to_ascii_lowercase().starts_with(&lead)
+                || item.label.to_ascii_lowercase().starts_with(&lead)
+        })
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -845,37 +878,4 @@ mod tests {
             ":canvas command should be removed"
         );
     }
-}
-
-fn complete_config_profile(current_token: &str) -> Vec<CompletionItem> {
-    let mut items = vec![CompletionItem {
-        insert_text: "off".to_string(),
-        label: "off".to_string(),
-        description: "Restore original user configuration".to_string(),
-        expected_arg: None,
-    }];
-    let pkg_paths = crate::packages::PackagePaths::default_paths();
-    if let Ok((records, _)) = crate::packages::list_installed_configs(&pkg_paths) {
-        for rec in records {
-            items.push(CompletionItem {
-                insert_text: rec.name.clone(),
-                label: format!("{}@{}", rec.name, rec.version),
-                description: format!(
-                    "by {} ({})",
-                    rec.author,
-                    crate::packages::short_identity(&rec.identity_hash)
-                ),
-                expected_arg: None,
-            });
-        }
-    }
-    let lead = current_token.to_ascii_lowercase();
-    items
-        .into_iter()
-        .filter(|item| {
-            lead.is_empty()
-                || item.insert_text.to_ascii_lowercase().starts_with(&lead)
-                || item.label.to_ascii_lowercase().starts_with(&lead)
-        })
-        .collect()
 }

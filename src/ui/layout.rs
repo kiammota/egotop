@@ -1070,11 +1070,7 @@ fn allocate_axis(total_avail: u16, gap: u16, specs: &[AxisSpec]) -> (u16, Vec<u1
     let total_gap = gap
         .saturating_mul(gap_count)
         .min(total_avail.saturating_sub(specs.len().min(total_avail as usize) as u16));
-    let eff_gap = if gap_count > 0 {
-        total_gap / gap_count
-    } else {
-        0
-    };
+    let eff_gap = total_gap.checked_div(gap_count).unwrap_or(0);
     let usable = total_avail.saturating_sub(eff_gap.saturating_mul(gap_count));
 
     let mut sizes = vec![0u16; specs.len()];
@@ -1180,8 +1176,8 @@ fn allocate_axis(total_avail: u16, gap: u16, specs: &[AxisSpec]) -> (u16, Vec<u1
                 };
                 extra_remaining = extra_remaining.saturating_sub(extra);
                 minimum.saturating_add(extra)
-            } else if min_total > 0 {
-                ((fill_remaining as u32 * minimum as u32) / min_total) as u16
+            } else if let Some(q) = (fill_remaining as u32 * minimum as u32).checked_div(min_total) {
+                q as u16
             } else if is_last {
                 fill_remaining
             } else {
@@ -1315,12 +1311,11 @@ mod mosaic_search_tests {
         let ids: Vec<String> = (0..24).map(|index| format!("panel_{index:02}")).collect();
         config.ui.containers = ids
             .iter()
-            .map(|id| {
-                let mut container = ContainerConfig::default();
-                container.name = id.clone();
-                container.min_width = Some(18);
-                container.min_height = Some(4);
-                container
+            .map(|id| ContainerConfig {
+                name: id.clone(),
+                min_width: Some(18),
+                min_height: Some(4),
+                ..ContainerConfig::default()
             })
             .collect();
         config.ui.active_containers = Some(ids.clone());

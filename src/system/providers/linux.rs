@@ -15,13 +15,15 @@ use std::collections::BTreeSet;
 use std::fs;
 use std::time::Instant;
 
+type NetSample = (Instant, Vec<(String, u64, u64)>);
+
 pub struct LinuxProvider {
     static_cpu_model: Option<String>,
     static_cpu_cores: usize,
     static_topology: CpuTopology,
     prev_cpu_total: Option<RawCpuTicks>,
     prev_cpu_cores: Vec<RawCpuTicks>,
-    prev_net: Option<(Instant, Vec<(String, u64, u64)>)>,
+    prev_net: Option<NetSample>,
     prev_disk_io: Option<(Instant, u64, u64)>,
 }
 
@@ -238,19 +240,19 @@ fn collect_linux_sensors(cpu_temp: Option<f32>) -> SensorSnapshot {
                                 temp_celsius: MetricValue::Available(millicelsius_to_celsius(mc)),
                             });
                         }
-                    } else if fname.starts_with("fan") && fname.ends_with("_input") {
-                        if let Ok(raw) = fs::read_to_string(f.path())
-                            && let Ok(rpm) = raw.trim().parse::<u32>()
-                        {
-                            let prefix = fname.trim_end_matches("_input");
-                            let label = fs::read_to_string(dir.join(format!("{prefix}_label")))
-                                .map(|s| s.trim().to_string())
-                                .unwrap_or_else(|_| format!("{chip}:{prefix}"));
-                            fans.push(FanInfo {
-                                label,
-                                rpm: MetricValue::Available(rpm),
-                            });
-                        }
+                    } else if fname.starts_with("fan")
+                        && fname.ends_with("_input")
+                        && let Ok(raw) = fs::read_to_string(f.path())
+                        && let Ok(rpm) = raw.trim().parse::<u32>()
+                    {
+                        let prefix = fname.trim_end_matches("_input");
+                        let label = fs::read_to_string(dir.join(format!("{prefix}_label")))
+                            .map(|s| s.trim().to_string())
+                            .unwrap_or_else(|_| format!("{chip}:{prefix}"));
+                        fans.push(FanInfo {
+                            label,
+                            rpm: MetricValue::Available(rpm),
+                        });
                     }
                 }
             }

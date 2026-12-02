@@ -146,6 +146,7 @@ fn catalog_entry_from_package(pkg: AnimationPackage, is_community: bool) -> Anim
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn make_transition_package(
     name: &str,
     display_name: &str,

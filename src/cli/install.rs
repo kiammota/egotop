@@ -67,10 +67,8 @@ pub fn handle(args: InstallArgs) -> Result<i32> {
                 rec.version,
                 short_identity(&rec.identity_hash)
             ));
-            if !args.no_activate {
-                if let Ok(_) = activate_configuration(&paths, &rec.identity_hash) {
-                    ui.step_ok(&format!("Activated {}@{}", rec.name, rec.version));
-                }
+            if !args.no_activate && activate_configuration(&paths, &rec.identity_hash).is_ok() {
+                ui.step_ok(&format!("Activated {}@{}", rec.name, rec.version));
             }
             Ok(0)
         }

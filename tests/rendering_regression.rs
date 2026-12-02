@@ -151,7 +151,6 @@ fn border_inherits_theme_color_when_no_override() {
         style: Some(BorderStyle::Rounded),
         color: None,
         title: Some("system".into()),
-        ..ContainerBorderConfig::default()
     };
     let area = Rect::new(0, 0, 20, 6);
     let mut buf = Buffer::empty(area);
@@ -175,7 +174,6 @@ fn border_inherits_on_theme_switch_cyberpunk_to_matrix() {
         style: Some(BorderStyle::Rounded),
         color: None,
         title: None,
-        ..ContainerBorderConfig::default()
     };
     let area = Rect::new(0, 0, 10, 4);
 
@@ -218,7 +216,6 @@ fn explicit_border_color_override_still_works() {
         style: Some(BorderStyle::Plain),
         color: Some("#FF00AA".into()),
         title: None,
-        ..ContainerBorderConfig::default()
     };
     let area = Rect::new(0, 0, 8, 3);
     let mut buf = Buffer::empty(area);
@@ -237,7 +234,6 @@ fn inherit_keyword_resolves_to_theme_border() {
             style: Some(BorderStyle::Rounded),
             color: Some(keyword.into()),
             title: None,
-            ..ContainerBorderConfig::default()
         };
         let area = Rect::new(0, 0, 6, 3);
         let mut buf = Buffer::empty(area);

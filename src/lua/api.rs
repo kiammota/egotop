@@ -833,8 +833,8 @@ fn build_mosaic_chain(
     Ok(split)
 }
 
-/// Strictly validates that every string key in a Lua options table belongs to `allowed`.
-/// Rejects unknown or misspelled fields immediately with a clear, actionable error message.
+// Strictly validates that every string key in a Lua options table belongs to `allowed`.
+// Rejects unknown or misspelled fields immediately with a clear, actionable error message.
 
 fn finite_clamp_f32(v: f32, lo: f32, hi: f32, fallback: f32) -> f32 {
     if v.is_nan() {
@@ -1595,12 +1595,14 @@ fn parse_container_table(tbl: &Table, index: usize) -> mlua::Result<ContainerCon
             "focus_order",
         ],
     )?;
-    let mut c = ContainerConfig::default();
-    c.name = tbl
-        .get::<String>("id")
-        .or_else(|_| tbl.get::<String>("name"))
-        .unwrap_or_else(|_| format!("container_{}", index + 1));
-    c.description = tbl.get::<String>("description").unwrap_or_default();
+    let mut c = ContainerConfig {
+        name: tbl
+            .get::<String>("id")
+            .or_else(|_| tbl.get::<String>("name"))
+            .unwrap_or_else(|_| format!("container_{}", index + 1)),
+        description: tbl.get::<String>("description").unwrap_or_default(),
+        ..ContainerConfig::default()
+    };
 
     if let Some(v) = tbl.get::<Option<bool>>("visible").ok().flatten() {
         c.visible = v;

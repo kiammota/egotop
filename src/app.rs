@@ -879,31 +879,31 @@ impl App {
                 return Ok(true);
             }
         }
-        if self.customizer.open {
-            if let MouseEventKind::Down(MouseButton::Left) = mouse.kind {
-                let col = mouse.column;
-                let row = mouse.row;
-                let m = self.customizer.modal_rect;
-                if col < m.x || col >= m.right() || row < m.y || row >= m.bottom() {
-                    self.customizer.close();
+        if self.customizer.open
+            && let MouseEventKind::Down(MouseButton::Left) = mouse.kind
+        {
+            let col = mouse.column;
+            let row = mouse.row;
+            let m = self.customizer.modal_rect;
+            if col < m.x || col >= m.right() || row < m.y || row >= m.bottom() {
+                self.customizer.close();
+                return Ok(true);
+            }
+            for (idx, tr) in self.customizer.tab_rects.iter().enumerate() {
+                if col >= tr.x && col < tr.right() && row == tr.y {
+                    self.customizer.tab = CustomizerTab::all()[idx];
+                    self.customizer.selected = 0;
                     return Ok(true);
                 }
-                for (idx, tr) in self.customizer.tab_rects.iter().enumerate() {
-                    if col >= tr.x && col < tr.right() && row == tr.y {
-                        self.customizer.tab = CustomizerTab::all()[idx];
-                        self.customizer.selected = 0;
-                        return Ok(true);
-                    }
-                }
-                let cr = self.customizer.content_rect;
-                if col >= cr.x && col < cr.right() && row >= cr.y && row < cr.bottom() {
-                    let clicked_idx = (row - cr.y) as usize;
-                    let len = self.customizer_list_len();
-                    if clicked_idx < len {
-                        self.customizer.selected = clicked_idx;
-                        self.activate_customizer_selection(false, guard)?;
-                        return Ok(true);
-                    }
+            }
+            let cr = self.customizer.content_rect;
+            if col >= cr.x && col < cr.right() && row >= cr.y && row < cr.bottom() {
+                let clicked_idx = (row - cr.y) as usize;
+                let len = self.customizer_list_len();
+                if clicked_idx < len {
+                    self.customizer.selected = clicked_idx;
+                    self.activate_customizer_selection(false, guard)?;
+                    return Ok(true);
                 }
             }
         }

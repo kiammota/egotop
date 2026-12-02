@@ -161,9 +161,7 @@ pub fn slice_marquee_lines(
             for ch in line.chars() {
                 let w = ch.width().unwrap_or(1).max(1);
                 cols.push(ch);
-                for _ in 1..w {
-                    cols.push('\0'); // placeholder for extra display columns
-                }
+                cols.resize(cols.len() + w - 1, '\0'); // placeholder for extra display columns
             }
             while cols.len() < cycle_w {
                 cols.push(' ');

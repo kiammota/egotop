@@ -212,18 +212,19 @@ fn resolve_font_resource(
         return;
     }
     let lua_rel = format!("fonts/{slug}.lua");
-    if !is_excluded_rel_path(&lua_rel) && source_root.join(&lua_rel).is_file() {
-        if let Ok(content) = fs::read_to_string(source_root.join(&lua_rel)) {
-            let mod_name = format!("fonts.{slug}");
-            if let Some(builtin_src) = find_builtin_source(&mod_name)
-                && normalize_newlines(&content) == normalize_newlines(builtin_src)
-            {
-                official_deps.insert(mod_name);
-                return;
-            }
-            local_files.insert(lua_rel);
+    if !is_excluded_rel_path(&lua_rel)
+        && source_root.join(&lua_rel).is_file()
+        && let Ok(content) = fs::read_to_string(source_root.join(&lua_rel))
+    {
+        let mod_name = format!("fonts.{slug}");
+        if let Some(builtin_src) = find_builtin_source(&mod_name)
+            && normalize_newlines(&content) == normalize_newlines(builtin_src)
+        {
+            official_deps.insert(mod_name);
             return;
         }
+        local_files.insert(lua_rel);
+        return;
     }
     if available_fonts()
         .iter()
@@ -336,9 +337,9 @@ fn parse_lua_quoted_string(input: &str) -> Option<(String, &str)> {
         return None;
     }
     let mut out = String::new();
-    let mut chars = input[1..].char_indices();
+    let chars = input[1..].char_indices();
     let mut escaped = false;
-    while let Some((idx, ch)) = chars.next() {
+    for (idx, ch) in chars {
         if escaped {
             out.push(ch);
             escaped = false;

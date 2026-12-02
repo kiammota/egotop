@@ -15,19 +15,14 @@ use crate::system::uptime::ActivityInfo;
 /// Distinguishes real measurements (`Available`) from unsupported hardware/OS features,
 /// transient unavailability, permission restrictions, and collection errors so the UI
 /// and Lua scripts never mistake missing metrics for literal `0` readings.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Default)]
 pub enum MetricValue<T> {
     Available(T),
+    #[default]
     Unsupported,
     TemporarilyUnavailable,
     PermissionRequired(String),
     CollectionError(String),
-}
-
-impl<T> Default for MetricValue<T> {
-    fn default() -> Self {
-        Self::Unsupported
-    }
 }
 
 impl<T> MetricValue<T> {

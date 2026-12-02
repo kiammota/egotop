@@ -65,11 +65,11 @@ pub fn handle(args: PublishArgs, config_override: Option<&Path>) -> Result<i32> 
         let mut stdout = io::stdout();
         match publisher_manifest.complete_missing_interactively(&mut reader, &mut stdout) {
             Ok(updated) => {
-                if updated {
-                    if let Err(err) = publisher_manifest.save(&paths.user_manifest_path) {
-                        ui.step_err(&err);
-                        return Ok(1);
-                    }
+                if updated
+                    && let Err(err) = publisher_manifest.save(&paths.user_manifest_path)
+                {
+                    ui.step_err(&err);
+                    return Ok(1);
                 }
             }
             Err(err) => {
