@@ -47,7 +47,8 @@ Egotop is a **Lua-first terminal UI**. The application configuration, container 
 | Layer | Responsibility |
 |-------|----------------|
 | **Lua configuration & scripts** | Declarative dashboard definition and procedural canvas/animation code under `~/.config/egotop/` and built-in `lua/` modules |
-| **`src/lua/`** | VM setup, `egotop.*` API registration, loading entrypoints, canvas and metrics bridges |
+| **`src/render/`** | Render Core v2 deterministic CPU engine (`math`, `color`, `noise`, `budget`, `surface`, `cells`, `encoder`, `kernel`, `field`, `points`, `mesh`, `scene3d`, `volume`, `post`, `dump`) |
+| **`src/lua/`** | VM setup, `egotop.*` API registration, Render Core v2 bindings (`render_*.rs`), loading entrypoints, canvas and metrics bridges |
 | **`src/config/`** | Paths, schema types, validation, file load helpers |
 | **`src/runtime/`** | Configuration lifecycle, filesystem watch, debounced reload, transactional state commits |
 | **`src/app.rs`** | Interactive session: event loop, command dispatch, applying runtime commits to UI state |
@@ -77,6 +78,7 @@ flowchart TB
     command["src/command/"]
     runtime["src/runtime/"]
     lua["src/lua/"]
+    render["src/render/"]
     config["src/config/"]
     ui["src/ui/"]
     term["src/terminal/"]
@@ -97,6 +99,7 @@ flowchart TB
   runtime --> lua
   runtime -->|RuntimeCommit| app
   lua --> config
+  lua --> render
   ui --> term
   anim --> ui
 ```
@@ -119,7 +122,7 @@ Paths are relative to the repository root. “Depends on” means typical compil
 
 ### `src/lib.rs`
 
-**Responsibility.** Crate root: declares and re-exports the public module tree (`animation`, `app`, `cli`, `command`, `config`, `lua`, `runtime`, `system`, `terminal`, `ui`).
+**Responsibility.** Crate root: declares and re-exports the public module tree (`animation`, `app`, `cli`, `command`, `config`, `lua`, `packages`, `render`, `runtime`, `system`, `terminal`, `ui`).
 
 **Contributions.** New top-level modules must be registered here. Prefer extending an existing module over adding a new root module without discussion.
 
@@ -213,7 +216,8 @@ Paths are relative to the repository root. “Depends on” means typical compil
 |------|------|
 | `mod.rs` | Load entrypoints, classification of incomplete/syntax errors, theme helpers |
 | `api.rs` | Registration of `egotop.config`, `egotop.theme`, `egotop.background`, registry, layout, … |
-| `canvas.rs` | Canvas userdata and drawing primitives |
+| `render_api.rs`, `render_surface.rs`, `render_kernel.rs`, `render_sim.rs`, `render_3d.rs` | Render Core v2 Lua bindings (`math`, `color`, `surface`, `cells`, `encoder`, `kernel`, `field`, `points`, `mesh`, `scene3d`) |
+| `canvas.rs` | Canvas userdata, `cells()`, `metrics()`, and core cell primitives |
 | `metrics.rs` | Metrics snapshot exposed into Lua |
 | `effects.rs` / `animation_runtime.rs` | Isolated effect/animation execution |
 | `fonts.rs` | Lua font modules |

@@ -12,11 +12,12 @@ Welcome to the official Egotop documentation. Every function signature, paramete
 
 ## Complete Lua API Reference
 
-- [Lua API Overview](lua-api/README.md) — global namespace, strict key validation, ownership model, and callback VM isolation.
-- [Engine & Global Configuration](lua-api/engine.md) — `egotop.config`, `egotop.wait`, `egotop.intro`, `egotop.header`, `egotop.footer`, `egotop.options`, `egotop.container_styles`.
-- [Containers & Layouts](lua-api/containers.md) — `egotop.container`, `egotop.layout`, `egotop.container_registry`, `egotop.mosaic`, borders.
+- [Lua API Overview](lua-api/README.md) — global namespace (`egotop.api_version == 2`), strict key validation, ownership model, and callback VM isolation.
+- [Render Core v2 Reference](lua-api/render-core.md) — `egotop.math` (Vec/Mat/Quat/RNG/Noise), `egotop.color` (OKLab/OKLCH/ColorRamp), `Surface`, `Cells`, `Encoder`, `Kernel` (`egotop.K`), `Field`, `Points`, `Mesh`, `Scene3D`, volumetrics, post-processing, `WorkBudget`, and `PhotosensitiveGuard`.
+- [Engine & Global Configuration](lua-api/engine.md) — `egotop.config`, `egotop.wait`, `egotop.intro`, `egotop.header`, `egotop.footer`, `egotop.options`, `egotop.container_styles`, `egotop.quality`, `egotop.reduce_motion`.
+- [Containers & Layouts](lua-api/containers.md) — `egotop.container` (including `backdrop`), `egotop.layout`, `egotop.container_registry`, `egotop.mosaic`, borders.
 - [Components & Nodes](lua-api/components.md) — `egotop.text`, `egotop.animation`, `egotop.telemetry`, `egotop.canvas`, `egotop.distro_logo`, `LuaCanvasNode`.
-- [Canvas & Drawing Primitives](lua-api/canvas.md) — `Canvas` fields (7), drawing & surface methods (33), `egotop.math`, and callback `ctx`.
+- [Canvas & Drawing Primitives](lua-api/canvas.md) — `Canvas` fields, `canvas:cells()`, `canvas:metrics()`, core cell methods, and legacy v1 transition notes.
 - [Process Monitoring](lua-api/processes.md) — non-blocking `egotop.processes(options)`, fields, filtering, sorting, and custom tables.
 - [System Metrics & Snapshots](lua-api/metrics.md) — complete field-by-field reference for `egotop.sys()` / `egotop.metrics()` / `ctx.sys`.
 - [Backgrounds & Effects](lua-api/backgrounds.md) — `egotop.background`, background effects, and isolated effect modules.
@@ -29,9 +30,10 @@ Welcome to the official Egotop documentation. Every function signature, paramete
 
 - [Building Layouts](guides/building-layouts.md) — flat vs. Mosaic vs. Container tiling and responsive panels.
 - [Working with Metrics](guides/working-with-metrics.md) — handling optional values, `MetricValue` statuses, bars, and sparklines.
-- [Creating Animations](guides/creating-animations.md) — intro scripts, procedural backgrounds, and surface lighting.
-- [Styling & Themes](guides/styling.md) — global border defaults, transparency, and per-container overrides.
-- [Performance](guides/performance.md) — separating visual FPS from input latency and keeping Lua callbacks lightweight.
+- [Creating Animations & Render Core v2 Scenes](guides/creating-animations.md) — `Surface`, compiled `Kernel` shaders, `Field` fluids, `Points` particles, `Scene3D`, `Cells`, and `Encoder` pipelines.
+- [Styling & Themes](guides/styling.md) — global border defaults, transparency, `backdrop`, and per-container overrides.
+- [Performance & Budgets](guides/performance.md) — `WorkBudget`, `AutoQualityController`, `Kernel` compilation vs. per-pixel Lua, and encoder byte budgets.
+- [Render Core v2 Migration Guide](guides/migration-v2.md) — Before → After mapping from legacy v1 canvas primitives to Render Core v2.
 
 ## Examples & Platform Support
 
@@ -40,8 +42,9 @@ Welcome to the official Egotop documentation. Every function signature, paramete
 - [macOS Platform Support](platform-support/macos.md) — Mach APIs, `sysctl`, APFS, `getifaddrs`, `pmset`, and SMC/IOKit notes.
 - [Cross-Platform Compatibility Matrix](platform-compatibility.md) — side-by-side feature matrix across Linux, macOS Intel, and Apple Silicon.
 
-## Internals & Packaging
+## Internals, Specs & Packaging
 
-- [Architecture](architecture.md) — Rust module layout, rendering pipeline, and hot-reload lifecycle.
-- [Configuration Packages](packages.md) — `manifest.toml`, `egotop --publish`, `egotop -i`, and `:config` switching.
-- [Security & Sandbox](security-and-packages.md) — Lua VM sandbox, ZIP limits, and `hash.egotop` corruption/edit detection.
+- [Architecture](architecture.md) — Rust module layout, Render Core v2 pipeline, `Container -> Canvas -> Node` ownership, and hot-reload lifecycle.
+- [Render Core v2 Specification](specs/render-core-v2.md) — normative architecture spec, M0 baseline & viability study, and API contracts.
+- [Configuration Packages](packages.md) — `manifest.toml` (`[egotop].api`), `egotop --publish`, `egotop -i`, and `:config` switching.
+- [Security & Sandbox](security-and-packages.md) — Lua VM sandbox, native `RenderCaps`/`WorkBudget`, ZIP limits, and `hash.egotop` corruption/edit detection.

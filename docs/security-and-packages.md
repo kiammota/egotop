@@ -93,7 +93,7 @@ Given two files in a package root:
 Parsed strictly via the `toml` crate (`serde` with `#[serde(deny_unknown_fields)]`). Only `[package]`, `[egotop]`, and `[dependencies]` sections are permitted:
 - `manifest.toml` must be a regular file (not a symlink or special file), valid UTF-8 without NUL bytes, and `<= max_manifest_bytes` (`64 KiB`).
 - Any unknown section or field (including removed legacy sections) is rejected cleanly by `deny_unknown_fields`.
-- Valid package name (`1..=64` ASCII alphanumeric / `-` / `_` / `.`, no leading `.` or `-`, no `..`) and Semantic Versioning (`MAJOR.MINOR.PATCH`) for `[package].version` and `[egotop].min_version`.
+- Valid package name (`1..=64` ASCII alphanumeric / `-` / `_` / `.`, no leading `.` or `-`, no `..`), Semantic Versioning (`MAJOR.MINOR.PATCH`) for `[package].version` and `[egotop].min_version`, and optional `[egotop].api` version gate (`1..=2` during transition; `2` for Render Core v2 packages).
 
 ---
 
@@ -115,6 +115,8 @@ All bounds are defined centrally in `src/packages/limits.rs` (`PackageSecurityLi
 | `lua_memory_limit_bytes` | `32 MiB` | Hard Lua 5.4 VM memory ceiling |
 | `lua_instruction_limit` | `2,000,000` | Hard Lua VM instruction budget per config load |
 | `lua_execution_timeout_ms` | `1500 ms` | Wall-clock timeout per config load |
+| `max_native_bytes_per_container` | `64 MiB` | Hard Render Core v2 native allocation cap per container (`ResourceTracker`) |
+| `max_frame_work_units` | `24,000,000` | Base per-frame native `WorkBudget` (scaled by `quality`) |
 
 ### Allowed Files & Path Safety
 Only plain-text assets (`.lua`, `.toml`, `.flf`, `.txt`) and root `hash.egotop` are permitted. Nested archives, executables/libraries (`.sh`, `.py`, `.so`, `.dll`, `.exe`, etc.), compiled bytecode (`\x1bLua`), symlinks, special files, path traversal, non-ASCII paths, and case-insensitive filename collisions are rejected.

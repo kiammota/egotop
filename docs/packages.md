@@ -53,6 +53,7 @@ license = "MIT"
 
 [egotop]
 min_version = "0.1.0"
+api = 2
 
 [dependencies]
 official = ["effects.matrix"]

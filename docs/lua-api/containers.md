@@ -26,6 +26,7 @@ Validates and constructs a non-nested Container declaration.
 | `background` | `string` | No | Theme panel bg | Container background color. |
 | `gradient` | `table` | No | `nil` | Optional container background gradient. |
 | `opacity` | `number` | No | `1.0` | Container background opacity (`0.0..=1.0`). |
+| `backdrop` | `table` | No | `nil` | `{ dim = 0.0..=1.0, blur = 0..=8, tint = "#RRGGBB" }` applied before Canvas/text render to preserve `>= 4.5:1` contrast over animated scenes. |
 | `font` | `string` | No | Inherited | FIGlet font override. |
 | `graph_style` | `string` | No | — | Graph rendering style hint. |
 | `effects` | `string\|boolean` | No | `"allow"` | `"allow"` or `"block"` background effects behind this container. |

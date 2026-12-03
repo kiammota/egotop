@@ -207,6 +207,7 @@ Each key is a container ID. Supported style fields:
 | `border_style` | string or nil | Border style override; validated with border parser. |
 | `gradient` | table | Same gradient shape as a container definition. |
 | `opacity` | number | Clamped to `0..1`. |
+| `backdrop` | table or nil | `{ dim = 0.0..=1.0, blur = 0..=8, tint = "#RRGGBB" }` applied over underlying cells before container Canvas/text render. |
 | `effects` | string | `allow`, `isolated`, or `exclude` (default for unknown values). |
 | `animation` | string or nil | Optional named animation setting. |
 

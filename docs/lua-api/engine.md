@@ -10,6 +10,7 @@
 - [`egotop.footer(options)`](#egotopfooteroptions)
 - [`egotop.options(options)`](#egotopoptionsoptions)
 - [`egotop.container_styles(styles)`](#egotopcontainer_stylesstyles)
+- [`egotop.api_version`, `quality`, `reduce_motion`, `photosensitive_stats`](#render-core-v2-runtime-controls)
 
 ---
 
@@ -156,5 +157,15 @@ Helper constructor returning a plain text container content declaration from an 
 
 Applies per-container presentation overrides keyed by container ID.
 
-- **Parameters**: `styles` (`table<string, table>`) — map from container ID to style override table (border, color, background, opacity, padding, etc.).
+- **Parameters**: `styles` (`table<string, table>`) — map from container ID to style override table (border, color, background, opacity, `backdrop`, padding, etc.).
 - **Returns**: `nil`.
+
+---
+
+### Render Core v2 Runtime Controls
+
+- **`egotop.api_version`** (`integer`): Read-only `2` identifying Render Core v2.
+- **`egotop.quality()`** -> `{ mode, scale, iter_scale }` and **`egotop.set_quality(mode)`** (`"low" | "medium" | "high" | "auto"`): Controls the `AutoQualityController` hysteresis loop.
+- **`egotop.record_frame_ms(ms, target_ms?)`**: Feeds frame timing into `AutoQualityController` (`target_ms` defaults to `16.67`).
+- **`egotop.reduce_motion()`** -> `boolean` and **`egotop.set_reduce_motion(enabled)`**: Disables flashes, flicker, and camera shake.
+- **`egotop.photosensitive_stats()`** -> `{ reduce_motion, suppressed_frames, max_flashes_per_sec }`: Reports `PhotosensitiveGuard` status.
