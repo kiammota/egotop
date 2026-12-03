@@ -1,0 +1,48 @@
+# Render Core v2 — Implementation Progress Tracker
+
+**Current Active Milestone**: `M0 -> M1`  
+**Last Green Milestone**: `M0 (Completed)`
+
+---
+
+## Completed Milestones
+
+### M0 — Viability, Inventory, Baseline, Spec & Issue (DONE)
+- Inventoried all legacy canvas primitives (`src/lua/canvas.rs`), scene helpers (`src/animation/surface.rs`), legacy native background effects (`MatrixEffect`, `WaterEffect`, `ParticlesEffect`, `ScanlinesEffect` in `src/animation/`), Lua callers (`lua/*`), docs (`docs/api/*`, `docs/lua-api/*`), and external official packages (`../egotop-official-packages/packages/{cyber-rain,focus,sakura}/`).
+- Confirmed Animation Core v1-rc (light buffer, native work budget, auto-quality, determinism) was **not** previously applied in `src/` (only `terminal/input.rs` FPS interval timer exists).
+- Fixed test path resolution in 6 integration test files that pointed to `packages/{focus,sakura}` moved to `../egotop-official-packages/packages/`.
+- Built `tests/render_v2_bench.rs` and recorded `--release` baselines & viability prototypes on Ryzen 7 8700F (16 threads).
+- Authored normative spec [`docs/specs/render-core-v2.md`](render-core-v2.md) and governing Issue [`docs/specs/ISSUE-render-core-v2.md`](ISSUE-render-core-v2.md).
+
+---
+
+## Upcoming Milestones
+- [ ] **M1**: Base types (`egotop.math`, vec2/3/4, mat3/4, quat), deterministic `libm` + OKLab/OKLCH/HSV colors & ramps, PCG RNG, deterministic noise, `WorkBudget`, caps & resource tracking, `[egotop].api = 2` field scaffold.
+- [ ] **M2**: `Surface` (linear RGBA + aux channels + ping-pong + composite), Raster 2D (AA points/lines/polylines/polygons/Bézier taper + clipping), `Cells` layer, pluggable `Encoder` (half-block, quadrant, Braille, sextant, octant, luma, optimal_glyph, edge_glyph, hysteresis, OKLab 256/16 fallback), bytes/frame metrics & ANSI/PPM/PNG dev dump tool.
+- [ ] **M3**: `Kernel` expression compiler (SSA bytecode + type checking + constant folding + uniform binding + SDF 2D/3D + `repeat` cap), deterministic multi-threaded execution via `rayon` over `Surface`.
+- [ ] **M4**: `Field` (2D/3D channels, bilinear/trilinear filter, wrap/clamp/mirror, stencil ops, deterministic reduce), `Points` SoA (50k+ particle batch update/sort/render), Gallery scenes 4 (2D fluid) & 5 (20k+ rain+wind+splashes) prototypes.
+- [ ] **M5**: CPU 3D rasterizer (`Mesh`, `Scene3D`, perspective/ortho camera, near-clip, depth buffer, MSAA, lights/PCF shadows/planar reflection, fragment kernels) & volumetrics (`K.raymarch` SDF + `K.volume_march` 3D Field + depth fog/beams); Gallery scenes 2 (cube), 3 (turntable car), 6 (volumetric clouds/metaballs).
+- [ ] **M6**: Post-process pipeline (separable blur, bloom, ACES/Reinhard tone map, color curves/LUT, Bayer/blue-noise dither, Sobel/DoG edges, vignette, CA, temporal feedback), Container `backdrop = { dim, blur, tint }` + contrast tests (>= 4.5:1), auto-quality (`low|medium|high|auto`), photosensitive guard (`<= 3 flashes/s`, `reduce_motion`), Gallery scenes 1 (OKLab gradients/dithering across encoders) & 7 (tapered Bézier line-art with contour glyphs).
+- [ ] **M7**: Pure-Lua stdlib recipes (`lua/stdlib/`), Gallery scenes 8 (windmill sunset) & 9 (`cyber-rain v2` with articulated cat + `sakura` v2 + `focus` v2), internal `lua/` migration, `api = 2` security audit + `egotop -d` diagnostics report.
+- [ ] **M8**: Delete all legacy canvas primitives and `src/animation/` legacy effects (`matrix`, `water`, `particles`, `scanlines`, `surface.rs`), clean docs & tests (0 mentions of removed APIs), final Before->After migration guide, cookbooks, and release benchmark report.
+
+---
+
+## Measured Baseline & M0 Prototypes (`--release`, Ryzen 7 8700F 16T)
+
+### Current `cyber-rain` Baseline (`20cdff4`, sparse cell Lua)
+- `80x24`: bg `0.908 ms` (p95 `1.119 ms`), dash compose `0.381 ms`, intro `0.625 ms`, diff `5,192 B` avg (`27,024 B` cold)
+- `190x50`: bg `2.736 ms` (p95 `3.180 ms`), dash compose `1.145 ms`, intro `1.652 ms`, diff `15,310 B` avg (`87,084 B` cold)
+- `300x80`: bg `5.963 ms` (p95 `6.420 ms`), dash compose `2.560 ms`, intro `3.205 ms`, diff `26,939 B` avg (`179,196 B` cold)
+
+### Viability Prototypes (2x4 Subpixel Grid)
+- `80x24` (`160x96 = 15,360 px`): P1 Lua/px `5.23 ms` (`~830k` instr) | P2 Kernel 1T `0.577 ms` | P2 Kernel 16T `0.195 ms` (**26.9x**) | P3 Hybrid+HalfBlock `0.186 ms` (`71,616 B` cold)
+- `190x50` (`380x200 = 76,000 px`): P1 Lua/px `25.43 ms` (`~4.10M` instr, exceeds 2M limit) | P2 Kernel 1T `2.837 ms` | P2 Kernel 16T `0.456 ms` (**55.7x**) | P3 Hybrid+HalfBlock `0.334 ms` (`293,703 B` cold)
+- `300x80` (`600x320 = 192,000 px`): P1 Lua/px `69.31 ms` (`~10.37M` instr, exceeds 5M cap) | P2 Kernel 1T `6.989 ms` | P2 Kernel 16T `0.890 ms` (**77.8x**) | P3 Hybrid+HalfBlock `0.596 ms` (`625,445 B` cold)
+
+---
+
+## ASSUMPTIONs & Baseline Deviations
+- **Official Packages Path**: Official packages reside in sibling repo `../egotop-official-packages/packages/`; fixed 6 existing test files (`focus_dashboard`, `sakura_landscape`, `package_security`, `platform_compatibility`, `process_monitoring`, `interaction_system`) to resolve `packages/` or `../egotop-official-packages/packages/`.
+- **Pre-existing formatting diffs**: Several untouched files in HEAD had minor `rustfmt` diffs before M0; `cargo fmt --all` will align workspace formatting cleanly when finishing M0.
+- **API Gaps**: None opened yet in M0; tracked here during M4–M7 gallery & package builds.
