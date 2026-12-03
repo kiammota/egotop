@@ -1,7 +1,7 @@
 # Render Core v2 — Implementation Progress Tracker
 
-**Current Active Milestone**: `M0 -> M1`  
-**Last Green Milestone**: `M0 (Completed)`
+**Current Active Milestone**: `M2 (Surface, 2D Raster, Cells, Encoders & Dump Tool)`  
+**Last Green Milestone**: `M1 (Completed)`
 
 ---
 
@@ -14,10 +14,20 @@
 - Built `tests/render_v2_bench.rs` and recorded `--release` baselines & viability prototypes on Ryzen 7 8700F (16 threads).
 - Authored normative spec [`docs/specs/render-core-v2.md`](render-core-v2.md) and governing Issue [`docs/specs/ISSUE-render-core-v2.md`](ISSUE-render-core-v2.md).
 
+### M1 — Base Math, OKLab Colors, Deterministic RNG/Noise, Budgets & API Gate (DONE)
+- Added `libm = "0.2"` (offline-resolved `v0.2.16`) for deterministic software floating point math across Linux/macOS.
+- Created [`src/render/`](../../src/render/mod.rs):
+  - `math.rs`: `Vec2`, `Vec3`, `Vec4`, `Mat3`, `Mat4` (perspective, ortho, look_at, rotation/translation/scale), `Quat` (slerp, axis-angle, `to_mat4`), deterministic scalar trig/exp/log/pow/smoothstep via `libm`.
+  - `color.rs`: `Rgba` linear floats, `Oklab`, `Oklch`, HSV/sRGB conversions, luminance, WCAG contrast ratio, and multi-stop OKLab `ColorRamp`.
+  - `noise.rs`: seeded `Pcg32` (`next_f32`, `range`, `int`, `fork`), integer hash, 3D value noise, gradient noise, 2D/3D simplex noise, bounded fBm (`<= 12` octaves), divergence-free `curl2`/`curl3`.
+  - `budget.rs`: `RenderCaps`, container-scoped `ResourceTracker` with RAII `TrackedAllocation` (`64 MiB` cap), per-frame `WorkBudget`, `AutoQualityController`, and `PhotosensitiveGuard` (`<= 3` flashes/sec, `reduce_motion`).
+- Created [`src/lua/render_api.rs`](../../src/lua/render_api.rs) exposing `egotop.api_version = 2`, `egotop.math`, and `egotop.color` across both config and isolated canvas VMs, with per-container `ResourceTracker` binding in `LuaCanvasInstance` and `LuaAnimationRuntime`.
+- Added `[egotop].api` version check to `PackageManifest` (`src/packages/manifest.rs`).
+- Verified green: `cargo fmt --all -- --check`, `cargo check --workspace`, `cargo clippy --workspace --all-targets --all-features -- -D warnings`, `cargo test --workspace` (58 unit + all integration suites + 3 M1 tests).
+
 ---
 
 ## Upcoming Milestones
-- [ ] **M1**: Base types (`egotop.math`, vec2/3/4, mat3/4, quat), deterministic `libm` + OKLab/OKLCH/HSV colors & ramps, PCG RNG, deterministic noise, `WorkBudget`, caps & resource tracking, `[egotop].api = 2` field scaffold.
 - [ ] **M2**: `Surface` (linear RGBA + aux channels + ping-pong + composite), Raster 2D (AA points/lines/polylines/polygons/Bézier taper + clipping), `Cells` layer, pluggable `Encoder` (half-block, quadrant, Braille, sextant, octant, luma, optimal_glyph, edge_glyph, hysteresis, OKLab 256/16 fallback), bytes/frame metrics & ANSI/PPM/PNG dev dump tool.
 - [ ] **M3**: `Kernel` expression compiler (SSA bytecode + type checking + constant folding + uniform binding + SDF 2D/3D + `repeat` cap), deterministic multi-threaded execution via `rayon` over `Surface`.
 - [ ] **M4**: `Field` (2D/3D channels, bilinear/trilinear filter, wrap/clamp/mirror, stencil ops, deterministic reduce), `Points` SoA (50k+ particle batch update/sort/render), Gallery scenes 4 (2D fluid) & 5 (20k+ rain+wind+splashes) prototypes.

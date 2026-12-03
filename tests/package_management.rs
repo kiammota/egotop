@@ -124,6 +124,7 @@ fn t01_t02_manifest_valid_and_invalid() {
         },
         egotop: EgotopSection {
             min_version: "0.1.0".into(),
+            api: None,
         },
         dependencies: DependenciesSection::default(),
     };

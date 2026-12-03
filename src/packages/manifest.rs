@@ -36,12 +36,15 @@ pub fn format_authors(authors: &[String]) -> String {
 #[serde(deny_unknown_fields)]
 pub struct EgotopSection {
     pub min_version: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub api: Option<u32>,
 }
 
 impl Default for EgotopSection {
     fn default() -> Self {
         Self {
             min_version: CURRENT_EGOTOP_VERSION.to_string(),
+            api: None,
         }
     }
 }
@@ -187,6 +190,15 @@ impl PackageManifest {
         }
         validate_semver(&self.egotop.min_version)
             .map_err(|e| security_reject(format!("Invalid manifest.toml: {e}")))?;
+        if let Some(api) = self.egotop.api
+            && (api == 0 || api > crate::render::RENDER_API_VERSION)
+        {
+            return Err(security_reject(format!(
+                "Invalid manifest.toml: [egotop].api = {api} is incompatible with Egotop render API {} (supported: 1..={}).",
+                crate::render::RENDER_API_VERSION,
+                crate::render::RENDER_API_VERSION
+            )));
+        }
         Ok(())
     }
 
@@ -438,7 +450,10 @@ impl UserPublisherManifest {
                 description,
                 license,
             },
-            EgotopSection { min_version },
+            EgotopSection {
+                min_version,
+                api: None,
+            },
         ))
     }
 }

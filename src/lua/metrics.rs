@@ -396,6 +396,8 @@ pub fn register_sys_api(lua: &Lua, egotop: &Table) -> mlua::Result<()> {
 pub fn register_sys_globals(lua: &Lua) -> mlua::Result<()> {
     let egotop = lua.create_table()?;
     register_sys_api(lua, &egotop)?;
+    crate::lua::render_api::register_render_v2_api(lua, &egotop)?;
+    egotop.set("math", crate::lua::canvas::create_math_table(lua)?)?;
     lua.globals().set("egotop", egotop)?;
     Ok(())
 }

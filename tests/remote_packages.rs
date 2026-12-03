@@ -104,6 +104,7 @@ fn write_minimal_package(dir: &Path, name: &str, version: &str, authors: &[&str]
         },
         egotop: EgotopSection {
             min_version: "0.1.0".into(),
+            api: None,
         },
         dependencies: DependenciesSection::default(),
     };

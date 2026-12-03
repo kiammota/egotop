@@ -2085,14 +2085,17 @@ pub fn create_math_table(lua: &Lua) -> mlua::Result<Table> {
             Ok(hash_01(x, y, seed.unwrap_or(0)))
         })?,
     )?;
+    crate::lua::render_api::extend_math_table(lua, &tbl)?;
     Ok(tbl)
 }
 
 pub fn attach_math_helpers(lua: &Lua, target: &Table) -> mlua::Result<()> {
     let math_tbl = create_math_table(lua)?;
-    for pair in math_tbl.clone().pairs::<String, Function>() {
-        let (k, f) = pair?;
-        if !target.contains_key(k.as_str())? {
+    for pair in math_tbl.clone().pairs::<String, Value>() {
+        let (k, v) = pair?;
+        if let Value::Function(f) = v
+            && !target.contains_key(k.as_str())?
+        {
             target.set(k, f)?;
         }
     }

@@ -1112,6 +1112,9 @@ impl LuaCanvasInstance {
         fps: u32,
     ) {
         let lua = Lua::new();
+        lua.set_app_data(crate::render::ResourceTracker::for_container(
+            &self.owner_name,
+        ));
         if configure_lua_vm(&lua, None).is_err() {
             return;
         }
@@ -1185,6 +1188,9 @@ impl LuaCanvasInstance {
         fps: u32,
     ) {
         let lua = Lua::new();
+        lua.set_app_data(crate::render::ResourceTracker::for_container(
+            &self.owner_name,
+        ));
         if configure_lua_vm(&lua, None).is_err() {
             return;
         }
@@ -1254,6 +1260,9 @@ impl LuaCanvasInstance {
 
     fn initialize_with_spec(&mut self, spec: &LuaEffectSpec, width: u16, height: u16) {
         let lua = Lua::new();
+        lua.set_app_data(crate::render::ResourceTracker::for_container(
+            &self.owner_name,
+        ));
         if configure_lua_vm(&lua, None).is_err() {
             return;
         }

@@ -689,6 +689,8 @@ pub fn register_egotop_api(lua: &Lua, state: Arc<Mutex<LuaConfigBundle>>) -> mlu
 
     // Live system metrics — data only; presentation stays in Lua
     crate::lua::metrics::register_sys_api(lua, &egotop)?;
+    crate::lua::render_api::register_render_v2_api(lua, &egotop)?;
+    egotop.set("math", crate::lua::canvas::create_math_table(lua)?)?;
 
     lua.globals().set("egotop", egotop)?;
     Ok(())

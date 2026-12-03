@@ -265,6 +265,9 @@ impl LuaAnimationRuntime {
 
     fn load_and_setup(&mut self, name: &str) {
         let lua = Lua::new();
+        lua.set_app_data(crate::render::ResourceTracker::for_container(
+            &self.active_id,
+        ));
         if let Err(e) = configure_lua_vm(&lua, None) {
             self.last_error = Some(e.to_string());
             self.stop();
