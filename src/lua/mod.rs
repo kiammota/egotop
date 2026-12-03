@@ -9,6 +9,7 @@ pub mod metrics;
 pub mod processes;
 pub mod render_api;
 pub mod render_kernel;
+pub mod render_sim;
 pub mod render_surface;
 pub mod serializer;
 

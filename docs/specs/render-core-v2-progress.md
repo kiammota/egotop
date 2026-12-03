@@ -1,7 +1,7 @@
 # Render Core v2 — Implementation Progress Tracker
 
-**Current Active Milestone**: `M4 (2D/3D Field Simulation & SoA Points Particles)`  
-**Last Green Milestone**: `M3 (Completed)`
+**Current Active Milestone**: `M5 (3D CPU Rasterizer, Lights/Shadows/Reflections & Volumetrics)`  
+**Last Green Milestone**: `M4 (Completed)`
 
 ---
 
@@ -39,12 +39,21 @@
 - **M3 `--release` Throughput Measurement** (`380x200` = `190x50` Braille, Ryzen 7 8700F): compiled `Kernel` VM `mean = 2.141 ms` (`467 fps`, vs M0 P1 per-pixel Lua `25.43 ms` -> **11.9x** speedup, well inside 60 fps budget).
 - **Lua keyword adaptation**: Because `repeat` is a reserved keyword in Lua (`repeat ... until`), the bounded loop primitive is exposed cleanly as `K.loop` / `K.fold` (with bracket alias `K["repeat"]`) and SDF domain repetition as `K.sdf2.op_repeat` / `K.sdf3.op_repeat`.
 
+### M4 — 2D/3D `Field` Grids & High-Throughput SoA `Points` (DONE)
+- Created [`src/render/field.rs`](../../src/render/field.rs): 2D & 3D `1..=4` channel `Field` grids with `Nearest | Bilinear | Trilinear` filtering, `Clamp | Wrap | Mirror` addressing, Gaussian `splat`, deterministic row-order parallel `reduce` (`sum`, `min`, `max`, `absmax`), double-buffer `swap`, `FieldSnapshot` immutable views, and container-scoped `ResourceTracker` memory checks (`max_field_2d_cells = 1_048_576`, `max_field_3d_cells = 2_097_152`).
+- Extended [`src/render/kernel.rs`](../../src/render/kernel.rs): added `p.field(name):sample(pos)` & `:offset(dx, dy, dz?)` bindings, multi-type outputs (`Scalar..Vec4`), and `CompiledKernel::run_on_field` parallel PDE dispatch across 2D/3D voxels.
+- Created [`src/render/points.rs`](../../src/render/points.rs): Struct-of-Arrays `Points` particle system (`capacity <= MAX_POINTS = 100_000`), native deterministic seeded emitter, parallel Euler `step` with wind `Field` sampling + SDF surface collision bounce/kill + impact capture (`last_impacts`, `emit_from_impacts`), parallel `Kernel` `update_with_kernel`, deterministic `sort_by_depth`, strip-parallel AA `Dot | Disc | Streak | Line` rendering onto `Surface`, and `CellLayer` overlay rendering.
+- Created [`src/lua/render_sim.rs`](../../src/lua/render_sim.rs) & [`tests/render_v2_m4.rs`](../../tests/render_v2_m4.rs): Lua bindings `egotop.field`, `egotop.points`, `surface:points`, `cells:points`, plus **Gallery Scene 4 (2D Eulerian Fluid)** and **Gallery Scene 5 (25k Streak Particles + Wind + SDF Impacts)** prototypes.
+- **M4 `--release` Benchmarks** (Ryzen 7 8700F, 16T):
+  - **128x128 2D Eulerian Fluid** (12 Jacobi iterations + advect/div/project + `380x200` shade): `mean = 6.117 ms` (**163.5 fps**, target `>= 30 fps`).
+  - **50,000 SoA Streak Particles** (curl wind field step + strip-parallel AA streak render on `380x200`): `mean = 4.148 ms` (**241.1 fps**).
+
 ---
 
 ## Upcoming Milestones
 - [x] **M2**: `Surface` (linear RGBA + aux channels + ping-pong + composite), Raster 2D (AA points/lines/polylines/polygons/Bézier taper + clipping), `Cells` layer, pluggable `Encoder` (half-block, quadrant, Braille, sextant, octant, luma, optimal_glyph, edge_glyph, hysteresis, OKLab 256/16 fallback), bytes/frame metrics & ANSI/PPM/PNG dev dump tool.
 - [x] **M3**: `Kernel` expression compiler (SSA bytecode + type checking + constant folding + uniform binding + SDF 2D/3D + `loop`/`repeat` cap), deterministic multi-threaded execution via `rayon` over `Surface`.
-- [ ] **M4**: `Field` (2D/3D channels, bilinear/trilinear filter, wrap/clamp/mirror, stencil ops, deterministic reduce), `Points` SoA (50k+ particle batch update/sort/render), Gallery scenes 4 (2D fluid) & 5 (20k+ rain+wind+splashes) prototypes.
+- [x] **M4**: `Field` (2D/3D channels, bilinear/trilinear filter, wrap/clamp/mirror, stencil ops, deterministic reduce), `Points` SoA (50k+ particle batch update/sort/render), Gallery scenes 4 (2D fluid) & 5 (20k+ rain+wind+splashes) prototypes.
 - [ ] **M5**: CPU 3D rasterizer (`Mesh`, `Scene3D`, perspective/ortho camera, near-clip, depth buffer, MSAA, lights/PCF shadows/planar reflection, fragment kernels) & volumetrics (`K.raymarch` SDF + `K.volume_march` 3D Field + depth fog/beams); Gallery scenes 2 (cube), 3 (turntable car), 6 (volumetric clouds/metaballs).
 - [ ] **M6**: Post-process pipeline (separable blur, bloom, ACES/Reinhard tone map, color curves/LUT, Bayer/blue-noise dither, Sobel/DoG edges, vignette, CA, temporal feedback), Container `backdrop = { dim, blur, tint }` + contrast tests (>= 4.5:1), auto-quality (`low|medium|high|auto`), photosensitive guard (`<= 3 flashes/s`, `reduce_motion`), Gallery scenes 1 (OKLab gradients/dithering across encoders) & 7 (tapered Bézier line-art with contour glyphs).
 - [ ] **M7**: Pure-Lua stdlib recipes (`lua/stdlib/`), Gallery scenes 8 (windmill sunset) & 9 (`cyber-rain v2` with articulated cat + `sakura` v2 + `focus` v2), internal `lua/` migration, `api = 2` security audit + `egotop -d` diagnostics report.

@@ -517,11 +517,95 @@ impl UserData for KernelSurfaceRef {
     }
 }
 
-pub fn parse_uniform_table(tbl: &Table) -> LuaResult<HashMap<String, UniformVal>> {
-    let mut out = HashMap::new();
+#[derive(Clone)]
+struct KernelFieldRef {
+    builder: Arc<Mutex<KernelBuilder>>,
+    name: String,
+}
+
+impl UserData for KernelFieldRef {
+    fn add_methods<M: UserDataMethods<Self>>(methods: &mut M) {
+        methods.add_method("sample", |lua, this, pos: Value| {
+            let (_, pid) = coerce_expr(lua, Some(&this.builder), &pos, "p.field:sample")?;
+            let id = this
+                .builder
+                .lock()
+                .unwrap()
+                .sample_field(&this.name, pid)
+                .map_err(mlua::Error::runtime)?;
+            Ok(node_expr(this.builder.clone(), id))
+        });
+        methods.add_method(
+            "offset",
+            |lua, this, (dx, dy, dz): (Value, Value, Option<Value>)| {
+                let (_, xid) = coerce_expr(lua, Some(&this.builder), &dx, "p.field:offset.dx")?;
+                let (_, yid) = coerce_expr(lua, Some(&this.builder), &dy, "p.field:offset.dy")?;
+                let off_id = if let Some(dzv) = dz {
+                    let (_, zid) =
+                        coerce_expr(lua, Some(&this.builder), &dzv, "p.field:offset.dz")?;
+                    this.builder
+                        .lock()
+                        .unwrap()
+                        .make_vec3(xid, yid, zid)
+                        .map_err(mlua::Error::runtime)?
+                } else {
+                    this.builder
+                        .lock()
+                        .unwrap()
+                        .make_vec2(xid, yid)
+                        .map_err(mlua::Error::runtime)?
+                };
+                let id = this
+                    .builder
+                    .lock()
+                    .unwrap()
+                    .offset_field(&this.name, off_id)
+                    .map_err(mlua::Error::runtime)?;
+                Ok(node_expr(this.builder.clone(), id))
+            },
+        );
+    }
+}
+
+pub fn parse_uniforms_and_fields(
+    tbl: &Table,
+) -> LuaResult<(
+    HashMap<String, UniformVal>,
+    HashMap<String, crate::lua::render_sim::LuaField>,
+)> {
+    let mut u_out = HashMap::new();
+    let mut f_out = HashMap::new();
+
+    if let Ok(Some(sub)) = tbl.get::<Option<Table>>("fields") {
+        for pair in sub.pairs::<String, Value>() {
+            let (k, v) = pair?;
+            if let Value::UserData(ud) = v
+                && let Ok(f) = ud.borrow::<crate::lua::render_sim::LuaField>()
+            {
+                f_out.insert(k, f.clone());
+            }
+        }
+    }
+    if let Ok(Some(sub)) = tbl.get::<Option<Table>>("inputs") {
+        for pair in sub.pairs::<String, Value>() {
+            let (k, v) = pair?;
+            if let Value::UserData(ud) = v
+                && let Ok(f) = ud.borrow::<crate::lua::render_sim::LuaField>()
+            {
+                f_out.insert(k, f.clone());
+            }
+        }
+    }
+
     for pair in tbl.pairs::<String, Value>() {
         let (k, v) = pair?;
-        if k == "source" || k == "surface" {
+        if matches!(k.as_str(), "source" | "surface" | "fields" | "inputs") {
+            continue;
+        }
+        if let Value::UserData(ref ud) = v
+            && let Ok(f) = ud.borrow::<crate::lua::render_sim::LuaField>()
+        {
+            f_out.insert(k, f.clone());
             continue;
         }
         let uv = match v {
@@ -561,13 +645,17 @@ pub fn parse_uniform_table(tbl: &Table) -> LuaResult<HashMap<String, UniformVal>
             }
             _ => {
                 return Err(mlua::Error::runtime(format!(
-                    "uniform '{k}': expected number, vec2/3/4, or mat3/4"
+                    "uniform '{k}': expected number, vec2/3/4, mat3/4, or Field"
                 )));
             }
         };
-        out.insert(k, uv);
+        u_out.insert(k, uv);
     }
-    Ok(out)
+    Ok((u_out, f_out))
+}
+
+pub fn parse_uniform_table(tbl: &Table) -> LuaResult<HashMap<String, UniformVal>> {
+    Ok(parse_uniforms_and_fields(tbl)?.0)
 }
 
 fn build_input_context_table(lua: &Lua, builder: &Arc<Mutex<KernelBuilder>>) -> LuaResult<Table> {
@@ -591,6 +679,7 @@ fn build_input_context_table(lua: &Lua, builder: &Arc<Mutex<KernelBuilder>>) -> 
     reg_in("depth", BuiltinInput::Depth)?;
     reg_in("emissive", BuiltinInput::Emissive)?;
     reg_in("color", BuiltinInput::Color)?;
+    reg_in("value", BuiltinInput::Color)?;
     reg_in("vel", BuiltinInput::Vel)?;
     reg_in("life", BuiltinInput::Life)?;
     reg_in("seed", BuiltinInput::Seed)?;
@@ -601,6 +690,18 @@ fn build_input_context_table(lua: &Lua, builder: &Arc<Mutex<KernelBuilder>>) -> 
         KernelSurfaceRef {
             builder: builder.clone(),
         },
+    )?;
+
+    let fb = builder.clone();
+    p.set(
+        "field",
+        lua.create_function(move |_, name: String| {
+            fb.lock().unwrap().field_slot(&name);
+            Ok(KernelFieldRef {
+                builder: fb.clone(),
+                name,
+            })
+        })?,
     )?;
 
     let ub = builder.clone();

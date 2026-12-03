@@ -756,16 +756,27 @@ impl UserData for LuaSurface {
             "run",
             |lua, this, (kernel, uniforms_or_opts): (crate::lua::render_kernel::LuaKernel, Option<Table>)| {
                 let mut u_map = HashMap::new();
+                let mut f_map = HashMap::new();
                 let mut src_surf: Option<LuaSurface> = None;
                 if let Some(t) = uniforms_or_opts.as_ref() {
                     src_surf = t
                         .get::<Option<LuaSurface>>("source")?
                         .or_else(|| t.get::<Option<LuaSurface>>("surface").ok().flatten());
-                    u_map = crate::lua::render_kernel::parse_uniform_table(t)?;
+                    let (u, f) = crate::lua::render_kernel::parse_uniforms_and_fields(t)?;
+                    u_map = u;
+                    f_map = f;
                 }
                 let bound = kernel
                     .0
                     .bind_uniforms(&u_map)
+                    .map_err(mlua::Error::runtime)?;
+                let mut snaps = HashMap::new();
+                for (name, fld) in f_map {
+                    snaps.insert(name, fld.0.lock().unwrap().snapshot());
+                }
+                let bound_f = kernel
+                    .0
+                    .bind_fields(&snaps)
                     .map_err(mlua::Error::runtime)?;
                 let budget_arc = get_or_default_budget(lua);
                 let mut budget_g = budget_arc.lock().unwrap();
@@ -775,23 +786,36 @@ impl UserData for LuaSurface {
                         let mut dst_g = this.0.lock().unwrap();
                         kernel
                             .0
-                            .run_on_surface(&mut dst_g, &bound, None, Some(&mut budget_g))
+                            .run_on_surface(&mut dst_g, &bound, &bound_f, None, Some(&mut budget_g))
                             .map_err(mlua::Error::runtime)
                     } else {
                         let src_g = src.0.lock().unwrap();
                         let mut dst_g = this.0.lock().unwrap();
                         kernel
                             .0
-                            .run_on_surface(&mut dst_g, &bound, Some(&src_g), Some(&mut budget_g))
+                            .run_on_surface(&mut dst_g, &bound, &bound_f, Some(&src_g), Some(&mut budget_g))
                             .map_err(mlua::Error::runtime)
                     }
                 } else {
                     let mut dst_g = this.0.lock().unwrap();
                     kernel
                         .0
-                        .run_on_surface(&mut dst_g, &bound, None, Some(&mut budget_g))
+                        .run_on_surface(&mut dst_g, &bound, &bound_f, None, Some(&mut budget_g))
                         .map_err(mlua::Error::runtime)
                 }
+            },
+        );
+        methods.add_method(
+            "points",
+            |lua, this, (pts, opts): (crate::lua::render_sim::LuaPoints, Option<Table>)| {
+                let render_opts = crate::lua::render_sim::parse_points_render_opts(opts.as_ref())?;
+                let budget_arc = get_or_default_budget(lua);
+                let mut budget_g = budget_arc.lock().unwrap();
+                let pts_g = pts.0.lock().unwrap();
+                let mut surf_g = this.0.lock().unwrap();
+                pts_g
+                    .render_to_surface(&mut surf_g, render_opts, Some(&mut budget_g))
+                    .map_err(mlua::Error::runtime)
             },
         );
         methods.add_method(
@@ -993,6 +1017,51 @@ impl UserData for LuaCellLayer {
                 .splat(x, y, radius, ramp.as_deref(), fg, z, alpha, blend);
             Ok(())
         });
+        methods.add_method(
+            "points",
+            |_, this, (pts, opts): (crate::lua::render_sim::LuaPoints, Option<Table>)| {
+                let coord_space = opts
+                    .as_ref()
+                    .and_then(|t| t.get::<Option<String>>("coord_space").ok().flatten())
+                    .map(|s| crate::render::points::PointCoordSpace::parse(&s))
+                    .transpose()
+                    .map_err(mlua::Error::runtime)?
+                    .unwrap_or(crate::render::points::PointCoordSpace::Uv);
+                let blend = opts
+                    .as_ref()
+                    .and_then(|t| t.get::<Option<String>>("blend").ok().flatten())
+                    .map(|s| CellBlend::parse(&s))
+                    .transpose()
+                    .map_err(mlua::Error::runtime)?
+                    .unwrap_or(CellBlend::Alpha);
+                let vel_glyphs = opts
+                    .as_ref()
+                    .and_then(|t| t.get::<Option<bool>>("velocity_glyphs").ok().flatten())
+                    .unwrap_or(false);
+                let glyph_set = opts
+                    .as_ref()
+                    .and_then(|t| t.get::<Option<String>>("glyph_set").ok().flatten())
+                    .map(|s| GlyphSet::parse(&s))
+                    .transpose()
+                    .map_err(mlua::Error::runtime)?
+                    .unwrap_or(GlyphSet::Box);
+                let punch = opts
+                    .as_ref()
+                    .and_then(|t| t.get::<Option<bool>>("punch_surface").ok().flatten())
+                    .unwrap_or(false);
+                let pts_g = pts.0.lock().unwrap();
+                let mut cells_g = this.0.lock().unwrap();
+                pts_g.render_to_cells(
+                    &mut cells_g,
+                    coord_space,
+                    blend,
+                    vel_glyphs,
+                    glyph_set,
+                    punch,
+                );
+                Ok(())
+            },
+        );
         methods.add_method(
             "present",
             |lua, this, (canvas, opts): (LuaCanvasHandle, Option<Table>)| {

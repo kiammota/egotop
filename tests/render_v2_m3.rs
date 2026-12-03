@@ -205,7 +205,7 @@ fn m3_kernel_throughput_vs_m0_p2_baseline() {
         let t0 = Instant::now();
         kernel
             .0
-            .run_on_surface(&mut surf.0.lock().unwrap(), &uniforms, None, None)
+            .run_on_surface(&mut surf.0.lock().unwrap(), &uniforms, &[], None, None)
             .unwrap();
         let ms = t0.elapsed().as_secs_f64() * 1000.0;
         if i >= 2 {
