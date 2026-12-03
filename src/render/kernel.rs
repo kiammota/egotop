@@ -7,6 +7,7 @@
 
 use crate::render::budget::{RenderCaps, WorkBudget};
 use crate::render::color::{Oklab, Rgba, linear_to_srgb, srgb_to_linear};
+use crate::render::field::{Field, FieldSnapshot};
 use crate::render::math::{
     Vec2, Vec3, Vec4, acos, asin, atan, atan2, ceil, clamp, cos, exp, floor, fract, log, mix, pow,
     sin, smoothstep, sqrt, step, tan,
@@ -256,6 +257,14 @@ pub enum DagNodeKind {
         dx: usize,
         dy: usize,
     },
+    SampleField {
+        slot: usize,
+        pos: usize,
+    },
+    OffsetField {
+        slot: usize,
+        offset: usize,
+    },
     LoopPlaceholderAcc(usize),
     LoopPlaceholderIter(usize),
     Loop {
@@ -285,6 +294,8 @@ pub struct KernelBuilder {
     pub nodes: Vec<DagNode>,
     pub uniforms: Vec<UniformDecl>,
     uniform_by_name: HashMap<String, usize>,
+    pub field_names: Vec<String>,
+    field_by_name: HashMap<String, usize>,
     pub max_nodes: usize,
     pub max_loop_iters: usize,
     active_loops: Vec<usize>,
@@ -298,6 +309,8 @@ impl Default for KernelBuilder {
             nodes: Vec::with_capacity(64),
             uniforms: Vec::new(),
             uniform_by_name: HashMap::new(),
+            field_names: Vec::new(),
+            field_by_name: HashMap::new(),
             max_nodes: caps.max_kernel_nodes,
             max_loop_iters: caps.max_loop_iters,
             active_loops: Vec::new(),
@@ -954,6 +967,41 @@ impl KernelBuilder {
         self.push_node(out_ty, DagNodeKind::OffsetSurface { channel, dx, dy })
     }
 
+    pub fn field_slot(&mut self, name: &str) -> usize {
+        if let Some(&slot) = self.field_by_name.get(name) {
+            slot
+        } else {
+            let slot = self.field_names.len();
+            self.field_names.push(name.to_string());
+            self.field_by_name.insert(name.to_string(), slot);
+            slot
+        }
+    }
+
+    pub fn sample_field(&mut self, name: &str, pos: usize) -> Result<usize, String> {
+        let tp = self.ty(pos);
+        if !matches!(tp, ValType::Vec2 | ValType::Vec3) {
+            return Err(format!(
+                "field('{name}'):sample: expected Vec2 or Vec3, got {}",
+                tp.label()
+            ));
+        }
+        let slot = self.field_slot(name);
+        self.push_node(ValType::Vec4, DagNodeKind::SampleField { slot, pos })
+    }
+
+    pub fn offset_field(&mut self, name: &str, offset: usize) -> Result<usize, String> {
+        let to = self.ty(offset);
+        if !matches!(to, ValType::Vec2 | ValType::Vec3) {
+            return Err(format!(
+                "field('{name}'):offset: expected Vec2 or Vec3 offset, got {}",
+                to.label()
+            ));
+        }
+        let slot = self.field_slot(name);
+        self.push_node(ValType::Vec4, DagNodeKind::OffsetField { slot, offset })
+    }
+
     /// Starts a bounded `repeat(count, init, fn)` loop tracing scope.
     /// Returns `(loop_id, acc_node_id, iter_node_id, body_start_node_idx)`.
     pub fn begin_repeat(
@@ -1021,9 +1069,12 @@ impl KernelBuilder {
         out_custom0: Option<usize>,
     ) -> Result<CompiledKernel, String> {
         let ct = self.ty(out_color);
-        if !matches!(ct, ValType::Vec3 | ValType::Vec4) {
+        if !matches!(
+            ct,
+            ValType::Scalar | ValType::Vec2 | ValType::Vec3 | ValType::Vec4
+        ) {
             return Err(format!(
-                "kernel return: expected color Vec3 or Vec4, got {}",
+                "kernel return: expected Scalar..Vec4, got {}",
                 ct.label()
             ));
         }
@@ -1281,12 +1332,13 @@ impl KernelBuilder {
 
         Ok(CompiledKernel {
             uniforms: self.uniforms.clone(),
+            field_names: self.field_names.clone(),
             prelude,
             code,
             num_regs4: next_r4 as usize,
             num_mats: next_mat as usize,
             color_reg,
-            color_is_vec4: ct == ValType::Vec4,
+            out_ty: ct,
             depth_reg,
             normal_reg,
             emissive_reg,
@@ -1319,7 +1371,9 @@ fn push_children(kind: &DagNodeKind, out: &mut Vec<usize>) {
         | DagNodeKind::Normalize(src)
         | DagNodeKind::Luma(src)
         | DagNodeKind::Hash(src)
-        | DagNodeKind::SampleSurface { uv: src, .. } => out.push(*src),
+        | DagNodeKind::SampleSurface { uv: src, .. }
+        | DagNodeKind::SampleField { pos: src, .. }
+        | DagNodeKind::OffsetField { offset: src, .. } => out.push(*src),
         DagNodeKind::Binary { lhs, rhs, .. }
         | DagNodeKind::Dot(lhs, rhs)
         | DagNodeKind::Cross(lhs, rhs)
@@ -1555,6 +1609,18 @@ enum Instr {
         dx: u16,
         dy: u16,
     },
+    SampleField {
+        dst: u16,
+        slot: u16,
+        pos: u16,
+        is_vec3: bool,
+    },
+    OffsetField {
+        dst: u16,
+        slot: u16,
+        offset: u16,
+        is_vec3: bool,
+    },
     LoopBegin {
         count: u16,
         iter_reg: u16,
@@ -1571,12 +1637,13 @@ enum Instr {
 #[derive(Debug, Clone)]
 pub struct CompiledKernel {
     pub uniforms: Vec<UniformDecl>,
+    pub field_names: Vec<String>,
     prelude: Vec<Instr>,
     code: Vec<Instr>,
     num_regs4: usize,
     num_mats: usize,
     color_reg: u16,
-    color_is_vec4: bool,
+    out_ty: ValType,
     depth_reg: Option<u16>,
     normal_reg: Option<u16>,
     emissive_reg: Option<u16>,
@@ -1648,6 +1715,20 @@ impl CompiledKernel {
         }
         Ok(bound)
     }
+
+    pub fn bind_fields(
+        &self,
+        map: &HashMap<String, FieldSnapshot>,
+    ) -> Result<Vec<FieldSnapshot>, String> {
+        let mut out = Vec::with_capacity(self.field_names.len());
+        for name in &self.field_names {
+            let snap = map
+                .get(name)
+                .ok_or_else(|| format!("Missing required field input '{name}' for kernel"))?;
+            out.push(snap.clone());
+        }
+        Ok(out)
+    }
 }
 
 /// Immutable per-pixel input context evaluated by `CompiledKernel::eval_point`.
@@ -1669,6 +1750,7 @@ pub struct KernelContext<'a> {
     pub id: f32,
     pub uniforms: &'a [UniformVal],
     pub src_surface: Option<&'a SurfaceSnapshot>,
+    pub fields: &'a [FieldSnapshot],
 }
 
 /// Lightweight immutable surface snapshot for safe parallel `p.surface:sample(uv)` / `:offset(dx, dy)`.
@@ -1807,6 +1889,7 @@ impl KernelVmScratch {
 #[derive(Debug, Clone, Copy)]
 pub struct KernelOutput {
     pub color: Rgba,
+    pub raw: [f32; 4],
     pub depth: Option<f32>,
     pub normal: Option<[f32; 3]>,
     pub emissive: Option<[f32; 3]>,
@@ -2224,6 +2307,43 @@ impl CompiledKernel {
                         [0.0; 4]
                     };
                 }
+                Instr::SampleField {
+                    dst,
+                    slot,
+                    pos,
+                    is_vec3,
+                } => {
+                    regs[*dst as usize] = if let Some(f) = ctx.fields.get(*slot as usize) {
+                        let p = regs[*pos as usize];
+                        let w = if *is_vec3 { p[2] } else { ctx.pos[2] };
+                        f.sample_uv(p[0], p[1], w)
+                    } else {
+                        [0.0; 4]
+                    };
+                }
+                Instr::OffsetField {
+                    dst,
+                    slot,
+                    offset,
+                    is_vec3,
+                } => {
+                    regs[*dst as usize] = if let Some(f) = ctx.fields.get(*slot as usize) {
+                        let o = regs[*offset as usize];
+                        let inv_w = 1.0 / (f.width.max(1) as f32);
+                        let inv_h = 1.0 / (f.height.max(1) as f32);
+                        let inv_d = 1.0 / (f.depth.max(1) as f32);
+                        let u = ctx.uv[0] + o[0] * inv_w;
+                        let v = ctx.uv[1] + o[1] * inv_h;
+                        let w = if *is_vec3 {
+                            ctx.pos[2] + o[2] * inv_d
+                        } else {
+                            ctx.pos[2]
+                        };
+                        f.sample_uv(u, v, w)
+                    } else {
+                        [0.0; 4]
+                    };
+                }
                 Instr::LoopBegin {
                     count,
                     iter_reg,
@@ -2257,9 +2377,15 @@ impl CompiledKernel {
         }
 
         let cr = regs[self.color_reg as usize];
-        let a = if self.color_is_vec4 { cr[3] } else { 1.0 };
+        let color = match self.out_ty {
+            ValType::Scalar => Rgba::new(cr[0], cr[0], cr[0], 1.0),
+            ValType::Vec2 => Rgba::new(cr[0], cr[1], 0.0, 1.0),
+            ValType::Vec3 => Rgba::new(cr[0], cr[1], cr[2], 1.0),
+            _ => Rgba::new(cr[0], cr[1], cr[2], cr[3]),
+        };
         KernelOutput {
-            color: Rgba::new(cr[0], cr[1], cr[2], a),
+            color,
+            raw: cr,
             depth: self.depth_reg.map(|r| regs[r as usize][0]),
             normal: self.normal_reg.map(|r| {
                 let n = regs[r as usize];
@@ -2279,6 +2405,7 @@ impl CompiledKernel {
         &self,
         surface: &mut Surface,
         uniforms: &[UniformVal],
+        fields: &[FieldSnapshot],
         source_override: Option<&Surface>,
         budget: Option<&mut WorkBudget>,
     ) -> Result<(), String> {
@@ -2351,6 +2478,7 @@ impl CompiledKernel {
                                 id: 0.0,
                                 uniforms,
                                 src_surface: snap_ref,
+                                fields,
                             };
                             row[px as usize] = self.eval_dynamic(&ctx, scratch).color;
                         }
@@ -2389,6 +2517,7 @@ impl CompiledKernel {
                                 id: 0.0,
                                 uniforms,
                                 src_surface: snap_ref,
+                                fields,
                             };
                             cols.push((px, self.eval_dynamic(&ctx, scratch)));
                         }
@@ -2420,6 +2549,78 @@ impl CompiledKernel {
                 }
             }
         }
+        Ok(())
+    }
+
+    /// Evaluates the compiled kernel in parallel across every texel of a 2D or 3D `Field`.
+    pub fn run_on_field(
+        &self,
+        field: &mut Field,
+        uniforms: &[UniformVal],
+        fields: &[FieldSnapshot],
+        budget: Option<&mut WorkBudget>,
+    ) -> Result<(), String> {
+        let total = field.cell_count() as u64;
+        if let Some(b) = budget {
+            b.charge(total.saturating_mul(self.op_cost_est), "field:run")
+                .map_err(|e| e.to_string())?;
+        }
+        let w = field.width;
+        let h = field.height;
+        let d = field.depth;
+        let ch = field.channels;
+        let fw = w.max(1) as f32;
+        let fh = h.max(1) as f32;
+        let fd = d.max(1) as f32;
+        let inv_w = 1.0 / fw;
+        let inv_h = 1.0 / fh;
+        let inv_d = 1.0 / fd;
+        let aspect = fw * inv_h;
+        let stride = (w as usize) * ch;
+
+        field.data.par_chunks_mut(stride).enumerate().for_each_init(
+            || {
+                let mut sc = KernelVmScratch::for_kernel(self);
+                self.prepare(uniforms, &mut sc);
+                sc
+            },
+            |scratch, (row_idx, row)| {
+                let pz = row_idx / (h as usize);
+                let py = row_idx % (h as usize);
+                let z = (pz as f32) + 0.5;
+                let y = (py as f32) + 0.5;
+                let pw = z * inv_d;
+                let pv = y * inv_h;
+                for px in 0..(w as usize) {
+                    let x = (px as f32) + 0.5;
+                    let pu = x * inv_w;
+                    let off = px * ch;
+                    let mut cur = [0.0f32; 4];
+                    cur[..ch].copy_from_slice(&row[off..(off + ch)]);
+                    let ctx = KernelContext {
+                        uv: [pu, pv],
+                        xy: [x, y],
+                        pos: [pu, pv, pw],
+                        size: [fw, fh],
+                        aspect,
+                        cell: [0.0, 0.0],
+                        normal: [0.0, 0.0, 1.0],
+                        depth: 1.0,
+                        emissive: [0.0; 3],
+                        color: cur,
+                        vel: [0.0; 3],
+                        life: 1.0,
+                        seed: 0.0,
+                        id: 0.0,
+                        uniforms,
+                        src_surface: None,
+                        fields,
+                    };
+                    let out = self.eval_dynamic(&ctx, scratch).raw;
+                    row[off..(off + ch)].copy_from_slice(&out[..ch]);
+                }
+            },
+        );
         Ok(())
     }
 }
@@ -2790,6 +2991,24 @@ fn lower_node_with_dag(
                 channel: *channel,
                 dx: r4[dx],
                 dy: r4[dy],
+            }
+        }
+        DagNodeKind::SampleField { slot, pos } => {
+            *cost = cost.saturating_add(4);
+            Instr::SampleField {
+                dst,
+                slot: *slot as u16,
+                pos: r4[pos],
+                is_vec3: nodes[*pos].ty == ValType::Vec3,
+            }
+        }
+        DagNodeKind::OffsetField { slot, offset } => {
+            *cost = cost.saturating_add(4);
+            Instr::OffsetField {
+                dst,
+                slot: *slot as u16,
+                offset: r4[offset],
+                is_vec3: nodes[*offset].ty == ValType::Vec3,
             }
         }
         _ => return None,
