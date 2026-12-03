@@ -844,9 +844,22 @@ egotop.config({ name = "sandbox_verified" })
 
 // ── 6. Sakura Package End-to-End Audit & Install ──────────────────────────────
 
+fn sakura_package_dir() -> PathBuf {
+    let manifest = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
+    let local = manifest.join("packages/sakura");
+    if local.is_dir() {
+        local
+    } else {
+        manifest
+            .parent()
+            .expect("workspace parent")
+            .join("egotop-official-packages/packages/sakura")
+    }
+}
+
 #[test]
 fn sakura_package_passes_security_audit_and_installs_into_configs_with_sha256_dir() {
-    let sakura_src = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("packages/sakura");
+    let sakura_src = sakura_package_dir();
     let report = audit_package_directory(&sakura_src).unwrap();
     assert!(
         report.is_clean(),

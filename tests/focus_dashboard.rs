@@ -18,7 +18,16 @@ use ratatui::layout::Rect;
 use std::path::PathBuf;
 
 fn focus_root() -> PathBuf {
-    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("packages/focus")
+    let manifest = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
+    let local = manifest.join("packages/focus");
+    if local.is_dir() {
+        local
+    } else {
+        manifest
+            .parent()
+            .expect("workspace parent")
+            .join("egotop-official-packages/packages/focus")
+    }
 }
 
 #[test]

@@ -1291,14 +1291,20 @@ fn sakura_processes_page_stack_two_level_ppid_filter_selection_scroll_and_termin
         processes: procs.clone(),
     }));
 
-    let src = std::fs::read_to_string("packages/sakura/panels/processes.lua")
-        .expect("packages/sakura/panels/processes.lua must exist");
+    let sakura_root = if std::path::Path::new("packages/sakura").is_dir() {
+        "packages/sakura"
+    } else {
+        "../egotop-official-packages/packages/sakura"
+    };
+    let lua_pattern = format!("{sakura_root}/?.lua");
+    let src = std::fs::read_to_string(format!("{sakura_root}/panels/processes.lua"))
+        .expect("sakura panels/processes.lua must exist");
     let theme = Theme::from_config(&egotop::config::ThemeConfig::default());
     let mut inst = LuaCanvasInstance::from_module_source_named(
         "processes",
         "Sakura Processes",
         &src,
-        Some("packages/sakura/?.lua"),
+        Some(&lua_pattern),
         64,
         10,
         10,
@@ -1533,22 +1539,24 @@ fn agnostic_canvas_plot_bar_box_and_custom_input_cursor() {
 #[test]
 fn sakura_pagoda_landscape_and_upgraded_intro_render_cleanly() {
     let theme = Theme::from_config(&egotop::config::ThemeConfig::default());
+    let sakura_root = if std::path::Path::new("packages/sakura").is_dir() {
+        "packages/sakura"
+    } else {
+        "../egotop-official-packages/packages/sakura"
+    };
+    let lua_pattern = format!("{sakura_root}/?.lua");
+    let landscape_path = format!("{sakura_root}/effects/sakura_landscape.lua");
+    let intro_path = format!("{sakura_root}/animations/sakura_intro.lua");
     for (name, path) in [
-        (
-            "sakura_landscape",
-            "packages/sakura/effects/sakura_landscape.lua",
-        ),
-        (
-            "sakura_intro",
-            "packages/sakura/animations/sakura_intro.lua",
-        ),
+        ("sakura_landscape", landscape_path.as_str()),
+        ("sakura_intro", intro_path.as_str()),
     ] {
         let src = std::fs::read_to_string(path).unwrap_or_else(|e| panic!("read {path}: {e}"));
         let mut inst = LuaCanvasInstance::from_module_source_named(
             name,
             name,
             &src,
-            Some("packages/sakura/?.lua"),
+            Some(&lua_pattern),
             80,
             26,
             24,

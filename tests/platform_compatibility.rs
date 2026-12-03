@@ -427,16 +427,23 @@ fn sakura_and_builtin_telemetry_panels_render_cleanly_across_linux_and_macos_sna
         let snap = collector.collect(120, 40);
         let sys_tbl = snapshot_to_lua(&lua, &snap).expect("snapshot_to_lua");
 
+        let sakura_root = if std::path::Path::new("packages/sakura").is_dir() {
+            std::path::PathBuf::from("packages/sakura")
+        } else {
+            std::path::PathBuf::from("../egotop-official-packages/packages/sakura")
+        };
+        let sakura_live = sakura_root.join("panels/live_telemetry.lua");
+        let sakura_sys = sakura_root.join("panels/system_info.lua");
         for panel_path in [
-            "packages/sakura/panels/live_telemetry.lua",
-            "packages/sakura/panels/system_info.lua",
-            "lua/panels/telemetry.lua",
+            sakura_live.to_string_lossy().into_owned(),
+            sakura_sys.to_string_lossy().into_owned(),
+            "lua/panels/telemetry.lua".to_string(),
         ] {
-            let src = std::fs::read_to_string(panel_path)
+            let src = std::fs::read_to_string(&panel_path)
                 .unwrap_or_else(|e| panic!("failed to read {panel_path}: {e}"));
             let module: Table = lua
                 .load(&src)
-                .set_name(panel_path)
+                .set_name(&panel_path)
                 .eval()
                 .unwrap_or_else(|e| panic!("failed to eval {panel_path} for {label}: {e}"));
             let render: mlua::Function = module.get("render").expect("panel must export render");

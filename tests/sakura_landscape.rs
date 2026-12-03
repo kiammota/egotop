@@ -17,7 +17,16 @@ use ratatui::layout::Rect;
 use std::path::PathBuf;
 
 fn sakura_root() -> PathBuf {
-    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("packages/sakura")
+    let manifest = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
+    let local = manifest.join("packages/sakura");
+    if local.is_dir() {
+        local
+    } else {
+        manifest
+            .parent()
+            .expect("workspace parent")
+            .join("egotop-official-packages/packages/sakura")
+    }
 }
 
 #[test]
