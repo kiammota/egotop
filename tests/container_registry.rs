@@ -334,6 +334,7 @@ fn complete_runtime_configuration_round_trips_through_write_serializer() {
                 colors: vec!["#000000".into(), "#334455".into()],
             }),
             opacity: Some(0.68),
+            backdrop: None,
             effects: egotop::ui::container::EffectPolicy::Isolated,
             animation: Some("pulse".into()),
         },

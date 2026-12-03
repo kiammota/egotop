@@ -1,13 +1,14 @@
 use crate::command::CommandLineState;
 use crate::config::{BorderStyle, Config, ViewMode};
+use crate::render::color::{Rgba, srgb_to_linear};
 use crate::system::SystemSnapshot;
 use crate::ui::borders::BorderChars;
 use crate::ui::components::{
     ComponentAnimationStore, blit_isolated_canvas, render_animated_to_canvas,
 };
 use crate::ui::container::{
-    BackgroundFill, ComponentCategory, ComponentKind, ContainerBorderConfig, ContainerConfig,
-    ContainerGradient, GradientDirection, LayoutRegion,
+    BackgroundFill, ComponentCategory, ComponentKind, ContainerBackdrop, ContainerBorderConfig,
+    ContainerConfig, ContainerGradient, GradientDirection, LayoutRegion,
 };
 use crate::ui::layout::{ComputedLayout, PlacedContainer};
 use crate::ui::theme::{Theme, blend_color, parse_color};
@@ -124,29 +125,59 @@ fn render_placed_container(
         .unwrap_or(1.0)
         .clamp(0.0, 1.0);
 
+    let backdrop_opt = style_override
+        .and_then(|s| s.backdrop.as_ref())
+        .or(cont.backdrop.as_ref());
+
     let solid_panel_bg = match ctx.panel_bg() {
         Color::Reset if ctx.theme.background == Color::Reset => Color::Black,
         Color::Reset => ctx.theme.background,
         color => color,
     };
-    let bg = match style_override.map(|s| &s.background) {
-        Some(BackgroundFill::Transparent) => Color::Reset,
-        Some(BackgroundFill::Solid(c)) => {
-            apply_color_opacity(parse_color(c, ctx.theme.panel_background), opacity)
-        }
+    let explicit_solid = match style_override.map(|s| &s.background) {
+        Some(BackgroundFill::Solid(c)) => Some(parse_color(c, ctx.theme.panel_background)),
+        Some(BackgroundFill::Transparent) => None,
         Some(BackgroundFill::Inherit) | None => {
             if cont.transparent {
-                Color::Reset
+                None
             } else {
-                let base = cont
-                    .background
+                cont.background
                     .as_deref()
                     .map(|c| parse_color(c, solid_panel_bg))
-                    .unwrap_or(solid_panel_bg);
-                apply_color_opacity(base, opacity)
             }
         }
     };
+
+    let mut overlay_tint_over_backdrop: Option<(Color, f32)> = None;
+    let bg = if backdrop_opt.is_some() {
+        match explicit_solid {
+            Some(c) if opacity < 0.999 => {
+                overlay_tint_over_backdrop = Some((c, opacity));
+                Color::Reset
+            }
+            Some(c) => apply_color_opacity(c, opacity),
+            None => Color::Reset,
+        }
+    } else {
+        match style_override.map(|s| &s.background) {
+            Some(BackgroundFill::Transparent) => Color::Reset,
+            Some(BackgroundFill::Solid(c)) => {
+                apply_color_opacity(parse_color(c, ctx.theme.panel_background), opacity)
+            }
+            Some(BackgroundFill::Inherit) | None => {
+                if cont.transparent {
+                    Color::Reset
+                } else {
+                    let base = explicit_solid.unwrap_or(solid_panel_bg);
+                    apply_color_opacity(base, opacity)
+                }
+            }
+        }
+    };
+
+    if let Some(bd) = backdrop_opt {
+        apply_cell_backdrop(dest, outer, bd, solid_panel_bg, overlay_tint_over_backdrop);
+    }
 
     // `compute_dashboard_layout` resolves inheritance and style-table overrides once, before
     // both geometry and painting. The renderer consumes that resolved value without re-merging.
@@ -277,6 +308,160 @@ pub fn apply_color_opacity(c: Color, opacity: f32) -> Color {
             ((b as f32) * op).round() as u8,
         ),
         other => other,
+    }
+}
+
+fn ui_color_to_linear(c: Color, fallback: Rgba) -> Rgba {
+    match c {
+        Color::Rgb(r, g, b) => Rgba::new(
+            srgb_to_linear(r as f32 / 255.0),
+            srgb_to_linear(g as f32 / 255.0),
+            srgb_to_linear(b as f32 / 255.0),
+            1.0,
+        ),
+        Color::Black => Rgba::BLACK,
+        Color::White => Rgba::WHITE,
+        Color::DarkGray => Rgba::new(0.08, 0.08, 0.08, 1.0),
+        Color::Gray => Rgba::new(0.25, 0.25, 0.25, 1.0),
+        Color::Reset => fallback,
+        _ => fallback,
+    }
+}
+
+fn linear_to_ui_color(c: Rgba) -> Color {
+    let (r, g, b) = c.to_srgb_u8();
+    Color::Rgb(r, g, b)
+}
+
+/// Applies container `backdrop = { dim, blur, tint }` directly onto underlying terminal cells
+/// before container border and panel text render, preserving `>= 4.5:1` contrast over animations.
+pub fn apply_cell_backdrop(
+    dest: &mut Buffer,
+    area: Rect,
+    backdrop: &ContainerBackdrop,
+    fallback_bg: Color,
+    overlay_tint: Option<(Color, f32)>,
+) {
+    let clipped = area.intersection(*dest.area());
+    if clipped.width == 0 || clipped.height == 0 {
+        return;
+    }
+    let full = *dest.area();
+    let rad = (backdrop.blur as i32).clamp(0, 8);
+    let pad_x0 = (clipped.x as i32 - rad).max(full.x as i32);
+    let pad_y0 = (clipped.y as i32 - rad).max(full.y as i32);
+    let pad_x1 = (clipped.x as i32 + clipped.width as i32 + rad - 1)
+        .min(full.x as i32 + full.width as i32 - 1);
+    let pad_y1 = (clipped.y as i32 + clipped.height as i32 + rad - 1)
+        .min(full.y as i32 + full.height as i32 - 1);
+    let pw = (pad_x1 - pad_x0 + 1).max(1) as usize;
+    let ph = (pad_y1 - pad_y0 + 1).max(1) as usize;
+
+    let fallback_lin = ui_color_to_linear(fallback_bg, Rgba::new(0.015, 0.02, 0.035, 1.0));
+    let mut pad_bg = vec![fallback_lin; pw * ph];
+    for py in 0..ph {
+        for px in 0..pw {
+            if let Some(c) = dest.cell((pad_x0 as u16 + px as u16, pad_y0 as u16 + py as u16)) {
+                let bg_l = ui_color_to_linear(c.bg, fallback_lin);
+                // When an underlying braille/sextant/half-block cell carries a bright fg glyph, blend
+                // half its luminance into the spatial average so flashes/highlights blur evenly.
+                let val = if c.symbol() != " " {
+                    let fg_l = ui_color_to_linear(c.fg, bg_l);
+                    bg_l.lerp_linear(fg_l, 0.35)
+                } else {
+                    bg_l
+                };
+                pad_bg[py * pw + px] = val;
+            }
+        }
+    }
+
+    let cw = clipped.width as usize;
+    let ch = clipped.height as usize;
+    let mut blurred = vec![fallback_lin; cw * ch];
+    if rad > 0 {
+        let mut horiz = vec![fallback_lin; cw * ph];
+        for py in 0..ph {
+            let row = &pad_bg[py * pw..(py + 1) * pw];
+            for dx in 0..cw {
+                let cx = (clipped.x as i32 + dx as i32) - pad_x0;
+                let mut r_s = 0.0f32;
+                let mut g_s = 0.0f32;
+                let mut b_s = 0.0f32;
+                let mut cnt = 0.0f32;
+                for ox in -rad..=rad {
+                    let sx = (cx + ox).clamp(0, pw as i32 - 1) as usize;
+                    let c = row[sx];
+                    r_s += c.r;
+                    g_s += c.g;
+                    b_s += c.b;
+                    cnt += 1.0;
+                }
+                let inv = 1.0 / cnt;
+                horiz[py * cw + dx] = Rgba::new(r_s * inv, g_s * inv, b_s * inv, 1.0);
+            }
+        }
+        for dy in 0..ch {
+            let cy = (clipped.y as i32 + dy as i32) - pad_y0;
+            for dx in 0..cw {
+                let mut r_s = 0.0f32;
+                let mut g_s = 0.0f32;
+                let mut b_s = 0.0f32;
+                let mut cnt = 0.0f32;
+                for oy in -rad..=rad {
+                    let sy = (cy + oy).clamp(0, ph as i32 - 1) as usize;
+                    let c = horiz[sy * cw + dx];
+                    r_s += c.r;
+                    g_s += c.g;
+                    b_s += c.b;
+                    cnt += 1.0;
+                }
+                let inv = 1.0 / cnt;
+                blurred[dy * cw + dx] = Rgba::new(r_s * inv, g_s * inv, b_s * inv, 1.0);
+            }
+        }
+    } else {
+        for dy in 0..ch {
+            let sy = ((clipped.y as i32 + dy as i32) - pad_y0) as usize;
+            for dx in 0..cw {
+                let sx = ((clipped.x as i32 + dx as i32) - pad_x0) as usize;
+                blurred[dy * cw + dx] = pad_bg[sy * pw + sx];
+            }
+        }
+    }
+
+    let dim = backdrop.dim.clamp(0.0, 1.0);
+    let keep = 1.0 - dim;
+    let tint_lin = backdrop
+        .tint
+        .as_deref()
+        .map(|s| ui_color_to_linear(parse_color(s, fallback_bg), fallback_lin));
+    let ov_lin = overlay_tint.map(|(col, op)| (ui_color_to_linear(col, fallback_lin), op));
+
+    for dy in 0..ch {
+        for dx in 0..cw {
+            let b = blurred[dy * cw + dx];
+            let mut out = Rgba::new(b.r * keep, b.g * keep, b.b * keep, 1.0);
+            if let Some(t) = tint_lin {
+                let t_amt = if t.luminance() > 0.25 {
+                    0.30 * keep
+                } else {
+                    (0.25 + dim * 0.55).clamp(0.0, 0.85)
+                };
+                out = out.lerp_linear(t, t_amt);
+            }
+            if let Some((ov, op)) = ov_lin {
+                out = out.lerp_linear(ov, op.clamp(0.0, 1.0));
+            }
+            if let Some(cell) = dest.cell_mut((clipped.x + dx as u16, clipped.y + dy as u16)) {
+                cell.set_bg(linear_to_ui_color(out));
+                if cell.symbol() != " " {
+                    let fg_l = ui_color_to_linear(cell.fg, out);
+                    let fg_dim = fg_l.lerp_linear(out, (dim * 0.85).clamp(0.25, 0.95));
+                    cell.set_fg(linear_to_ui_color(fg_dim));
+                }
+            }
+        }
     }
 }
 

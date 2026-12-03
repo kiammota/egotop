@@ -14,6 +14,7 @@ pub mod math;
 pub mod mesh;
 pub mod noise;
 pub mod points;
+pub mod post;
 pub mod scene3d;
 pub mod surface;
 pub mod volume;
@@ -38,6 +39,7 @@ pub use points::{
     BoundsMode, PointCoordSpace, PointEmitSpec, PointShape, Points, PointsRenderOpts,
     PointsStepOpts,
 };
+pub use post::{ColorGradeOpts, EdgeSource, PostDitherMode, ToneMapMode};
 pub use scene3d::{
     Camera3D, DrawCall3D, FogSpec, Light3D, LightKind, Material3D, ReflectionPlane, Scene3D,
 };

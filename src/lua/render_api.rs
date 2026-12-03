@@ -1,6 +1,7 @@
 //! Lua bindings for Render Core v2 base math types, OKLab colors, seeded RNG,
 //! deterministic noise, and container-scoped resource allocation tracking.
 
+use crate::render::budget::{AutoQualityController, PhotosensitiveGuard, QualityLevel};
 use crate::render::color::{
     ColorRamp, Oklab, Oklch, Rgba, hsv_to_linear_rgba, linear_rgba_to_hsv, linear_to_srgb,
     srgb_to_linear,
@@ -18,6 +19,8 @@ use mlua::{
     AnyUserData, Lua, MetaMethod, Result as LuaResult, Table, UserData, UserDataFields,
     UserDataMethods, Value,
 };
+use std::sync::{Arc, Mutex};
+use std::time::Instant;
 
 pub(crate) fn finite_f32(v: f32, ctx: &str) -> LuaResult<f32> {
     if v.is_finite() {
@@ -36,6 +39,36 @@ pub fn get_or_default_tracker(lua: &Lua) -> ResourceTracker {
         let t = ResourceTracker::for_container("lua_vm");
         lua.set_app_data(t.clone());
         t
+    }
+}
+
+pub fn get_or_default_quality(lua: &Lua) -> Arc<Mutex<AutoQualityController>> {
+    if let Some(q) = lua.app_data_ref::<Arc<Mutex<AutoQualityController>>>() {
+        q.clone()
+    } else {
+        let q = Arc::new(Mutex::new(AutoQualityController::new(QualityLevel::Auto)));
+        lua.set_app_data(q.clone());
+        q
+    }
+}
+
+pub fn get_or_default_photosensitive(lua: &Lua) -> Arc<Mutex<PhotosensitiveGuard>> {
+    if let Some(g) = lua.app_data_ref::<Arc<Mutex<PhotosensitiveGuard>>>() {
+        g.clone()
+    } else {
+        let g = Arc::new(Mutex::new(PhotosensitiveGuard::default()));
+        lua.set_app_data(g.clone());
+        g
+    }
+}
+
+pub fn session_elapsed_secs(lua: &Lua) -> f64 {
+    if let Some(t0) = lua.app_data_ref::<Instant>() {
+        t0.elapsed().as_secs_f64()
+    } else {
+        let now = Instant::now();
+        lua.set_app_data(now);
+        0.0
     }
 }
 
@@ -991,6 +1024,79 @@ pub fn extend_math_table(lua: &Lua, math_tbl: &Table) -> LuaResult<()> {
 pub fn register_render_v2_api(lua: &Lua, egotop: &Table) -> LuaResult<()> {
     egotop.set("api_version", RENDER_API_VERSION)?;
     egotop.set("color", build_color_table(lua)?)?;
+
+    // Quality controller & photosensitive safety guard API
+    egotop.set(
+        "quality",
+        lua.create_function(|lua_inner, ()| {
+            let aq = get_or_default_quality(lua_inner);
+            let g = aq.lock().unwrap();
+            let t = lua_inner.create_table()?;
+            t.set("mode", g.mode.label())?;
+            t.set("scale", g.scale)?;
+            t.set("iter_scale", g.iter_scale)?;
+            Ok(t)
+        })?,
+    )?;
+    egotop.set(
+        "set_quality",
+        lua.create_function(|lua_inner, mode_str: String| {
+            let mode = QualityLevel::parse(&mode_str).map_err(mlua::Error::runtime)?;
+            let aq = get_or_default_quality(lua_inner);
+            let mut g = aq.lock().unwrap();
+            g.set_mode(mode);
+            let t = lua_inner.create_table()?;
+            t.set("mode", g.mode.label())?;
+            t.set("scale", g.scale)?;
+            t.set("iter_scale", g.iter_scale)?;
+            Ok(t)
+        })?,
+    )?;
+    egotop.set(
+        "record_frame_ms",
+        lua.create_function(|lua_inner, (frame_ms, target_ms): (f64, Option<f64>)| {
+            let aq = get_or_default_quality(lua_inner);
+            let mut g = aq.lock().unwrap();
+            g.record_frame(frame_ms.max(0.0), target_ms.unwrap_or(16.67).max(1.0));
+            let t = lua_inner.create_table()?;
+            t.set("mode", g.mode.label())?;
+            t.set("scale", g.scale)?;
+            t.set("iter_scale", g.iter_scale)?;
+            Ok(t)
+        })?,
+    )?;
+    egotop.set(
+        "reduce_motion",
+        lua.create_function(|lua_inner, ()| {
+            Ok(get_or_default_photosensitive(lua_inner)
+                .lock()
+                .unwrap()
+                .reduce_motion)
+        })?,
+    )?;
+    egotop.set(
+        "set_reduce_motion",
+        lua.create_function(|lua_inner, enabled: bool| {
+            get_or_default_photosensitive(lua_inner)
+                .lock()
+                .unwrap()
+                .reduce_motion = enabled;
+            Ok(())
+        })?,
+    )?;
+    egotop.set(
+        "photosensitive_stats",
+        lua.create_function(|lua_inner, ()| {
+            let pg = get_or_default_photosensitive(lua_inner);
+            let g = pg.lock().unwrap();
+            let t = lua_inner.create_table()?;
+            t.set("reduce_motion", g.reduce_motion)?;
+            t.set("suppressed_frames", g.suppressed_frames)?;
+            t.set("max_flashes_per_sec", g.max_flashes_per_sec)?;
+            Ok(t)
+        })?,
+    )?;
+
     crate::lua::render_surface::register_surface_api(lua, egotop)?;
     crate::lua::render_kernel::register_kernel_api(lua, egotop)?;
     crate::lua::render_sim::register_sim_api(lua, egotop)?;

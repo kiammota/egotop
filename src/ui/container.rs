@@ -55,6 +55,24 @@ pub enum EffectPolicy {
     Isolated,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(default)]
+pub struct ContainerBackdrop {
+    pub dim: f32,
+    pub blur: u8,
+    pub tint: Option<String>,
+}
+
+impl Default for ContainerBackdrop {
+    fn default() -> Self {
+        Self {
+            dim: 0.0,
+            blur: 0,
+            tint: None,
+        }
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Default)]
 #[serde(default)]
 pub struct ContainerStyle {
@@ -64,6 +82,8 @@ pub struct ContainerStyle {
     pub border_style: Option<BorderStyle>,
     pub gradient: Option<ContainerGradient>,
     pub opacity: Option<f32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub backdrop: Option<ContainerBackdrop>,
     pub effects: EffectPolicy,
     pub animation: Option<String>,
 }
@@ -445,6 +465,8 @@ pub struct ContainerConfig {
     pub background: Option<String>,
     pub gradient: Option<ContainerGradient>,
     pub opacity: Option<f32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub backdrop: Option<ContainerBackdrop>,
     pub font: Option<String>,
     pub graph_style: Option<GraphStyle>,
     pub effects: EffectPolicy,
@@ -484,6 +506,7 @@ impl Default for ContainerConfig {
             background: None,
             gradient: None,
             opacity: None,
+            backdrop: None,
             font: None,
             graph_style: None,
             effects: EffectPolicy::Exclude,

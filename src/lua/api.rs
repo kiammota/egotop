@@ -1497,6 +1497,47 @@ fn parse_border_table(tbl: &Table) -> mlua::Result<ContainerBorderConfig> {
     })
 }
 
+fn parse_backdrop_table(
+    tbl: &Table,
+    ctx: &str,
+) -> mlua::Result<crate::ui::container::ContainerBackdrop> {
+    validate_allowed_keys(ctx, tbl, &["dim", "blur", "tint"])?;
+    let dim = match tbl.get::<Value>("dim")? {
+        Value::Nil => 0.55,
+        Value::Number(n) => finite_clamp_f32(n as f32, 0.0, 1.0, 0.55),
+        Value::Integer(i) => finite_clamp_f32(i as f32, 0.0, 1.0, 0.55),
+        other => {
+            return Err(mlua::Error::RuntimeError(format!(
+                "{ctx}.dim must be a number in 0.0..=1.0, got {}",
+                other.type_name()
+            )));
+        }
+    };
+    let blur = match tbl.get::<Value>("blur")? {
+        Value::Nil => 0,
+        Value::Integer(i) => i.clamp(0, 8) as u8,
+        Value::Number(n) if n.is_finite() => (n.round() as i64).clamp(0, 8) as u8,
+        other => {
+            return Err(mlua::Error::RuntimeError(format!(
+                "{ctx}.blur must be an integer 0..=8, got {}",
+                other.type_name()
+            )));
+        }
+    };
+    let tint = match tbl.get::<Option<String>>("tint")? {
+        Some(t) => {
+            if !crate::config::schema::is_valid_color_spec(&t) {
+                return Err(mlua::Error::RuntimeError(format!(
+                    "Invalid {ctx}.tint color '{t}' (use #RRGGBB, a named color, or 'reset')"
+                )));
+            }
+            Some(t)
+        }
+        None => None,
+    };
+    Ok(crate::ui::container::ContainerBackdrop { dim, blur, tint })
+}
+
 fn parse_container_style_table(tbl: &Table) -> mlua::Result<crate::ui::container::ContainerStyle> {
     let mut style = crate::ui::container::ContainerStyle::default();
     if let Ok(bg) = tbl.get::<String>("background") {
@@ -1524,6 +1565,22 @@ fn parse_container_style_table(tbl: &Table) -> mlua::Result<crate::ui::container
     }
     if let Ok(op) = tbl.get::<f32>("opacity") {
         style.opacity = Some(finite_clamp_f32(op, 0.0, 1.0, 1.0));
+    }
+    if tbl.contains_key("backdrop")? {
+        match tbl.get::<Value>("backdrop")? {
+            Value::Table(bt) => {
+                style.backdrop = Some(parse_backdrop_table(&bt, "container_style.backdrop")?);
+            }
+            Value::Nil | Value::Boolean(false) => {
+                style.backdrop = None;
+            }
+            other => {
+                return Err(mlua::Error::RuntimeError(format!(
+                    "container_style.backdrop must be a table, got {}",
+                    other.type_name()
+                )));
+            }
+        }
     }
     if let Ok(ef) = tbl.get::<String>("effects") {
         style.effects = match ef.trim().to_ascii_lowercase().as_str() {
@@ -1570,6 +1627,7 @@ fn parse_container_table(tbl: &Table, index: usize) -> mlua::Result<ContainerCon
             "background",
             "gradient",
             "opacity",
+            "backdrop",
             "font",
             "graph_style",
             "effects",
@@ -1671,6 +1729,29 @@ fn parse_container_table(tbl: &Table, index: usize) -> mlua::Result<ContainerCon
     }
     if let Ok(op) = tbl.get::<f32>("opacity") {
         c.opacity = Some(finite_clamp_f32(op, 0.0, 1.0, 1.0));
+    }
+    if tbl.contains_key("backdrop")? {
+        match tbl.get::<Value>("backdrop")? {
+            Value::Table(bt) => {
+                c.backdrop = Some(parse_backdrop_table(&bt, "container.backdrop")?);
+                let has_explicit_transp = tbl.get::<Option<bool>>("transparent")?.is_some();
+                let has_explicit_bg = tbl.get::<Option<String>>("background")?.is_some()
+                    || tbl.get::<Option<Table>>("gradient")?.is_some();
+                if !has_explicit_transp && !has_explicit_bg {
+                    c.transparent = true;
+                }
+            }
+            Value::Nil | Value::Boolean(false) => {
+                c.backdrop = None;
+            }
+            other => {
+                return Err(mlua::Error::RuntimeError(format!(
+                    "Container '{}' backdrop must be a table, got {}",
+                    c.name,
+                    other.type_name()
+                )));
+            }
+        }
     }
     if let Ok(f) = tbl.get::<String>("font") {
         c.font = Some(f);

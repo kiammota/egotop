@@ -3,7 +3,8 @@
 
 use crate::lua::canvas::{CanvasBuffer, CanvasRenderMetrics, LuaCanvasHandle};
 use crate::lua::render_api::{
-    LuaColorRamp, LuaVec2, LuaVec4, finite_f32, get_or_default_tracker, parse_render_color,
+    LuaColorRamp, LuaVec2, LuaVec4, finite_f32, get_or_default_photosensitive,
+    get_or_default_quality, get_or_default_tracker, parse_render_color, session_elapsed_secs,
 };
 use crate::render::budget::{RenderCaps, WorkBudget};
 use crate::render::cells::{CellBlend, CellLayer, GlyphSet, glyph_for_angle, glyph_for_density};
@@ -12,6 +13,10 @@ use crate::render::encoder::{
     ColorMode, DitherMode, EncodeMetrics, EncodeMode, Encoder, EncoderOptions,
 };
 use crate::render::math::{Vec2, Vec4};
+use crate::render::post::{
+    ColorGradeOpts, EdgeSource, PostDitherMode, ToneMapMode, bloom, blur, chromatic_aberration,
+    color_grade, dither, dog, sobel, temporal_feedback, tone_map, vignette,
+};
 use crate::render::surface::{BlendMode, GradientFillKind, Surface, SurfaceChannelsSpec};
 use mlua::{
     FromLua, Lua, MultiValue, Result as LuaResult, Table, UserData, UserDataFields,
@@ -100,6 +105,8 @@ pub fn metrics_to_table(lua: &Lua, m: &CanvasRenderMetrics) -> LuaResult<Table> 
     t.set("bytes_diff", m.bytes_diff)?;
     t.set("cells_changed", m.cells_changed)?;
     t.set("mean_luma", m.mean_luma)?;
+    t.set("suppressed_flashes", m.suppressed_flashes)?;
+    t.set("flash_scale", m.flash_scale)?;
     Ok(t)
 }
 
@@ -818,6 +825,386 @@ impl UserData for LuaSurface {
                     .map_err(mlua::Error::runtime)
             },
         );
+        methods.add_method("blur", |lua, this, arg: Option<Value>| {
+            let radius = match arg {
+                Some(Value::Number(n)) => finite_f32(n as f32, "surface:blur.radius")?,
+                Some(Value::Integer(i)) => i as f32,
+                Some(Value::Table(t)) => finite_f32(
+                    t.get::<Option<f32>>("radius")?.unwrap_or(2.0),
+                    "blur.radius",
+                )?,
+                None | Some(Value::Nil) => 2.0,
+                Some(other) => {
+                    return Err(mlua::Error::runtime(format!(
+                        "surface:blur: expected number or table, got {}",
+                        other.type_name()
+                    )));
+                }
+            };
+            let budget_arc = get_or_default_budget(lua);
+            let mut budget_g = budget_arc.lock().unwrap();
+            let mut surf_g = this.0.lock().unwrap();
+            blur(&mut surf_g, radius, Some(&mut budget_g)).map_err(mlua::Error::runtime)?;
+            lua.pack(this.clone())
+        });
+        methods.add_method("bloom", |lua, this, opts: Option<Table>| {
+            let threshold = finite_f32(
+                opts.as_ref()
+                    .and_then(|t| t.get::<Option<f32>>("threshold").ok().flatten())
+                    .unwrap_or(0.85),
+                "bloom.threshold",
+            )?;
+            let knee = finite_f32(
+                opts.as_ref()
+                    .and_then(|t| t.get::<Option<f32>>("knee").ok().flatten())
+                    .unwrap_or(0.25),
+                "bloom.knee",
+            )?;
+            let intensity = finite_f32(
+                opts.as_ref()
+                    .and_then(|t| t.get::<Option<f32>>("intensity").ok().flatten())
+                    .unwrap_or(0.8),
+                "bloom.intensity",
+            )?;
+            let radius = finite_f32(
+                opts.as_ref()
+                    .and_then(|t| t.get::<Option<f32>>("radius").ok().flatten())
+                    .unwrap_or(6.0),
+                "bloom.radius",
+            )?;
+            let budget_arc = get_or_default_budget(lua);
+            let mut budget_g = budget_arc.lock().unwrap();
+            let mut surf_g = this.0.lock().unwrap();
+            bloom(
+                &mut surf_g,
+                threshold,
+                knee,
+                intensity,
+                radius,
+                Some(&mut budget_g),
+            )
+            .map_err(mlua::Error::runtime)?;
+            lua.pack(this.clone())
+        });
+        methods.add_method(
+            "tone_map",
+            |lua, this, (arg, exp_opt, wp_opt): (Option<Value>, Option<f32>, Option<f32>)| {
+                let mut mode = ToneMapMode::Aces;
+                let mut exposure = exp_opt.unwrap_or(1.0);
+                let mut white_point = wp_opt.unwrap_or(1.0);
+                match arg {
+                    Some(Value::String(s)) => {
+                        mode = ToneMapMode::parse(&s.to_str()?).map_err(mlua::Error::runtime)?;
+                    }
+                    Some(Value::Table(t)) => {
+                        if let Some(ms) = t.get::<Option<String>>("mode")? {
+                            mode = ToneMapMode::parse(&ms).map_err(mlua::Error::runtime)?;
+                        }
+                        if let Some(e) = t.get::<Option<f32>>("exposure")? {
+                            exposure = e;
+                        }
+                        if let Some(w) = t.get::<Option<f32>>("white_point")? {
+                            white_point = w;
+                        }
+                    }
+                    None | Some(Value::Nil) => {}
+                    Some(other) => {
+                        return Err(mlua::Error::runtime(format!(
+                            "surface:tone_map: expected mode string or table, got {}",
+                            other.type_name()
+                        )));
+                    }
+                }
+                tone_map(
+                    &mut this.0.lock().unwrap(),
+                    mode,
+                    finite_f32(exposure, "tone_map.exposure")?,
+                    finite_f32(white_point, "tone_map.white_point")?,
+                );
+                lua.pack(this.clone())
+            },
+        );
+        methods.add_method("color_grade", |lua, this, opts: Table| {
+            let mut cg = ColorGradeOpts::default();
+            if let Some(v) = opts.get::<Option<f32>>("contrast")? {
+                cg.contrast = finite_f32(v, "color_grade.contrast")?;
+            }
+            if let Some(v) = opts.get::<Option<f32>>("gamma")? {
+                cg.gamma = finite_f32(v, "color_grade.gamma")?;
+            }
+            if let Some(v) = opts.get::<Option<f32>>("saturation")? {
+                cg.saturation = finite_f32(v, "color_grade.saturation")?;
+            }
+            if let Some(v) = opts.get::<Option<f32>>("exposure")? {
+                cg.exposure = finite_f32(v, "color_grade.exposure")?;
+            }
+            if let Some(lt) = opts.get::<Option<Table>>("lift")? {
+                for (i, ch) in cg.lift.iter_mut().enumerate() {
+                    if let Some(v) = lt.get::<Option<f32>>(i + 1)? {
+                        *ch = finite_f32(v, "color_grade.lift")?;
+                    }
+                }
+            }
+            if let Some(gn) = opts.get::<Option<Table>>("gain")? {
+                for (i, ch) in cg.gain.iter_mut().enumerate() {
+                    if let Some(v) = gn.get::<Option<f32>>(i + 1)? {
+                        *ch = finite_f32(v, "color_grade.gain")?;
+                    }
+                }
+            }
+            if let Some(lut_t) = opts.get::<Option<Table>>("lut")? {
+                let mut rows = Vec::new();
+                for v in lut_t.sequence_values::<Value>() {
+                    match v? {
+                        Value::Number(n) => {
+                            let f = finite_f32(n as f32, "color_grade.lut")?;
+                            rows.push([f, f, f]);
+                        }
+                        Value::Table(rt) => {
+                            let r = finite_f32(rt.get::<f32>(1)?, "lut.r")?;
+                            let g = finite_f32(rt.get::<f32>(2)?, "lut.g")?;
+                            let b = finite_f32(rt.get::<f32>(3)?, "lut.b")?;
+                            rows.push([r, g, b]);
+                        }
+                        other => {
+                            return Err(mlua::Error::runtime(format!(
+                                "color_grade.lut: expected number or {{r,g,b}}, got {}",
+                                other.type_name()
+                            )));
+                        }
+                    }
+                }
+                cg.lut_1d = Some(rows);
+            }
+            color_grade(&mut this.0.lock().unwrap(), &cg);
+            lua.pack(this.clone())
+        });
+        methods.add_method(
+            "dither",
+            |lua, this, (arg, levels_opt, strength_opt): (Option<Value>, Option<u32>, Option<f32>)| {
+                let mut mode = PostDitherMode::Bayer;
+                let mut levels = levels_opt.unwrap_or(16);
+                let mut strength = strength_opt.unwrap_or(1.0);
+                match arg {
+                    Some(Value::String(s)) => {
+                        mode = PostDitherMode::parse(&s.to_str()?).map_err(mlua::Error::runtime)?;
+                    }
+                    Some(Value::Table(t)) => {
+                        if let Some(ms) = t.get::<Option<String>>("mode")? {
+                            mode = PostDitherMode::parse(&ms).map_err(mlua::Error::runtime)?;
+                        }
+                        if let Some(lv) = t.get::<Option<u32>>("levels")? {
+                            levels = lv;
+                        }
+                        if let Some(st) = t.get::<Option<f32>>("strength")? {
+                            strength = st;
+                        }
+                    }
+                    None | Some(Value::Nil) => {}
+                    Some(other) => {
+                        return Err(mlua::Error::runtime(format!(
+                            "surface:dither: expected mode string or table, got {}",
+                            other.type_name()
+                        )));
+                    }
+                }
+                dither(
+                    &mut this.0.lock().unwrap(),
+                    mode,
+                    levels,
+                    finite_f32(strength, "dither.strength")?,
+                );
+                lua.pack(this.clone())
+            },
+        );
+        methods.add_method("sobel", |lua, this, opts: Option<Table>| {
+            let source = match opts
+                .as_ref()
+                .and_then(|t| t.get::<Option<String>>("source").ok().flatten())
+            {
+                Some(s) => EdgeSource::parse(&s).map_err(mlua::Error::runtime)?,
+                None => EdgeSource::Color,
+            };
+            let threshold = finite_f32(
+                opts.as_ref()
+                    .and_then(|t| t.get::<Option<f32>>("threshold").ok().flatten())
+                    .unwrap_or(0.15),
+                "sobel.threshold",
+            )?;
+            let edge_color = match opts
+                .as_ref()
+                .and_then(|t| t.get::<Option<Value>>("color").ok().flatten())
+            {
+                Some(v) if !matches!(v, Value::Nil) => parse_render_color(&v)?,
+                _ => Rgba::WHITE,
+            };
+            let bg_keep = finite_f32(
+                opts.as_ref()
+                    .and_then(|t| t.get::<Option<f32>>("bg_keep").ok().flatten())
+                    .unwrap_or(0.0),
+                "sobel.bg_keep",
+            )?;
+            let budget_arc = get_or_default_budget(lua);
+            let mut budget_g = budget_arc.lock().unwrap();
+            let mut surf_g = this.0.lock().unwrap();
+            sobel(
+                &mut surf_g,
+                source,
+                threshold,
+                edge_color,
+                bg_keep,
+                Some(&mut budget_g),
+            )
+            .map_err(mlua::Error::runtime)?;
+            lua.pack(this.clone())
+        });
+        methods.add_method("dog", |lua, this, opts: Option<Table>| {
+            let ra = finite_f32(
+                opts.as_ref()
+                    .and_then(|t| t.get::<Option<f32>>("radius_a").ok().flatten())
+                    .unwrap_or(1.0),
+                "dog.radius_a",
+            )?;
+            let rb = finite_f32(
+                opts.as_ref()
+                    .and_then(|t| t.get::<Option<f32>>("radius_b").ok().flatten())
+                    .unwrap_or(2.5),
+                "dog.radius_b",
+            )?;
+            let sensitivity = finite_f32(
+                opts.as_ref()
+                    .and_then(|t| t.get::<Option<f32>>("sensitivity").ok().flatten())
+                    .unwrap_or(6.0),
+                "dog.sensitivity",
+            )?;
+            let threshold = finite_f32(
+                opts.as_ref()
+                    .and_then(|t| t.get::<Option<f32>>("threshold").ok().flatten())
+                    .unwrap_or(0.12),
+                "dog.threshold",
+            )?;
+            let edge_color = match opts
+                .as_ref()
+                .and_then(|t| t.get::<Option<Value>>("color").ok().flatten())
+            {
+                Some(v) if !matches!(v, Value::Nil) => parse_render_color(&v)?,
+                _ => Rgba::WHITE,
+            };
+            let bg_keep = finite_f32(
+                opts.as_ref()
+                    .and_then(|t| t.get::<Option<f32>>("bg_keep").ok().flatten())
+                    .unwrap_or(0.0),
+                "dog.bg_keep",
+            )?;
+            let budget_arc = get_or_default_budget(lua);
+            let mut budget_g = budget_arc.lock().unwrap();
+            let mut surf_g = this.0.lock().unwrap();
+            dog(
+                &mut surf_g,
+                ra,
+                rb,
+                sensitivity,
+                threshold,
+                edge_color,
+                bg_keep,
+                Some(&mut budget_g),
+            )
+            .map_err(mlua::Error::runtime)?;
+            lua.pack(this.clone())
+        });
+        methods.add_method(
+            "vignette",
+            |lua, this, (arg, rad_opt, soft_opt): (Option<Value>, Option<f32>, Option<f32>)| {
+                let mut strength = 0.45;
+                let mut radius = rad_opt.unwrap_or(0.72);
+                let mut softness = soft_opt.unwrap_or(0.4);
+                match arg {
+                    Some(Value::Number(n)) => strength = n as f32,
+                    Some(Value::Integer(i)) => strength = i as f32,
+                    Some(Value::Table(t)) => {
+                        if let Some(s) = t.get::<Option<f32>>("strength")? {
+                            strength = s;
+                        }
+                        if let Some(r) = t.get::<Option<f32>>("radius")? {
+                            radius = r;
+                        }
+                        if let Some(sf) = t.get::<Option<f32>>("softness")? {
+                            softness = sf;
+                        }
+                    }
+                    None | Some(Value::Nil) => {}
+                    Some(other) => {
+                        return Err(mlua::Error::runtime(format!(
+                            "surface:vignette: expected number or table, got {}",
+                            other.type_name()
+                        )));
+                    }
+                }
+                vignette(
+                    &mut this.0.lock().unwrap(),
+                    finite_f32(strength, "vignette.strength")?,
+                    finite_f32(radius, "vignette.radius")?,
+                    finite_f32(softness, "vignette.softness")?,
+                );
+                lua.pack(this.clone())
+            },
+        );
+        methods.add_method(
+            "chromatic_aberration",
+            |lua, this, (arg, radial_opt): (Option<Value>, Option<bool>)| {
+                let mut strength = 0.012;
+                let mut radial = radial_opt.unwrap_or(true);
+                match arg {
+                    Some(Value::Number(n)) => strength = n as f32,
+                    Some(Value::Integer(i)) => strength = i as f32,
+                    Some(Value::Table(t)) => {
+                        if let Some(s) = t.get::<Option<f32>>("strength")? {
+                            strength = s;
+                        }
+                        if let Some(r) = t.get::<Option<bool>>("radial")? {
+                            radial = r;
+                        }
+                    }
+                    None | Some(Value::Nil) => {}
+                    Some(other) => {
+                        return Err(mlua::Error::runtime(format!(
+                            "surface:chromatic_aberration: expected number or table, got {}",
+                            other.type_name()
+                        )));
+                    }
+                }
+                let budget_arc = get_or_default_budget(lua);
+                let mut budget_g = budget_arc.lock().unwrap();
+                let mut surf_g = this.0.lock().unwrap();
+                chromatic_aberration(
+                    &mut surf_g,
+                    finite_f32(strength, "chromatic_aberration.strength")?,
+                    radial,
+                    Some(&mut budget_g),
+                )
+                .map_err(mlua::Error::runtime)?;
+                lua.pack(this.clone())
+            },
+        );
+        methods.add_method("temporal_feedback", |lua, this, arg: Option<Value>| {
+            let blend = match arg {
+                Some(Value::Number(n)) => finite_f32(n as f32, "temporal_feedback.blend")?,
+                Some(Value::Integer(i)) => i as f32,
+                Some(Value::Table(t)) => finite_f32(
+                    t.get::<Option<f32>>("blend")?.unwrap_or(0.65),
+                    "temporal_feedback.blend",
+                )?,
+                None | Some(Value::Nil) => 0.65,
+                Some(other) => {
+                    return Err(mlua::Error::runtime(format!(
+                        "surface:temporal_feedback: expected number or table, got {}",
+                        other.type_name()
+                    )));
+                }
+            };
+            temporal_feedback(&mut this.0.lock().unwrap(), blend).map_err(mlua::Error::runtime)?;
+            lua.pack(this.clone())
+        });
         methods.add_method(
             "present",
             |lua, this, (canvas, opts): (LuaCanvasHandle, Option<Table>)| {
@@ -1178,9 +1565,30 @@ fn dispatch_present(
 ) -> LuaResult<Table> {
     let start = Instant::now();
     let budget_arc = get_or_default_budget(lua);
+    let ps_arc = get_or_default_photosensitive(lua);
+    let aq_arc = get_or_default_quality(lua);
+    let time_secs = opts
+        .as_ref()
+        .and_then(|t| t.get::<Option<f64>>("time").ok().flatten())
+        .unwrap_or_else(|| session_elapsed_secs(lua));
+
+    let mut flash_scale = 1.0f32;
+    let mut suppressed_flashes = 0u64;
 
     let metrics: EncodeMetrics = if let Some(surf_ud) = surf_opt {
         let surf_guard = surf_ud.0.lock().unwrap();
+        let cand_luma = if surf_guard.rgba.is_empty() {
+            0.0
+        } else {
+            let sum: f32 = surf_guard.rgba.iter().map(|c| c.luminance()).sum();
+            sum / (surf_guard.rgba.len() as f32)
+        };
+        {
+            let mut ps = ps_arc.lock().unwrap();
+            let (fs, _) = ps.filter_frame_luma(time_secs, cand_luma);
+            flash_scale = fs;
+            suppressed_flashes = ps.suppressed_frames;
+        }
         let cells_guard = cells_opt.as_ref().map(|c| c.0.lock().unwrap());
         let mut canvas_guard = buf.lock().unwrap();
         let mut budget_guard = budget_arc.lock().unwrap();
@@ -1191,6 +1599,7 @@ fn dispatch_present(
             if let Some(t) = opts.as_ref() {
                 enc_guard.opts = apply_encoder_opts(&saved, t)?;
             }
+            enc_guard.opts.exposure *= flash_scale;
             let res = enc_guard.encode(
                 &surf_guard,
                 cells_guard.as_deref(),
@@ -1213,16 +1622,19 @@ fn dispatch_present(
                 .by_ptr
                 .entry(key)
                 .or_insert_with(|| Encoder::new(EncoderOptions::default()));
+            let saved = enc.opts.clone();
             if let Some(t) = opts.as_ref() {
                 enc.opts = apply_encoder_opts(&EncoderOptions::default(), t)?;
             }
-            enc.encode(
+            enc.opts.exposure *= flash_scale;
+            let res = enc.encode(
                 &surf_guard,
                 cells_guard.as_deref(),
                 &mut canvas_guard,
                 Some(&mut budget_guard),
-            )
-            .map_err(mlua::Error::runtime)?
+            );
+            enc.opts = saved;
+            res.map_err(mlua::Error::runtime)?
         }
     } else if let Some(cells_ud) = cells_opt {
         let cells_guard = cells_ud.0.lock().unwrap();
@@ -1254,14 +1666,22 @@ fn dispatch_present(
 
     let elapsed_ms = start.elapsed().as_secs_f64() * 1000.0;
     let spent_units = budget_arc.lock().unwrap().spent;
+    let (q_scale, q_label) = {
+        let aq = aq_arc.lock().unwrap();
+        (aq.scale, aq.mode.label().to_string())
+    };
 
     let mut cb = buf.lock().unwrap();
     cb.render_metrics.ms_cpu = elapsed_ms;
     cb.render_metrics.work_units = spent_units;
+    cb.render_metrics.scale = q_scale;
+    cb.render_metrics.quality = q_label;
     cb.render_metrics.bytes_cold = metrics.bytes_cold;
     cb.render_metrics.bytes_diff = metrics.bytes_diff;
     cb.render_metrics.cells_changed = metrics.cells_changed;
     cb.render_metrics.mean_luma = metrics.mean_luma;
+    cb.render_metrics.suppressed_flashes = suppressed_flashes;
+    cb.render_metrics.flash_scale = flash_scale;
     metrics_to_table(lua, &cb.render_metrics)
 }
 

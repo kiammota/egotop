@@ -895,6 +895,22 @@ impl Config {
                     message: format!("invalid color '{c}'"),
                 });
             }
+            if let Some(bd) = &style.backdrop {
+                if let Some(tint) = &bd.tint
+                    && !is_valid_color_spec(tint)
+                {
+                    return Err(ConfigError::Validation {
+                        field: format!("container_styles.{id}.backdrop.tint"),
+                        message: format!("invalid color '{tint}'"),
+                    });
+                }
+                if !(0.0..=1.0).contains(&bd.dim) || !bd.dim.is_finite() {
+                    return Err(ConfigError::Validation {
+                        field: format!("container_styles.{id}.backdrop.dim"),
+                        message: "dim must be between 0.0 and 1.0".to_string(),
+                    });
+                }
+            }
             if let Some(grad) = &style.gradient {
                 if grad.colors.len() < 2 {
                     return Err(ConfigError::Validation {

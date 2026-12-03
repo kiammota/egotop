@@ -48,6 +48,8 @@ pub struct CanvasRenderMetrics {
     pub bytes_diff: usize,
     pub cells_changed: usize,
     pub mean_luma: f32,
+    pub suppressed_flashes: u64,
+    pub flash_scale: f32,
 }
 
 impl Default for CanvasRenderMetrics {
@@ -61,6 +63,8 @@ impl Default for CanvasRenderMetrics {
             bytes_diff: 0,
             cells_changed: 0,
             mean_luma: 0.0,
+            suppressed_flashes: 0,
+            flash_scale: 1.0,
         }
     }
 }
