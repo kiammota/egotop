@@ -8,6 +8,7 @@ pub mod fonts;
 pub mod metrics;
 pub mod processes;
 pub mod render_api;
+pub mod render_surface;
 pub mod serializer;
 
 use crate::config::{Config, ThemeConfig, ThemeEntry, paths};
@@ -20,7 +21,7 @@ use std::sync::{Arc, Mutex};
 pub use crate::animation::AnimSlotKind;
 pub use animation_runtime::{AnimationLayer, LuaAnimationRuntime};
 pub use builtins::{BUILTIN_LUA_MODULES, ensure_lua_config_tree, ensure_lua_tree_at};
-pub use canvas::{CanvasBuffer, LuaCanvasHandle};
+pub use canvas::{CanvasBuffer, CanvasRenderMetrics, LuaCanvasHandle};
 pub use effects::{LuaCanvasInstance, LuaEffectAdapter, LuaEffectSpec};
 pub use fonts::{list_lua_fonts, load_lua_font};
 pub use serializer::serialize_config_to_lua;

@@ -37,6 +37,34 @@ pub struct InteractiveRegion {
     pub data: Option<serde_json::Value>,
 }
 
+/// Frame render telemetry populated by `Surface`/`Encoder` presentation and native frame timing.
+#[derive(Debug, Clone)]
+pub struct CanvasRenderMetrics {
+    pub ms_cpu: f64,
+    pub work_units: u64,
+    pub scale: f32,
+    pub quality: String,
+    pub bytes_cold: usize,
+    pub bytes_diff: usize,
+    pub cells_changed: usize,
+    pub mean_luma: f32,
+}
+
+impl Default for CanvasRenderMetrics {
+    fn default() -> Self {
+        Self {
+            ms_cpu: 0.0,
+            work_units: 0,
+            scale: 1.0,
+            quality: "auto".to_string(),
+            bytes_cold: 0,
+            bytes_diff: 0,
+            cells_changed: 0,
+            mean_luma: 0.0,
+        }
+    }
+}
+
 /// Isolated, clipping, z-buffered cell canvas bound exclusively to a single rendering unit
 /// (a container, the background layer, or an independent animation).
 #[derive(Debug, Clone)]
@@ -51,6 +79,7 @@ pub struct CanvasBuffer {
     pub regions: Vec<InteractiveRegion>,
     pub light: LightModel,
     pub field: VectorField,
+    pub render_metrics: CanvasRenderMetrics,
 }
 
 impl CanvasBuffer {
@@ -76,6 +105,7 @@ impl CanvasBuffer {
             regions: Vec::new(),
             light: LightModel::default(),
             field: VectorField::default(),
+            render_metrics: CanvasRenderMetrics::default(),
         }
     }
 
@@ -100,6 +130,12 @@ impl CanvasBuffer {
         self.cells.fill(None);
         self.zbuf.fill(f32::NEG_INFINITY);
         self.regions.clear();
+        self.render_metrics.ms_cpu = 0.0;
+        self.render_metrics.work_units = 0;
+        self.render_metrics.bytes_cold = 0;
+        self.render_metrics.bytes_diff = 0;
+        self.render_metrics.cells_changed = 0;
+        self.render_metrics.mean_luma = 0.0;
     }
 
     /// Immediately invalidates all clickable regions (e.g. after page push/pop/replace)
@@ -2017,6 +2053,46 @@ impl UserData for LuaCanvasHandle {
             render_particle_field(&mut buf, &spec);
             Ok(())
         });
+
+        // Render Core v2 presentation and inspection methods on `canvas`
+        methods.add_method("cells", |_, this, (w, h): (Option<u16>, Option<u16>)| {
+            let b = this.buffer.lock().unwrap();
+            let cw = w.unwrap_or(b.width);
+            let ch = h.unwrap_or(b.height);
+            Ok(crate::lua::render_surface::LuaCellLayer(Arc::new(
+                Mutex::new(crate::render::CellLayer::new(cw, ch)),
+            )))
+        });
+        methods.add_method(
+            "present",
+            |lua, this, (source, opts): (Value, Option<Table>)| {
+                crate::lua::render_surface::present_to_canvas(lua, &this.buffer, source, opts)
+            },
+        );
+        methods.add_method("metrics", |lua, this, ()| {
+            let m = this.buffer.lock().unwrap().render_metrics.clone();
+            crate::lua::render_surface::metrics_to_table(lua, &m)
+        });
+    }
+}
+
+impl LuaCanvasHandle {
+    /// Returns a cloned Arc handle to the underlying `CanvasBuffer` for v2 surface/encoder dispatch.
+    pub fn buffer_arc(&self) -> Arc<Mutex<CanvasBuffer>> {
+        Arc::clone(&self.buffer)
+    }
+}
+
+impl mlua::FromLua for LuaCanvasHandle {
+    fn from_lua(value: Value, _: &Lua) -> mlua::Result<Self> {
+        match value {
+            Value::UserData(ud) => Ok(ud.borrow::<Self>()?.clone()),
+            _ => Err(mlua::Error::FromLuaConversionError {
+                from: value.type_name(),
+                to: "LuaCanvasHandle".to_string(),
+                message: Some("expected Canvas handle".to_string()),
+            }),
+        }
     }
 }
 

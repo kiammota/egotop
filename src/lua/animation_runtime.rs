@@ -701,11 +701,18 @@ impl LuaAnimationRuntime {
                 guard.resize(cw, ch);
                 guard.begin_frame();
             }
+            crate::lua::render_surface::begin_frame_budget(lua);
+            let frame_start = std::time::Instant::now();
             let canvas_handle = LuaCanvasHandle::new(Arc::clone(&self.shared.canvas_buf), theme);
-            if let Ok(Value::Function(ren_fn)) = mod_tbl.get::<Value>("render")
-                && let Err(e) = ren_fn.call::<()>((canvas_handle, ctx))
-            {
-                self.last_error = Some(e.to_string());
+            if let Ok(Value::Function(ren_fn)) = mod_tbl.get::<Value>("render") {
+                match ren_fn.call::<()>((canvas_handle, ctx)) {
+                    Ok(()) => crate::lua::render_surface::sync_budget_metrics(
+                        lua,
+                        &self.shared.canvas_buf,
+                        frame_start.elapsed().as_secs_f64() * 1000.0,
+                    ),
+                    Err(e) => self.last_error = Some(e.to_string()),
+                }
             }
         }
     }

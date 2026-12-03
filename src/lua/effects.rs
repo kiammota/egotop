@@ -1010,18 +1010,25 @@ impl LuaCanvasInstance {
             guard.resize(inner.width, inner.height);
             guard.begin_frame();
         }
+        crate::lua::render_surface::begin_frame_budget(&inner.lua);
+        let frame_start = std::time::Instant::now();
         let canvas_handle =
             LuaCanvasHandle::new(Arc::clone(&self.canvas_buf), self.theme_snapshot.clone());
 
-        if let Some(render_fn) = resolve_active_render_fn(&fx, inner.page_stack.as_ref())
-            && let Err(e) = crate::lua::editor::run_with_invocation_limits(
+        if let Some(render_fn) = resolve_active_render_fn(&fx, inner.page_stack.as_ref()) {
+            match crate::lua::editor::run_with_invocation_limits(
                 &inner.lua,
                 crate::lua::editor::RENDER_INSTRUCTION_BUDGET,
                 crate::lua::editor::INVOCATION_WALL_TIMEOUT_MS,
                 || render_fn.call::<()>((canvas_handle, ctx)),
-            )
-        {
-            inner.last_error = Some(e.to_string());
+            ) {
+                Ok(()) => crate::lua::render_surface::sync_budget_metrics(
+                    &inner.lua,
+                    &self.canvas_buf,
+                    frame_start.elapsed().as_secs_f64() * 1000.0,
+                ),
+                Err(e) => inner.last_error = Some(e.to_string()),
+            }
         }
     }
 
@@ -1077,18 +1084,25 @@ impl LuaCanvasInstance {
             guard.resize(inner.width, inner.height);
             guard.begin_frame();
         }
+        crate::lua::render_surface::begin_frame_budget(&inner.lua);
+        let frame_start = std::time::Instant::now();
         let canvas_handle =
             LuaCanvasHandle::new(Arc::clone(&self.canvas_buf), self.theme_snapshot.clone());
 
-        if let Some(render_fn) = resolve_active_render_fn(&fx, inner.page_stack.as_ref())
-            && let Err(e) = crate::lua::editor::run_with_invocation_limits(
+        if let Some(render_fn) = resolve_active_render_fn(&fx, inner.page_stack.as_ref()) {
+            match crate::lua::editor::run_with_invocation_limits(
                 &inner.lua,
                 crate::lua::editor::RENDER_INSTRUCTION_BUDGET,
                 crate::lua::editor::INVOCATION_WALL_TIMEOUT_MS,
                 || render_fn.call::<()>((canvas_handle, ctx)),
-            )
-        {
-            inner.last_error = Some(e.to_string());
+            ) {
+                Ok(()) => crate::lua::render_surface::sync_budget_metrics(
+                    &inner.lua,
+                    &self.canvas_buf,
+                    frame_start.elapsed().as_secs_f64() * 1000.0,
+                ),
+                Err(e) => inner.last_error = Some(e.to_string()),
+            }
         }
     }
 

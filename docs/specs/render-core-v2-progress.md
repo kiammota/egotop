@@ -1,7 +1,7 @@
 # Render Core v2 — Implementation Progress Tracker
 
-**Current Active Milestone**: `M2 (Surface, 2D Raster, Cells, Encoders & Dump Tool)`  
-**Last Green Milestone**: `M1 (Completed)`
+**Current Active Milestone**: `M3 (Compiled Kernel VM & Parallel Surface Shading)`  
+**Last Green Milestone**: `M2 (Completed)`
 
 ---
 
@@ -25,10 +25,18 @@
 - Added `[egotop].api` version check to `PackageManifest` (`src/packages/manifest.rs`).
 - Verified green: `cargo fmt --all -- --check`, `cargo check --workspace`, `cargo clippy --workspace --all-targets --all-features -- -D warnings`, `cargo test --workspace` (58 unit + all integration suites + 3 M1 tests).
 
+### M2 — `Surface`, 2D Raster, `Cells` Layer, `Encoder` & Dev Dump Utility (DONE)
+- Added `rayon = "1.11"` (`v1.12.0` offline) and dev-only `png = "0.17"` (`v0.17.16` offline) in `Cargo.toml`.
+- Created [`src/render/surface.rs`](../../src/render/surface.rs): linear RGBA `Surface` with optional aux channels (`depth`, `normal`, `emissive`, `id`, `custom0..custom3`), lazy ping-pong buffer (`swap_ping_pong`), `clip_stack` clipping, bilinear sampling, parallel `composite` (`alpha`, `normal`, `add`, `screen`, `multiply`, `max`, `overwrite`), and 2D AA rasterizer (`draw_point`, `draw_tapered_segment`, `draw_line`, `draw_polyline`, quadratic/cubic tapered `draw_bezier`, 4x4 SSAA `draw_polygon_fill`, `draw_circle`, `draw_rect`, and parallel OKLab `fill_gradient`).
+- Created [`src/render/cells.rs`](../../src/render/cells.rs): z-buffered `CellLayer` (`put` with `punch_surface`, aspect-adjusted DDA `line`, density `splat`, `glyph_for_angle`, `glyph_for_density`).
+- Created [`src/render/encoder.rs`](../../src/render/encoder.rs): `PixelEncoder` + stateful `Encoder` supporting `half_block`, `quadrant`, `braille`, `sextant` (`U+1FB00..U+1FB3B`), gated `octant`, `luma`, `optimal_glyph` (4x4 closed-form least-squares bitmap atlas solver), `edge_glyph` (Sobel 3x3 contour tangent), and `hybrid`, plus OKLab xterm-256 / ANSI-16 quantization, Bayer 4x4 & interleaved gradient blue-noise dithering, temporal `hysteresis`, and cold/diff ANSI wire-byte telemetry.
+- Created [`src/render/dump.rs`](../../src/render/dump.rs) and [`src/lua/render_surface.rs`](../../src/lua/render_surface.rs): headless P6 PPM, replayable ANSI, and software glyph RGB8 rasterizer (used with dev `png` in [`tests/render_v2_m2.rs`](../../tests/render_v2_m2.rs)), plus Lua `egotop.surface`, `egotop.cells`, `egotop.encoder`, `egotop.glyph`, `canvas:cells()`, `canvas:present()`, `canvas:metrics()`, and per-frame `WorkBudget` sync in `effects.rs` & `animation_runtime.rs`.
+- Verified green: `cargo fmt --all -- --check`, `cargo check --workspace --offline`, `cargo clippy --workspace --all-targets --all-features --offline -- -D warnings`, and `cargo test --workspace --offline` (67 unit tests + all integration suites incl. 3 M2 tests -> 0 failed).
+
 ---
 
 ## Upcoming Milestones
-- [ ] **M2**: `Surface` (linear RGBA + aux channels + ping-pong + composite), Raster 2D (AA points/lines/polylines/polygons/Bézier taper + clipping), `Cells` layer, pluggable `Encoder` (half-block, quadrant, Braille, sextant, octant, luma, optimal_glyph, edge_glyph, hysteresis, OKLab 256/16 fallback), bytes/frame metrics & ANSI/PPM/PNG dev dump tool.
+- [x] **M2**: `Surface` (linear RGBA + aux channels + ping-pong + composite), Raster 2D (AA points/lines/polylines/polygons/Bézier taper + clipping), `Cells` layer, pluggable `Encoder` (half-block, quadrant, Braille, sextant, octant, luma, optimal_glyph, edge_glyph, hysteresis, OKLab 256/16 fallback), bytes/frame metrics & ANSI/PPM/PNG dev dump tool.
 - [ ] **M3**: `Kernel` expression compiler (SSA bytecode + type checking + constant folding + uniform binding + SDF 2D/3D + `repeat` cap), deterministic multi-threaded execution via `rayon` over `Surface`.
 - [ ] **M4**: `Field` (2D/3D channels, bilinear/trilinear filter, wrap/clamp/mirror, stencil ops, deterministic reduce), `Points` SoA (50k+ particle batch update/sort/render), Gallery scenes 4 (2D fluid) & 5 (20k+ rain+wind+splashes) prototypes.
 - [ ] **M5**: CPU 3D rasterizer (`Mesh`, `Scene3D`, perspective/ortho camera, near-clip, depth buffer, MSAA, lights/PCF shadows/planar reflection, fragment kernels) & volumetrics (`K.raymarch` SDF + `K.volume_march` 3D Field + depth fog/beams); Gallery scenes 2 (cube), 3 (turntable car), 6 (volumetric clouds/metaballs).

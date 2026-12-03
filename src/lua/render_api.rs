@@ -19,7 +19,7 @@ use mlua::{
     UserDataMethods, Value,
 };
 
-fn finite_f32(v: f32, ctx: &str) -> LuaResult<f32> {
+pub(crate) fn finite_f32(v: f32, ctx: &str) -> LuaResult<f32> {
     if v.is_finite() {
         Ok(v)
     } else {
@@ -991,5 +991,6 @@ pub fn extend_math_table(lua: &Lua, math_tbl: &Table) -> LuaResult<()> {
 pub fn register_render_v2_api(lua: &Lua, egotop: &Table) -> LuaResult<()> {
     egotop.set("api_version", RENDER_API_VERSION)?;
     egotop.set("color", build_color_table(lua)?)?;
+    crate::lua::render_surface::register_surface_api(lua, egotop)?;
     Ok(())
 }
