@@ -1,7 +1,7 @@
 # Render Core v2 — Implementation Progress Tracker
 
-**Current Active Milestone**: `M3 (Compiled Kernel VM & Parallel Surface Shading)`  
-**Last Green Milestone**: `M2 (Completed)`
+**Current Active Milestone**: `M4 (2D/3D Field Simulation & SoA Points Particles)`  
+**Last Green Milestone**: `M3 (Completed)`
 
 ---
 
@@ -33,11 +33,17 @@
 - Created [`src/render/dump.rs`](../../src/render/dump.rs) and [`src/lua/render_surface.rs`](../../src/lua/render_surface.rs): headless P6 PPM, replayable ANSI, and software glyph RGB8 rasterizer (used with dev `png` in [`tests/render_v2_m2.rs`](../../tests/render_v2_m2.rs)), plus Lua `egotop.surface`, `egotop.cells`, `egotop.encoder`, `egotop.glyph`, `canvas:cells()`, `canvas:present()`, `canvas:metrics()`, and per-frame `WorkBudget` sync in `effects.rs` & `animation_runtime.rs`.
 - Verified green: `cargo fmt --all -- --check`, `cargo check --workspace --offline`, `cargo clippy --workspace --all-targets --all-features --offline -- -D warnings`, and `cargo test --workspace --offline` (67 unit tests + all integration suites incl. 3 M2 tests -> 0 failed).
 
+### M3 — Compiled Expression `Kernel` Compiler & Parallel Register VM (DONE)
+- Created [`src/render/kernel.rs`](../../src/render/kernel.rs): symbolic typed SSA DAG compiler (`ValType::{Scalar, Vec2, Vec3, Vec4, Mat3, Mat4}`), strict compile-time type diagnostics, algebraic constant folding + identity pruning, reachability dead-code elimination, structural loop invariant hoisting (`prelude` constants/uniforms executed once per rayon worker), bounded loop bytecode (`<= MAX_LOOP_ITERS = 128`, max nesting 4), node cap (`<= MAX_KERNEL_NODES = 4096`), multi-output surfaces (`color`, `depth`, `normal`, `emissive`, `id`, `custom0`), `SurfaceSnapshot` read-only sampling (`:sample`, `:offset`), and `libm` + `rayon` parallel VM evaluation.
+- Created [`src/lua/render_kernel.rs`](../../src/lua/render_kernel.rs): `egotop.kernel` / `egotop.K` expression DSL (`K.compile`, `K.uniform`, `K.vec2/3/4`, overloaded operators + left-hand scalar coercions, `.xy`/`.rgb` swizzles, `K.sin..K.smoothstep`, `K.noise/simplex/fbm/curl2/curl3`, `K.select`, `K.loop`/`K.fold`/`K["repeat"]`, `K.sdf2.*`, `K.sdf3.*`) plus `surface:run(kernel, uniforms?)`.
+- **M3 `--release` Throughput Measurement** (`380x200` = `190x50` Braille, Ryzen 7 8700F): compiled `Kernel` VM `mean = 2.141 ms` (`467 fps`, vs M0 P1 per-pixel Lua `25.43 ms` -> **11.9x** speedup, well inside 60 fps budget).
+- **Lua keyword adaptation**: Because `repeat` is a reserved keyword in Lua (`repeat ... until`), the bounded loop primitive is exposed cleanly as `K.loop` / `K.fold` (with bracket alias `K["repeat"]`) and SDF domain repetition as `K.sdf2.op_repeat` / `K.sdf3.op_repeat`.
+
 ---
 
 ## Upcoming Milestones
 - [x] **M2**: `Surface` (linear RGBA + aux channels + ping-pong + composite), Raster 2D (AA points/lines/polylines/polygons/Bézier taper + clipping), `Cells` layer, pluggable `Encoder` (half-block, quadrant, Braille, sextant, octant, luma, optimal_glyph, edge_glyph, hysteresis, OKLab 256/16 fallback), bytes/frame metrics & ANSI/PPM/PNG dev dump tool.
-- [ ] **M3**: `Kernel` expression compiler (SSA bytecode + type checking + constant folding + uniform binding + SDF 2D/3D + `repeat` cap), deterministic multi-threaded execution via `rayon` over `Surface`.
+- [x] **M3**: `Kernel` expression compiler (SSA bytecode + type checking + constant folding + uniform binding + SDF 2D/3D + `loop`/`repeat` cap), deterministic multi-threaded execution via `rayon` over `Surface`.
 - [ ] **M4**: `Field` (2D/3D channels, bilinear/trilinear filter, wrap/clamp/mirror, stencil ops, deterministic reduce), `Points` SoA (50k+ particle batch update/sort/render), Gallery scenes 4 (2D fluid) & 5 (20k+ rain+wind+splashes) prototypes.
 - [ ] **M5**: CPU 3D rasterizer (`Mesh`, `Scene3D`, perspective/ortho camera, near-clip, depth buffer, MSAA, lights/PCF shadows/planar reflection, fragment kernels) & volumetrics (`K.raymarch` SDF + `K.volume_march` 3D Field + depth fog/beams); Gallery scenes 2 (cube), 3 (turntable car), 6 (volumetric clouds/metaballs).
 - [ ] **M6**: Post-process pipeline (separable blur, bloom, ACES/Reinhard tone map, color curves/LUT, Bayer/blue-noise dither, Sobel/DoG edges, vignette, CA, temporal feedback), Container `backdrop = { dim, blur, tint }` + contrast tests (>= 4.5:1), auto-quality (`low|medium|high|auto`), photosensitive guard (`<= 3 flashes/s`, `reduce_motion`), Gallery scenes 1 (OKLab gradients/dithering across encoders) & 7 (tapered Bézier line-art with contour glyphs).

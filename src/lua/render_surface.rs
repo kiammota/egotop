@@ -753,6 +753,48 @@ impl UserData for LuaSurface {
             },
         );
         methods.add_method(
+            "run",
+            |lua, this, (kernel, uniforms_or_opts): (crate::lua::render_kernel::LuaKernel, Option<Table>)| {
+                let mut u_map = HashMap::new();
+                let mut src_surf: Option<LuaSurface> = None;
+                if let Some(t) = uniforms_or_opts.as_ref() {
+                    src_surf = t
+                        .get::<Option<LuaSurface>>("source")?
+                        .or_else(|| t.get::<Option<LuaSurface>>("surface").ok().flatten());
+                    u_map = crate::lua::render_kernel::parse_uniform_table(t)?;
+                }
+                let bound = kernel
+                    .0
+                    .bind_uniforms(&u_map)
+                    .map_err(mlua::Error::runtime)?;
+                let budget_arc = get_or_default_budget(lua);
+                let mut budget_g = budget_arc.lock().unwrap();
+
+                if let Some(src) = src_surf {
+                    if Arc::ptr_eq(&this.0, &src.0) {
+                        let mut dst_g = this.0.lock().unwrap();
+                        kernel
+                            .0
+                            .run_on_surface(&mut dst_g, &bound, None, Some(&mut budget_g))
+                            .map_err(mlua::Error::runtime)
+                    } else {
+                        let src_g = src.0.lock().unwrap();
+                        let mut dst_g = this.0.lock().unwrap();
+                        kernel
+                            .0
+                            .run_on_surface(&mut dst_g, &bound, Some(&src_g), Some(&mut budget_g))
+                            .map_err(mlua::Error::runtime)
+                    }
+                } else {
+                    let mut dst_g = this.0.lock().unwrap();
+                    kernel
+                        .0
+                        .run_on_surface(&mut dst_g, &bound, None, Some(&mut budget_g))
+                        .map_err(mlua::Error::runtime)
+                }
+            },
+        );
+        methods.add_method(
             "present",
             |lua, this, (canvas, opts): (LuaCanvasHandle, Option<Table>)| {
                 let cells_opt = opts
