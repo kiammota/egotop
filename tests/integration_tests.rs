@@ -2275,7 +2275,9 @@ fn cli_commands_parse_and_execute_with_appropriate_exit_codes() {
         CliOperation::ConfigPath
     );
     assert_eq!(
-        parse_from(["egotop", "--check-config"]).unwrap().operation(),
+        parse_from(["egotop", "--check-config"])
+            .unwrap()
+            .operation(),
         CliOperation::CheckConfig
     );
     assert_eq!(
@@ -2283,7 +2285,9 @@ fn cli_commands_parse_and_execute_with_appropriate_exit_codes() {
         CliOperation::ListFonts
     );
     assert_eq!(
-        parse_from(["egotop", "--list-contexts"]).unwrap().operation(),
+        parse_from(["egotop", "--list-contexts"])
+            .unwrap()
+            .operation(),
         CliOperation::ListContexts
     );
     assert_eq!(
@@ -2367,7 +2371,10 @@ fn cli_commands_parse_and_execute_with_appropriate_exit_codes() {
     assert!(fonts_out.status.success());
     assert!(String::from_utf8_lossy(&fonts_out.stdout).contains("ANSI Shadow"));
 
-    let ctx_out = Command::new(bin).args(["--list-contexts"]).output().unwrap();
+    let ctx_out = Command::new(bin)
+        .args(["--list-contexts"])
+        .output()
+        .unwrap();
     assert!(ctx_out.status.success());
     assert!(
         String::from_utf8_lossy(&ctx_out.stdout)
@@ -4226,12 +4233,7 @@ fn unified_background_canvas_layers_borders_and_per_container_canvas_isolation()
     assert!(border_comp.items.iter().any(|i| i.insert_text == "double"));
     let anim_comp = CompletionEngine::complete("container set system animation ", 31, &reg, &cctx);
     assert!(anim_comp.items.iter().any(|i| i.insert_text == "water"));
-    assert!(
-        anim_comp
-            .items
-            .iter()
-            .any(|i| i.insert_text == "starfield")
-    );
+    assert!(anim_comp.items.iter().any(|i| i.insert_text == "starfield"));
 }
 
 #[test]

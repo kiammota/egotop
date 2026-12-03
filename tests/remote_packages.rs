@@ -470,14 +470,18 @@ fn selector_installed_comparison_and_repair_or_abort_state_machine() {
         None,
     ];
 
-    let mut sel = PackageSelectorState::from_packages_with_installed(&discovered, &installed_statuses);
+    let mut sel =
+        PackageSelectorState::from_packages_with_installed(&discovered, &installed_statuses);
     assert!(sel.has_installed());
     assert_eq!(sel.installed_count(), 1);
     assert!(
         sel.format_summary_line(0, 100)
             .contains("(already installed)")
     );
-    assert!(!sel.format_summary_line(1, 100).contains("already installed"));
+    assert!(
+        !sel.format_summary_line(1, 100)
+            .contains("already installed")
+    );
 
     // Clicking / toggling an already-installed package opens the Reinstall confirmation prompt.
     assert!(sel.activate_index(0, true));
@@ -494,7 +498,9 @@ fn selector_installed_comparison_and_repair_or_abort_state_machine() {
     // Selecting it again and confirming Reinstall returns a force-reinstall outcome.
     assert!(sel.activate_index(0, true));
     sel.confirm_set_choice(ConfirmChoice::ReinstallOrRepair);
-    let outcome = sel.apply_confirm_choice().expect("should confirm reinstall");
+    let outcome = sel
+        .apply_confirm_choice()
+        .expect("should confirm reinstall");
     assert_eq!(outcome.selections, vec![(0, true)]);
 
     // Selecting Repair action opens RepairOrAbort prompt and confirms cleanly.
@@ -1138,7 +1144,11 @@ fn pty_selector_resize_no_duplicate_headers_and_reinstall_prompt() {
     assert_eq!(code_init, 0);
     let (installed, _) = list_installed_configs(&sb.paths).unwrap();
     assert_eq!(installed.len(), 1);
-    let one_cfg = sb.paths.packages_dir.join(&installed[0].dir_name).join("egotop.lua");
+    let one_cfg = sb
+        .paths
+        .packages_dir
+        .join(&installed[0].dir_name)
+        .join("egotop.lua");
     fs::write(&one_cfg, "egotop.config({ name = 'corrupted' })\n").unwrap();
 
     // Open `-i <url>` interactively again:

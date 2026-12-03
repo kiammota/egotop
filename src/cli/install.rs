@@ -1,6 +1,4 @@
-use crate::cli::selector::{
-    InstalledPackageStatus, prompt_select_packages_with_installed,
-};
+use crate::cli::selector::{InstalledPackageStatus, prompt_select_packages_with_installed};
 use crate::cli::target::{TargetKind, classify_install_target};
 use crate::cli::ui::{CliLogger, writeln_stderr, writeln_stdout};
 use crate::packages::{
@@ -233,7 +231,10 @@ fn installed_statuses_for_discovered(
 }
 
 fn can_prompt_interactive(flags: InstallFlags) -> bool {
-    !flags.force && !flags.non_interactive && io::stdin().is_terminal() && io::stderr().is_terminal()
+    !flags.force
+        && !flags.non_interactive
+        && io::stdin().is_terminal()
+        && io::stderr().is_terminal()
 }
 
 fn prompt_single_repair_or_abort(

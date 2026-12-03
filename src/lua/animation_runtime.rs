@@ -698,8 +698,7 @@ impl LuaAnimationRuntime {
                 guard.resize(cw, ch);
                 guard.begin_frame();
             }
-            let canvas_handle =
-                LuaCanvasHandle::new(Arc::clone(&self.shared.canvas_buf), theme);
+            let canvas_handle = LuaCanvasHandle::new(Arc::clone(&self.shared.canvas_buf), theme);
             if let Ok(Value::Function(ren_fn)) = mod_tbl.get::<Value>("render")
                 && let Err(e) = ren_fn.call::<()>((canvas_handle, ctx))
             {

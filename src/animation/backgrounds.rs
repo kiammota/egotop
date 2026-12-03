@@ -256,8 +256,7 @@ impl BackgroundLayerRuntime {
             let theme = theme_opt
                 .cloned()
                 .unwrap_or_else(|| Theme::from_config(&crate::config::ThemeConfig::default()));
-            let adapter =
-                crate::lua::LuaEffectAdapter::from_spec(lua_spec, width, height, theme);
+            let adapter = crate::lua::LuaEffectAdapter::from_spec(lua_spec, width, height, theme);
             return Self::Lua {
                 name: candidate.to_ascii_lowercase(),
                 spec: Box::new(spec),

@@ -369,9 +369,7 @@ pub fn render_customizer(
         CustomizerTab::Animations => {
             "↑/↓ navigate • p preview • Enter play • Tab switch tab • Esc close"
         }
-        CustomizerTab::Layout => {
-            "↑/↓ navigate • Enter/Space toggle • Esc close"
-        }
+        CustomizerTab::Layout => "↑/↓ navigate • Enter/Space toggle • Esc close",
     };
     frame.render_widget(
         Paragraph::new(Line::from(Span::styled(

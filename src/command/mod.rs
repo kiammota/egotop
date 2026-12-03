@@ -2,13 +2,13 @@ pub mod completion;
 pub mod parser;
 pub mod registry;
 
+use crate::ui::gap_buffer::GapBuffer;
 pub use completion::{CompletionContext, CompletionEngine, CompletionItem, CompletionResult};
 pub use parser::{
     AnimationAction, BackgroundCommand, BorderCommand, ContainerCommand, ContainerProperty,
     IntroCommand, LayoutSelection, ParsedCommand, parse_command,
 };
 pub use registry::{CommandDescriptor, CommandRegistry, CompletionProviderKind};
-use crate::ui::gap_buffer::GapBuffer;
 
 #[derive(Debug, Clone)]
 pub struct CompletionCycle {

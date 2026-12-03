@@ -309,8 +309,9 @@ impl PackageSelectorState {
                     Some(self.build_outcome())
                 }
                 ConfirmChoice::Abort => {
-                    self.status_message =
-                        Some("Repair / reinstall aborted; existing packages untouched.".to_string());
+                    self.status_message = Some(
+                        "Repair / reinstall aborted; existing packages untouched.".to_string(),
+                    );
                     None
                 }
             },
@@ -488,8 +489,7 @@ pub fn prompt_select_packages(
     non_interactive: bool,
 ) -> Result<Vec<usize>, String> {
     let empty = vec![None; packages.len()];
-    let outcome =
-        prompt_select_packages_with_installed(packages, &empty, color, non_interactive)?;
+    let outcome = prompt_select_packages_with_installed(packages, &empty, color, non_interactive)?;
     Ok(outcome.selections.into_iter().map(|(i, _)| i).collect())
 }
 
@@ -609,9 +609,7 @@ pub fn prompt_select_packages_with_installed(
             Event::Key(key) if key.kind == KeyEventKind::Press => {
                 needs_render = true;
 
-                if key.code == KeyCode::Char('c')
-                    && key.modifiers.contains(KeyModifiers::CONTROL)
-                {
+                if key.code == KeyCode::Char('c') && key.modifiers.contains(KeyModifiers::CONTROL) {
                     return Err("Installation cancelled by user.".to_string());
                 }
 
@@ -807,11 +805,7 @@ fn render_selector_frame(
         match prompt {
             ConfirmPrompt::ReinstallItem { index, choice, .. } => {
                 let item = &state.items[*index];
-                let mod_note = if item
-                    .installed
-                    .as_ref()
-                    .is_some_and(|st| st.is_modified)
-                {
+                let mod_note = if item.installed.as_ref().is_some_and(|st| st.is_modified) {
                     " (local edits detected — will be overwritten)"
                 } else {
                     ""

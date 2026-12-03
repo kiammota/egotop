@@ -619,7 +619,11 @@ pub fn render_heightfield(buf: &mut CanvasBuffer, spec: &HeightfieldSpec) {
                         && u >= spec.speck_u_min
                         && tex > 0.89
                     {
-                        let ch = if (x + y as u16).is_multiple_of(2) { "." } else { "," };
+                        let ch = if (x + y as u16).is_multiple_of(2) {
+                            "."
+                        } else {
+                            ","
+                        };
                         buf.put_z(
                             x as i32,
                             y,

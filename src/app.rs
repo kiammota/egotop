@@ -1511,8 +1511,9 @@ impl App {
                             "Installed configs: {summary} (use :config <name> or :configs off)"
                         ));
                     }
-                    Ok(_) => self
-                        .set_toast("No external configs installed (use `egotop -i <config>`)"),
+                    Ok(_) => {
+                        self.set_toast("No external configs installed (use `egotop -i <config>`)")
+                    }
                     Err(err) => self.set_toast(format!("Config list error: {err}")),
                 }
             }

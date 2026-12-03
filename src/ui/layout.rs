@@ -1176,7 +1176,8 @@ fn allocate_axis(total_avail: u16, gap: u16, specs: &[AxisSpec]) -> (u16, Vec<u1
                 };
                 extra_remaining = extra_remaining.saturating_sub(extra);
                 minimum.saturating_add(extra)
-            } else if let Some(q) = (fill_remaining as u32 * minimum as u32).checked_div(min_total) {
+            } else if let Some(q) = (fill_remaining as u32 * minimum as u32).checked_div(min_total)
+            {
                 q as u16
             } else if is_last {
                 fill_remaining

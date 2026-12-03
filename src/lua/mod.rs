@@ -70,9 +70,7 @@ fn extract_lua_location(msg: &str) -> (Option<u32>, Option<u32>) {
     //   egotop.lua:12:34: message
     //   stdin:5: message
     for part in msg.split([':', ']']) {
-        let trimmed = part
-            .trim()
-            .trim_start_matches(['[', '"']);
+        let trimmed = part.trim().trim_start_matches(['[', '"']);
         if let Ok(n) = trimmed.parse::<u32>() {
             // Heuristic: first pure number after a path-like token is the line.
             // A following number may be the column when present.

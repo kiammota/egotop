@@ -18,7 +18,6 @@ pub use canvas::{
     compute_canvas_layout,
 };
 pub use components::ComponentAnimationStore;
-pub use gap_buffer::{GapBuffer, split_graphemes};
 pub use container::{
     BackgroundFill, ComponentAnimationConfig, ComponentCategory, ComponentContent, ComponentKind,
     ContainerBorderConfig, ContainerConfig, ContainerGradient, ContainerSize, ContainerStyle,
@@ -26,6 +25,7 @@ pub use container::{
     collect_container_names, find_container, has_container, remove_container,
     toggle_container_visible,
 };
+pub use gap_buffer::{GapBuffer, split_graphemes};
 pub use layout::{
     ComputedLayout, ExclusionMask, PlacedContainer, compute_dashboard_layout, compute_inner_rect,
     compute_layout,
