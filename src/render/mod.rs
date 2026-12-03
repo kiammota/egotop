@@ -4,9 +4,13 @@
 //! times, and dimensions yield bit-identical outputs across Linux and macOS.
 
 pub mod budget;
+pub mod cells;
 pub mod color;
+pub mod dump;
+pub mod encoder;
 pub mod math;
 pub mod noise;
+pub mod surface;
 
 pub const RENDER_API_VERSION: u32 = 2;
 
@@ -14,6 +18,11 @@ pub use budget::{
     BudgetExceeded, PhotosensitiveGuard, QualityLevel, RenderCaps, ResourceTracker,
     TrackedAllocation, WorkBudget,
 };
+pub use cells::{CellBlend, CellEntry, CellLayer, GlyphSet};
 pub use color::{ColorRamp, Oklab, Oklch, Rgba};
+pub use encoder::{
+    ColorMode, DitherMode, EncodeMetrics, EncodeMode, Encoder, EncoderOptions, PixelEncoder,
+};
 pub use math::{Mat3, Mat4, Quat, Vec2, Vec3, Vec4};
 pub use noise::Pcg32;
+pub use surface::{BlendMode, ClipRect, GradientFillKind, Surface, SurfaceChannelsSpec};
