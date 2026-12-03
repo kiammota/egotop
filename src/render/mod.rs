@@ -8,6 +8,7 @@ pub mod cells;
 pub mod color;
 pub mod dump;
 pub mod encoder;
+pub mod kernel;
 pub mod math;
 pub mod noise;
 pub mod surface;
@@ -23,6 +24,7 @@ pub use color::{ColorRamp, Oklab, Oklch, Rgba};
 pub use encoder::{
     ColorMode, DitherMode, EncodeMetrics, EncodeMode, Encoder, EncoderOptions, PixelEncoder,
 };
+pub use kernel::{CompiledKernel, KernelBuilder, KernelContext, KernelOutput, UniformVal, ValType};
 pub use math::{Mat3, Mat4, Quat, Vec2, Vec3, Vec4};
 pub use noise::Pcg32;
 pub use surface::{BlendMode, ClipRect, GradientFillKind, Surface, SurfaceChannelsSpec};
