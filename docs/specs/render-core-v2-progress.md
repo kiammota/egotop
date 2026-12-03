@@ -1,7 +1,7 @@
 # Render Core v2 — Implementation Progress Tracker
 
-**Current Active Milestone**: `M5 (3D CPU Rasterizer, Lights/Shadows/Reflections & Volumetrics)`  
-**Last Green Milestone**: `M4 (Completed)`
+**Current Active Milestone**: `M6 (Post-Process, Container Backdrop blur/dim/tint, Auto-Quality & Photosensitive Guard)`  
+**Last Green Milestone**: `M5 (Completed)`
 
 ---
 
@@ -48,13 +48,24 @@
   - **128x128 2D Eulerian Fluid** (12 Jacobi iterations + advect/div/project + `380x200` shade): `mean = 6.117 ms` (**163.5 fps**, target `>= 30 fps`).
   - **50,000 SoA Streak Particles** (curl wind field step + strip-parallel AA streak render on `380x200`): `mean = 4.148 ms` (**241.1 fps**).
 
+### M5 — CPU 3D Rasterizer, Volumetrics & Gallery Scenes 2, 3, 6 (DONE)
+- Created [`src/render/mesh.rs`](../../src/render/mesh.rs): `Vertex` & `Mesh` with primitive builders (`from_raw`, `box_mesh`, `sphere`, `cylinder`, `cone`, `plane`, `torus`, `revolve`, ear-clipped `extrude`), `transform`, `merge`, smooth `compute_normals`, pre-allocation `[SECURITY]` vertex/triangle quotas (`max_vertices = 100_000`, `max_triangles = 200_000`), and `ResourceTracker` accounting.
+- Created [`src/render/scene3d.rs`](../../src/render/scene3d.rs): `Scene3D`, `Camera3D` (perspective/ortho + `look_at`), homogeneous near-plane clipping (`z + w >= 0`), `Light3D` (`Directional` with 256–1024 4-tap PCF shadow map, `Point`, `Spot`, max 16 lights cap), `ReflectionPlane` Fresnel mirror pass, `FogSpec`, instanced batches, custom fragment `CompiledKernel` override, and 16px strip-binned `rayon` rasterizer with per-subsample 4x MSAA depth/color resolve.
+- Created [`src/render/volume.rs`](../../src/render/volume.rs) & extended [`src/render/kernel.rs`](../../src/render/kernel.rs) / [`src/lua/render_kernel.rs`](../../src/lua/render_kernel.rs): `raymarch_sdf` / `K.raymarch` (sphere trace + central-tetrahedron normals + soft shadows + 4-tap AO with isolated subkernel `KernelVmScratch` & uniform/field slot inheritance, nesting depth capped at 1) and `volume_march_3d` / `K.volume_march` (Beer-Lambert absorption + Henyey-Greenstein anisotropic scattering + light self-shadowing + powder term over 3D `FieldSnapshot`).
+- Created [`src/lua/render_3d.rs`](../../src/lua/render_3d.rs) & [`tests/render_v2_m5.rs`](../../tests/render_v2_m5.rs): Lua bindings `egotop.mesh` (with copy-on-write `Arc<Mesh>`) and `egotop.scene3d`, security & determinism checks, PNG/PPM renders, and **Gallery Scenes 2 (lit wireframe cube + 4x MSAA), 3 (extruded car + torus wheels + PCF shadow + planar reflection), and 6 (3D volumetric cloud + raymarched SDF metaballs)**.
+- **M5 `--release` Benchmarks** (Ryzen 7 8700F, 16T):
+  - **Scene 2 Cube (`380x100`, 4x MSAA)**: `mean = 0.990 ms` (**1009.7 fps**, target `>= 30 fps`).
+  - **Scene 3 Car + PCF Shadow + Planar Reflection (`380x100`, 4x MSAA)**: `mean = 3.290 ms` (**304.0 fps**, target `>= 30 fps`).
+  - **Scene 6 Volumetric Clouds + Raymarched SDF Metaballs (`240x80`)**: `mean = 3.551 ms` (**281.6 fps**, target `>= 24 fps`).
+- **M5 API Gap Resolved**: `LightKind::Directional.dir` follows the GLSL to-light vector convention (`light_pos = target + dir * 14`); added clear documentation note for M8 API docs. Also resolved shared-triangle diagonal cracks via per-subsample 4x MSAA depth/color resolve + `1e-5` edge tolerance.
+
 ---
 
 ## Upcoming Milestones
 - [x] **M2**: `Surface` (linear RGBA + aux channels + ping-pong + composite), Raster 2D (AA points/lines/polylines/polygons/Bézier taper + clipping), `Cells` layer, pluggable `Encoder` (half-block, quadrant, Braille, sextant, octant, luma, optimal_glyph, edge_glyph, hysteresis, OKLab 256/16 fallback), bytes/frame metrics & ANSI/PPM/PNG dev dump tool.
 - [x] **M3**: `Kernel` expression compiler (SSA bytecode + type checking + constant folding + uniform binding + SDF 2D/3D + `loop`/`repeat` cap), deterministic multi-threaded execution via `rayon` over `Surface`.
 - [x] **M4**: `Field` (2D/3D channels, bilinear/trilinear filter, wrap/clamp/mirror, stencil ops, deterministic reduce), `Points` SoA (50k+ particle batch update/sort/render), Gallery scenes 4 (2D fluid) & 5 (20k+ rain+wind+splashes) prototypes.
-- [ ] **M5**: CPU 3D rasterizer (`Mesh`, `Scene3D`, perspective/ortho camera, near-clip, depth buffer, MSAA, lights/PCF shadows/planar reflection, fragment kernels) & volumetrics (`K.raymarch` SDF + `K.volume_march` 3D Field + depth fog/beams); Gallery scenes 2 (cube), 3 (turntable car), 6 (volumetric clouds/metaballs).
+- [x] **M5**: CPU 3D rasterizer (`Mesh`, `Scene3D`, perspective/ortho camera, near-clip, depth buffer, MSAA, lights/PCF shadows/planar reflection, fragment kernels) & volumetrics (`K.raymarch` SDF + `K.volume_march` 3D Field + depth fog/beams); Gallery scenes 2 (cube), 3 (turntable car), 6 (volumetric clouds/metaballs).
 - [ ] **M6**: Post-process pipeline (separable blur, bloom, ACES/Reinhard tone map, color curves/LUT, Bayer/blue-noise dither, Sobel/DoG edges, vignette, CA, temporal feedback), Container `backdrop = { dim, blur, tint }` + contrast tests (>= 4.5:1), auto-quality (`low|medium|high|auto`), photosensitive guard (`<= 3 flashes/s`, `reduce_motion`), Gallery scenes 1 (OKLab gradients/dithering across encoders) & 7 (tapered Bézier line-art with contour glyphs).
 - [ ] **M7**: Pure-Lua stdlib recipes (`lua/stdlib/`), Gallery scenes 8 (windmill sunset) & 9 (`cyber-rain v2` with articulated cat + `sakura` v2 + `focus` v2), internal `lua/` migration, `api = 2` security audit + `egotop -d` diagnostics report.
 - [ ] **M8**: Delete all legacy canvas primitives and `src/animation/` legacy effects (`matrix`, `water`, `particles`, `scanlines`, `surface.rs`), clean docs & tests (0 mentions of removed APIs), final Before->After migration guide, cookbooks, and release benchmark report.

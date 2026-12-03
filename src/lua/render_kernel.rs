@@ -6,6 +6,7 @@ use crate::render::kernel::{
     UniformVal, ValType,
 };
 use crate::render::math::{Vec2, Vec3, Vec4};
+use crate::render::volume::VolumeMarchParams;
 use mlua::{
     FromLua, Function, Lua, MetaMethod, Result as LuaResult, Table, UserData, UserDataMethods,
     Value,
@@ -1268,6 +1269,226 @@ pub fn register_kernel_api(lua: &Lua, egotop: &Table) -> LuaResult<()> {
 
     // SDF 2D & 3D libraries composed cleanly from traced DAG primitives
     register_sdf_tables(lua, &k_tbl)?;
+
+    let parse_vec3_opt = |t: &Table, key: &str, default: Vec3| -> LuaResult<Vec3> {
+        let val: Value = t.get(key)?;
+        match val {
+            Value::Nil => Ok(default),
+            Value::UserData(ud) => Ok(ud.borrow::<LuaVec3>()?.0),
+            Value::Table(vt) => {
+                let x = vt
+                    .get::<Option<f32>>("x")?
+                    .or_else(|| vt.get::<Option<f32>>("r").ok().flatten())
+                    .or_else(|| vt.get::<Option<f32>>(1).ok().flatten())
+                    .unwrap_or(default.x);
+                let y = vt
+                    .get::<Option<f32>>("y")?
+                    .or_else(|| vt.get::<Option<f32>>("g").ok().flatten())
+                    .or_else(|| vt.get::<Option<f32>>(2).ok().flatten())
+                    .unwrap_or(default.y);
+                let z = vt
+                    .get::<Option<f32>>("z")?
+                    .or_else(|| vt.get::<Option<f32>>("b").ok().flatten())
+                    .or_else(|| vt.get::<Option<f32>>(3).ok().flatten())
+                    .unwrap_or(default.z);
+                Ok(Vec3::new(
+                    finite_f32(x, key)?,
+                    finite_f32(y, key)?,
+                    finite_f32(z, key)?,
+                ))
+            }
+            other => Err(mlua::Error::runtime(format!(
+                "{key}: expected Vec3 or table, got {}",
+                other.type_name()
+            ))),
+        }
+    };
+
+    // K.raymarch({ ro, rd, sdf, steps?, max_dist?, eps?, light_dir?, k_shadow?, ... })
+    k_tbl.set(
+        "raymarch",
+        lua.create_function(|lua_inner, opts: Table| {
+            let b = current_builder(lua_inner).ok_or_else(|| {
+                mlua::Error::runtime("K.raymarch must be called inside K.compile(...)")
+            })?;
+            let ro_val: Value = opts.get("ro")?;
+            let rd_val: Value = opts.get("rd")?;
+            let (_, ro_id) = coerce_expr(lua_inner, Some(&b), &ro_val, "K.raymarch.ro")?;
+            let (_, rd_id) = coerce_expr(lua_inner, Some(&b), &rd_val, "K.raymarch.rd")?;
+            let ld_id = match opts.get::<Option<Value>>("light_dir")? {
+                Some(v) if !matches!(v, Value::Nil) => {
+                    coerce_expr(lua_inner, Some(&b), &v, "K.raymarch.light_dir")?.1
+                }
+                _ => b
+                    .lock()
+                    .unwrap()
+                    .const_vec3(Vec3::new(0.4, 0.8, 0.5).normalize())
+                    .map_err(mlua::Error::runtime)?,
+            };
+            let steps = opts.get::<Option<u32>>("steps")?.unwrap_or(48);
+            let max_dist = finite_f32(
+                opts.get::<Option<f32>>("max_dist")?.unwrap_or(24.0),
+                "K.raymarch.max_dist",
+            )?;
+            let eps = finite_f32(
+                opts.get::<Option<f32>>("eps")?.unwrap_or(0.002),
+                "K.raymarch.eps",
+            )?;
+            let k_shadow = finite_f32(
+                opts.get::<Option<f32>>("k_shadow")?.unwrap_or(10.0),
+                "K.raymarch.k_shadow",
+            )?;
+            let compute_normal = opts.get::<Option<bool>>("compute_normal")?.unwrap_or(true);
+            let compute_shadow = opts.get::<Option<bool>>("compute_shadow")?.unwrap_or(true);
+            let compute_ao = opts.get::<Option<bool>>("compute_ao")?.unwrap_or(true);
+
+            let sdf_arc: Arc<CompiledKernel> = match opts.get::<Value>("sdf")? {
+                Value::Function(sdf_fn) => {
+                    let sub_raw = b
+                        .lock()
+                        .unwrap()
+                        .fork_for_subkernel()
+                        .map_err(mlua::Error::runtime)?;
+                    let sub_b = Arc::new(Mutex::new(sub_raw));
+                    let sub_p = build_input_context_table(lua_inner, &sub_b)?;
+                    let pos_id = sub_b
+                        .lock()
+                        .unwrap()
+                        .builtin(BuiltinInput::Pos)
+                        .map_err(mlua::Error::runtime)?;
+                    let pos_expr = node_expr(sub_b.clone(), pos_id);
+                    push_active_builder(lua_inner, sub_b.clone());
+                    let call_res = sdf_fn.call::<Value>((pos_expr, sub_p));
+                    pop_active_builder(lua_inner);
+                    let dist_val = call_res?;
+                    let (_, dist_id) =
+                        coerce_expr(lua_inner, Some(&sub_b), &dist_val, "K.raymarch.sdf")?;
+                    let compiled = sub_b
+                        .lock()
+                        .unwrap()
+                        .compile(dist_id, None, None, None, None, None)
+                        .map_err(mlua::Error::runtime)?;
+                    Arc::new(compiled)
+                }
+                Value::UserData(ud) => Arc::clone(&ud.borrow::<LuaKernel>()?.0),
+                other => {
+                    return Err(mlua::Error::runtime(format!(
+                        "K.raymarch: 'sdf' must be a function(pos, p) or compiled Kernel, got {}",
+                        other.type_name()
+                    )));
+                }
+            };
+
+            let mut g = b.lock().unwrap();
+            let rm_id = g
+                .raymarch(
+                    ro_id,
+                    rd_id,
+                    ld_id,
+                    steps,
+                    max_dist,
+                    eps,
+                    k_shadow,
+                    compute_normal,
+                    compute_shadow,
+                    compute_ao,
+                    sdf_arc,
+                )
+                .map_err(mlua::Error::runtime)?;
+            let dist_id = g.swizzle(rm_id, "x").map_err(mlua::Error::runtime)?;
+            let hit_id = g.swizzle(rm_id, "y").map_err(mlua::Error::runtime)?;
+            let ao_id = g.swizzle(rm_id, "z").map_err(mlua::Error::runtime)?;
+            let shadow_id = g.swizzle(rm_id, "w").map_err(mlua::Error::runtime)?;
+            let pos_id = g
+                .raymarch_vec3(rm_id, false)
+                .map_err(mlua::Error::runtime)?;
+            let norm_id = g.raymarch_vec3(rm_id, true).map_err(mlua::Error::runtime)?;
+            drop(g);
+
+            let res = lua_inner.create_table()?;
+            res.set("dist", node_expr(b.clone(), dist_id))?;
+            res.set("hit", node_expr(b.clone(), hit_id))?;
+            res.set("ao", node_expr(b.clone(), ao_id))?;
+            res.set("shadow", node_expr(b.clone(), shadow_id))?;
+            res.set("pos", node_expr(b.clone(), pos_id))?;
+            res.set("normal", node_expr(b.clone(), norm_id))?;
+            Ok(res)
+        })?,
+    )?;
+
+    // K.volume_march({ ro, rd, field, steps?, light_steps?, absorption?, scatter?, phase_g?, ... })
+    k_tbl.set(
+        "volume_march",
+        lua.create_function(move |lua_inner, opts: Table| {
+            let b = current_builder(lua_inner).ok_or_else(|| {
+                mlua::Error::runtime("K.volume_march must be called inside K.compile(...)")
+            })?;
+            let ro_val: Value = opts.get("ro")?;
+            let rd_val: Value = opts.get("rd")?;
+            let (_, ro_id) = coerce_expr(lua_inner, Some(&b), &ro_val, "K.volume_march.ro")?;
+            let (_, rd_id) = coerce_expr(lua_inner, Some(&b), &rd_val, "K.volume_march.rd")?;
+            let ld_id = match opts.get::<Option<Value>>("light_dir")? {
+                Some(v) if !matches!(v, Value::Nil) => {
+                    coerce_expr(lua_inner, Some(&b), &v, "K.volume_march.light_dir")?.1
+                }
+                _ => b
+                    .lock()
+                    .unwrap()
+                    .const_vec3(Vec3::new(0.4, 0.8, 0.4).normalize())
+                    .map_err(mlua::Error::runtime)?,
+            };
+            let field_name = match opts.get::<Value>("field")? {
+                Value::String(s) => s.to_str()?.to_string(),
+                Value::UserData(ud) => ud.borrow::<KernelFieldRef>()?.name.clone(),
+                other => {
+                    return Err(mlua::Error::runtime(format!(
+                        "K.volume_march: expected string or p.field(...) for 'field', got {}",
+                        other.type_name()
+                    )));
+                }
+            };
+            let def = VolumeMarchParams::default();
+            let params = VolumeMarchParams {
+                steps: opts.get::<Option<u32>>("steps")?.unwrap_or(def.steps),
+                light_steps: opts
+                    .get::<Option<u32>>("light_steps")?
+                    .unwrap_or(def.light_steps),
+                max_dist: finite_f32(
+                    opts.get::<Option<f32>>("max_dist")?.unwrap_or(def.max_dist),
+                    "K.volume_march.max_dist",
+                )?,
+                absorption: finite_f32(
+                    opts.get::<Option<f32>>("absorption")?
+                        .unwrap_or(def.absorption),
+                    "K.volume_march.absorption",
+                )?,
+                scatter: finite_f32(
+                    opts.get::<Option<f32>>("scatter")?.unwrap_or(def.scatter),
+                    "K.volume_march.scatter",
+                )?,
+                phase_g: finite_f32(
+                    opts.get::<Option<f32>>("phase_g")?.unwrap_or(def.phase_g),
+                    "K.volume_march.phase_g",
+                )?,
+                density_scale: finite_f32(
+                    opts.get::<Option<f32>>("density_scale")?
+                        .unwrap_or(def.density_scale),
+                    "K.volume_march.density_scale",
+                )?,
+                light_dir: def.light_dir,
+                light_color: parse_vec3_opt(&opts, "light_color", def.light_color)?,
+                ambient_color: parse_vec3_opt(&opts, "ambient_color", def.ambient_color)?,
+                bounds_min: parse_vec3_opt(&opts, "bounds_min", def.bounds_min)?,
+                bounds_max: parse_vec3_opt(&opts, "bounds_max", def.bounds_max)?,
+            };
+            let id = b
+                .lock()
+                .unwrap()
+                .volume_march(ro_id, rd_id, ld_id, &field_name, params)
+                .map_err(mlua::Error::runtime)?;
+            Ok(node_expr(b, id))
+        })?,
+    )?;
 
     // K.compile(function(p) ... end, opts?)
     k_tbl.set(

@@ -7,6 +7,7 @@ pub mod effects;
 pub mod fonts;
 pub mod metrics;
 pub mod processes;
+pub mod render_3d;
 pub mod render_api;
 pub mod render_kernel;
 pub mod render_sim;

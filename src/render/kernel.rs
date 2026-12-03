@@ -13,12 +13,14 @@ use crate::render::math::{
     sin, smoothstep, sqrt, step, tan,
 };
 use crate::render::noise::{
-    curl_2d, curl_3d, fbm_3d, gradient_noise_3d, hash_01, simplex_noise_2d, simplex_noise_3d,
-    value_noise_3d,
+    curl_2d, curl_3d, fbm_3d, gradient_noise_3d, hash_01, hash_u32_3d, simplex_noise_2d,
+    simplex_noise_3d, value_noise_3d,
 };
 use crate::render::surface::Surface;
+use crate::render::volume::{RaymarchParams, VolumeMarchParams, raymarch_sdf, volume_march_3d};
 use rayon::prelude::*;
 use std::collections::{HashMap, HashSet};
+use std::sync::Arc;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ValType {
@@ -265,6 +267,40 @@ pub enum DagNodeKind {
         slot: usize,
         offset: usize,
     },
+    Raymarch {
+        ro: usize,
+        rd: usize,
+        light_dir: usize,
+        steps: u32,
+        max_dist: f32,
+        eps: f32,
+        k_shadow: f32,
+        compute_normal: bool,
+        compute_shadow: bool,
+        compute_ao: bool,
+        sdf: Arc<CompiledKernel>,
+    },
+    RaymarchVec3 {
+        src: usize,
+        is_normal: bool,
+    },
+    VolumeMarch {
+        ro: usize,
+        rd: usize,
+        light_dir: usize,
+        field_slot: usize,
+        steps: u32,
+        light_steps: u32,
+        max_dist: f32,
+        absorption: f32,
+        scatter: f32,
+        phase_g: f32,
+        density_scale: f32,
+        light_color: [f32; 3],
+        ambient_color: [f32; 3],
+        bounds_min: [f32; 3],
+        bounds_max: [f32; 3],
+    },
     LoopPlaceholderAcc(usize),
     LoopPlaceholderIter(usize),
     Loop {
@@ -300,6 +336,7 @@ pub struct KernelBuilder {
     pub max_loop_iters: usize,
     active_loops: Vec<usize>,
     next_loop_id: usize,
+    subkernel_depth: u8,
 }
 
 impl Default for KernelBuilder {
@@ -315,6 +352,7 @@ impl Default for KernelBuilder {
             max_loop_iters: caps.max_loop_iters,
             active_loops: Vec::new(),
             next_loop_id: 0,
+            subkernel_depth: 0,
         }
     }
 }
@@ -1002,6 +1040,159 @@ impl KernelBuilder {
         self.push_node(ValType::Vec4, DagNodeKind::OffsetField { slot, offset })
     }
 
+    pub fn fork_for_subkernel(&self) -> Result<Self, String> {
+        if self.subkernel_depth >= 1 {
+            return Err(
+                "[SECURITY] Nested K.raymarch inside SDF subkernel is not supported".to_string(),
+            );
+        }
+        Ok(Self {
+            nodes: Vec::with_capacity(64),
+            uniforms: self.uniforms.clone(),
+            uniform_by_name: self.uniform_by_name.clone(),
+            field_names: self.field_names.clone(),
+            field_by_name: self.field_by_name.clone(),
+            max_nodes: self.max_nodes,
+            max_loop_iters: self.max_loop_iters,
+            active_loops: Vec::new(),
+            next_loop_id: 0,
+            subkernel_depth: self.subkernel_depth + 1,
+        })
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn raymarch(
+        &mut self,
+        ro: usize,
+        rd: usize,
+        light_dir: usize,
+        steps: u32,
+        max_dist: f32,
+        eps: f32,
+        k_shadow: f32,
+        compute_normal: bool,
+        compute_shadow: bool,
+        compute_ao: bool,
+        sdf: Arc<CompiledKernel>,
+    ) -> Result<usize, String> {
+        if self.subkernel_depth >= 1 {
+            return Err(
+                "[SECURITY] Nested K.raymarch inside SDF subkernel is not supported".to_string(),
+            );
+        }
+        if self.ty(ro) != ValType::Vec3 || self.ty(rd) != ValType::Vec3 {
+            return Err(format!(
+                "raymarch: expected (Vec3 ro, Vec3 rd), got ({}, {})",
+                self.ty(ro).label(),
+                self.ty(rd).label()
+            ));
+        }
+        if self.ty(light_dir) != ValType::Vec3 {
+            return Err(format!(
+                "raymarch: expected Vec3 light_dir, got {}",
+                self.ty(light_dir).label()
+            ));
+        }
+        for u in &sdf.uniforms {
+            if let Some(&slot) = self.uniform_by_name.get(&u.name) {
+                if self.uniforms[slot].ty != u.ty {
+                    return Err(format!(
+                        "raymarch subkernel uniform '{}' type mismatch ({} vs {})",
+                        u.name,
+                        u.ty.label(),
+                        self.uniforms[slot].ty.label()
+                    ));
+                }
+            } else {
+                let _ = self.uniform(&u.name, u.ty)?;
+            }
+        }
+        for fname in &sdf.field_names {
+            self.field_slot(fname);
+        }
+        self.push_node(
+            ValType::Vec4,
+            DagNodeKind::Raymarch {
+                ro,
+                rd,
+                light_dir,
+                steps: steps.clamp(1, 128),
+                max_dist: max_dist.clamp(0.1, 256.0),
+                eps: eps.clamp(1e-5, 0.05),
+                k_shadow: k_shadow.clamp(1.0, 64.0),
+                compute_normal,
+                compute_shadow,
+                compute_ao,
+                sdf,
+            },
+        )
+    }
+
+    pub fn raymarch_vec3(&mut self, src: usize, is_normal: bool) -> Result<usize, String> {
+        self.push_node(ValType::Vec3, DagNodeKind::RaymarchVec3 { src, is_normal })
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn volume_march(
+        &mut self,
+        ro: usize,
+        rd: usize,
+        light_dir: usize,
+        field_name: &str,
+        params: VolumeMarchParams,
+    ) -> Result<usize, String> {
+        if self.ty(ro) != ValType::Vec3 || self.ty(rd) != ValType::Vec3 {
+            return Err(format!(
+                "volume_march: expected (Vec3 ro, Vec3 rd), got ({}, {})",
+                self.ty(ro).label(),
+                self.ty(rd).label()
+            ));
+        }
+        if self.ty(light_dir) != ValType::Vec3 {
+            return Err(format!(
+                "volume_march: expected Vec3 light_dir, got {}",
+                self.ty(light_dir).label()
+            ));
+        }
+        let field_slot = self.field_slot(field_name);
+        self.push_node(
+            ValType::Vec4,
+            DagNodeKind::VolumeMarch {
+                ro,
+                rd,
+                light_dir,
+                field_slot,
+                steps: params.steps.clamp(1, 128),
+                light_steps: params.light_steps.clamp(0, 16),
+                max_dist: params.max_dist.clamp(0.1, 256.0),
+                absorption: params.absorption.max(0.0),
+                scatter: params.scatter.max(0.0),
+                phase_g: params.phase_g.clamp(-0.95, 0.95),
+                density_scale: params.density_scale.max(0.0),
+                light_color: [
+                    params.light_color.x,
+                    params.light_color.y,
+                    params.light_color.z,
+                ],
+                ambient_color: [
+                    params.ambient_color.x,
+                    params.ambient_color.y,
+                    params.ambient_color.z,
+                ],
+                bounds_min: [
+                    params.bounds_min.x,
+                    params.bounds_min.y,
+                    params.bounds_min.z,
+                ],
+                bounds_max: [
+                    params.bounds_max.x,
+                    params.bounds_max.y,
+                    params.bounds_max.z,
+                ],
+            },
+        )
+    }
+
     /// Starts a bounded `repeat(count, init, fn)` loop tracing scope.
     /// Returns `(loop_id, acc_node_id, iter_node_id, body_start_node_idx)`.
     pub fn begin_repeat(
@@ -1174,6 +1365,7 @@ impl KernelBuilder {
 
         let mut prelude = Vec::with_capacity(live.len() / 3);
         let mut code = Vec::with_capacity(live.len());
+        let mut subkernels: Vec<Arc<CompiledKernel>> = Vec::new();
         let mut needs_surface_snapshot = false;
         let mut op_cost_est = 1u64;
         let mut emitted: HashSet<usize> = HashSet::new();
@@ -1186,6 +1378,7 @@ impl KernelBuilder {
             emitted: &mut HashSet<usize>,
             prelude: &mut Vec<Instr>,
             code: &mut Vec<Instr>,
+            subkernels: &mut Vec<Arc<CompiledKernel>>,
             reg4_map: &mut HashMap<usize, u16>,
             mat_map: &mut HashMap<usize, u16>,
             loop_acc_regs: &mut HashMap<usize, u16>,
@@ -1201,6 +1394,40 @@ impl KernelBuilder {
             let node = &nodes[id];
             match &node.kind {
                 DagNodeKind::LoopPlaceholderAcc(_) | DagNodeKind::LoopPlaceholderIter(_) => {}
+                DagNodeKind::Raymarch {
+                    ro,
+                    rd,
+                    light_dir,
+                    steps,
+                    max_dist,
+                    eps,
+                    k_shadow,
+                    compute_normal,
+                    compute_shadow,
+                    compute_ao,
+                    sdf,
+                } => {
+                    let base = *next_r4;
+                    *next_r4 += 3;
+                    reg4_map.insert(id, base);
+                    let sub_idx = subkernels.len() as u16;
+                    subkernels.push(Arc::clone(sdf));
+                    *cost = cost.saturating_add(u64::from(*steps).saturating_mul(8));
+                    code.push(Instr::Raymarch {
+                        dst: base,
+                        sub_idx,
+                        ro: reg4_map[ro],
+                        rd: reg4_map[rd],
+                        light_dir: reg4_map[light_dir],
+                        steps: *steps,
+                        max_dist: *max_dist,
+                        eps: *eps,
+                        k_shadow: *k_shadow,
+                        compute_normal: *compute_normal,
+                        compute_shadow: *compute_shadow,
+                        compute_ao: *compute_ao,
+                    });
+                }
                 DagNodeKind::Loop {
                     loop_id,
                     count,
@@ -1238,6 +1465,7 @@ impl KernelBuilder {
                             emitted,
                             prelude,
                             code,
+                            subkernels,
                             reg4_map,
                             mat_map,
                             loop_acc_regs,
@@ -1312,6 +1540,7 @@ impl KernelBuilder {
                 &mut emitted,
                 &mut prelude,
                 &mut code,
+                &mut subkernels,
                 &mut reg4_map,
                 &mut mat_map,
                 &mut loop_acc_regs,
@@ -1335,6 +1564,7 @@ impl KernelBuilder {
             field_names: self.field_names.clone(),
             prelude,
             code,
+            subkernels,
             num_regs4: next_r4 as usize,
             num_mats: next_mat as usize,
             color_reg,
@@ -1416,6 +1646,13 @@ fn push_children(kind: &DagNodeKind, out: &mut Vec<usize>) {
             seed,
         } => out.extend([*pos, *octaves, *lacunarity, *gain, *seed]),
         DagNodeKind::Loop { init, result, .. } => out.extend([*init, *result]),
+        DagNodeKind::Raymarch {
+            ro, rd, light_dir, ..
+        }
+        | DagNodeKind::VolumeMarch {
+            ro, rd, light_dir, ..
+        } => out.extend([*ro, *rd, *light_dir]),
+        DagNodeKind::RaymarchVec3 { src, .. } => out.push(*src),
     }
 }
 
@@ -1621,6 +1858,38 @@ enum Instr {
         offset: u16,
         is_vec3: bool,
     },
+    Raymarch {
+        dst: u16,
+        sub_idx: u16,
+        ro: u16,
+        rd: u16,
+        light_dir: u16,
+        steps: u32,
+        max_dist: f32,
+        eps: f32,
+        k_shadow: f32,
+        compute_normal: bool,
+        compute_shadow: bool,
+        compute_ao: bool,
+    },
+    VolumeMarch {
+        dst: u16,
+        ro: u16,
+        rd: u16,
+        light_dir: u16,
+        field_slot: u16,
+        steps: u32,
+        light_steps: u32,
+        max_dist: f32,
+        absorption: f32,
+        scatter: f32,
+        phase_g: f32,
+        density_scale: f32,
+        light_color: [f32; 3],
+        ambient_color: [f32; 3],
+        bounds_min: [f32; 3],
+        bounds_max: [f32; 3],
+    },
     LoopBegin {
         count: u16,
         iter_reg: u16,
@@ -1640,6 +1909,7 @@ pub struct CompiledKernel {
     pub field_names: Vec<String>,
     prelude: Vec<Instr>,
     code: Vec<Instr>,
+    subkernels: Vec<Arc<CompiledKernel>>,
     num_regs4: usize,
     num_mats: usize,
     color_reg: u16,
@@ -1687,6 +1957,9 @@ impl CompiledKernel {
                 }
                 _ => {}
             }
+        }
+        for (sk, sub_scratch) in self.subkernels.iter().zip(scratch.sub_scratches.iter_mut()) {
+            sk.prepare(uniforms, sub_scratch);
         }
     }
 
@@ -1874,6 +2147,7 @@ pub struct KernelVmScratch {
     regs4: Vec<[f32; 4]>,
     mats: Vec<[f32; 16]>,
     loop_left: Vec<u16>,
+    sub_scratches: Vec<KernelVmScratch>,
 }
 
 impl KernelVmScratch {
@@ -1882,6 +2156,7 @@ impl KernelVmScratch {
             regs4: vec![[0.0; 4]; k.num_regs4.max(1)],
             mats: vec![[0.0; 16]; k.num_mats],
             loop_left: vec![0; 16],
+            sub_scratches: k.subkernels.iter().map(|sk| Self::for_kernel(sk)).collect(),
         }
     }
 }
@@ -1910,8 +2185,12 @@ impl CompiledKernel {
         ctx: &KernelContext<'_>,
         scratch: &mut KernelVmScratch,
     ) -> KernelOutput {
-        let regs = &mut scratch.regs4;
-        let mats = &mut scratch.mats;
+        let KernelVmScratch {
+            regs4: regs,
+            mats,
+            loop_left,
+            sub_scratches,
+        } = scratch;
         let mut pc = 0usize;
         let mut loop_depth = 0usize;
 
@@ -2344,6 +2623,109 @@ impl CompiledKernel {
                         [0.0; 4]
                     };
                 }
+                Instr::Raymarch {
+                    dst,
+                    sub_idx,
+                    ro,
+                    rd,
+                    light_dir,
+                    steps,
+                    max_dist,
+                    eps,
+                    k_shadow,
+                    compute_normal,
+                    compute_shadow,
+                    compute_ao,
+                } => {
+                    let ro_a = regs[*ro as usize];
+                    let rd_a = regs[*rd as usize];
+                    let ld_a = regs[*light_dir as usize];
+                    let params = RaymarchParams {
+                        steps: *steps,
+                        max_dist: *max_dist,
+                        eps: *eps,
+                        k_shadow: *k_shadow,
+                        light_dir: Vec3::new(ld_a[0], ld_a[1], ld_a[2]),
+                        compute_normal: *compute_normal,
+                        compute_shadow: *compute_shadow,
+                        compute_ao: *compute_ao,
+                    };
+                    let res = raymarch_sdf(
+                        Vec3::new(ro_a[0], ro_a[1], ro_a[2]),
+                        Vec3::new(rd_a[0], rd_a[1], rd_a[2]),
+                        &self.subkernels[*sub_idx as usize],
+                        ctx.uniforms,
+                        ctx.fields,
+                        params,
+                        &mut sub_scratches[*sub_idx as usize],
+                    );
+                    let d = *dst as usize;
+                    regs[d] = res.meta;
+                    regs[d + 1] = res.pos;
+                    regs[d + 2] = res.normal;
+                }
+                Instr::VolumeMarch {
+                    dst,
+                    ro,
+                    rd,
+                    light_dir,
+                    field_slot,
+                    steps,
+                    light_steps,
+                    max_dist,
+                    absorption,
+                    scatter,
+                    phase_g,
+                    density_scale,
+                    light_color,
+                    ambient_color,
+                    bounds_min,
+                    bounds_max,
+                } => {
+                    regs[*dst as usize] = if let Some(field) = ctx.fields.get(*field_slot as usize)
+                    {
+                        let ro_a = regs[*ro as usize];
+                        let rd_a = regs[*rd as usize];
+                        let ld_a = regs[*light_dir as usize];
+                        let ld = Vec3::new(ld_a[0], ld_a[1], ld_a[2]);
+                        let ld = if ld.length_sq() > 1e-12 {
+                            ld.normalize()
+                        } else {
+                            Vec3::new(0.4, 0.8, 0.4).normalize()
+                        };
+                        let params = VolumeMarchParams {
+                            steps: *steps,
+                            light_steps: *light_steps,
+                            max_dist: *max_dist,
+                            absorption: *absorption,
+                            scatter: *scatter,
+                            phase_g: *phase_g,
+                            density_scale: *density_scale,
+                            light_dir: ld,
+                            light_color: Vec3::new(light_color[0], light_color[1], light_color[2]),
+                            ambient_color: Vec3::new(
+                                ambient_color[0],
+                                ambient_color[1],
+                                ambient_color[2],
+                            ),
+                            bounds_min: Vec3::new(bounds_min[0], bounds_min[1], bounds_min[2]),
+                            bounds_max: Vec3::new(bounds_max[0], bounds_max[1], bounds_max[2]),
+                        };
+                        let jitter =
+                            hash_u32_3d(ctx.xy[0] as i32, ctx.xy[1] as i32, 0, ctx.seed as u32)
+                                as f32
+                                / (u32::MAX as f32);
+                        volume_march_3d(
+                            Vec3::new(ro_a[0], ro_a[1], ro_a[2]),
+                            Vec3::new(rd_a[0], rd_a[1], rd_a[2]),
+                            field,
+                            params,
+                            jitter,
+                        )
+                    } else {
+                        [0.0; 4]
+                    };
+                }
                 Instr::LoopBegin {
                     count,
                     iter_reg,
@@ -2353,7 +2735,7 @@ impl CompiledKernel {
                         pc = *jump_end;
                         continue;
                     }
-                    scratch.loop_left[loop_depth] = *count;
+                    loop_left[loop_depth] = *count;
                     loop_depth += 1;
                     regs[*iter_reg as usize] = [0.0, 0.0, 0.0, 0.0];
                 }
@@ -2363,9 +2745,9 @@ impl CompiledKernel {
                     jump_back,
                 } => {
                     let slot = loop_depth - 1;
-                    scratch.loop_left[slot] -= 1;
-                    if scratch.loop_left[slot] > 0 {
-                        let next_iter = (*count - scratch.loop_left[slot]) as f32;
+                    loop_left[slot] -= 1;
+                    if loop_left[slot] > 0 {
+                        let next_iter = (*count - loop_left[slot]) as f32;
                         regs[*iter_reg as usize] = [next_iter, 0.0, 0.0, 0.0];
                         pc = *jump_back;
                         continue;
@@ -3009,6 +3391,49 @@ fn lower_node_with_dag(
                 slot: *slot as u16,
                 offset: r4[offset],
                 is_vec3: nodes[*offset].ty == ValType::Vec3,
+            }
+        }
+        DagNodeKind::RaymarchVec3 { src, is_normal } => Instr::Copy4 {
+            dst,
+            src: if *is_normal { r4[src] + 2 } else { r4[src] + 1 },
+        },
+        DagNodeKind::VolumeMarch {
+            ro,
+            rd,
+            light_dir,
+            field_slot,
+            steps,
+            light_steps,
+            max_dist,
+            absorption,
+            scatter,
+            phase_g,
+            density_scale,
+            light_color,
+            ambient_color,
+            bounds_min,
+            bounds_max,
+        } => {
+            *cost = cost.saturating_add(
+                u64::from(*steps).saturating_mul(u64::from(*light_steps).max(1) * 4),
+            );
+            Instr::VolumeMarch {
+                dst,
+                ro: r4[ro],
+                rd: r4[rd],
+                light_dir: r4[light_dir],
+                field_slot: *field_slot as u16,
+                steps: *steps,
+                light_steps: *light_steps,
+                max_dist: *max_dist,
+                absorption: *absorption,
+                scatter: *scatter,
+                phase_g: *phase_g,
+                density_scale: *density_scale,
+                light_color: *light_color,
+                ambient_color: *ambient_color,
+                bounds_min: *bounds_min,
+                bounds_max: *bounds_max,
             }
         }
         _ => return None,

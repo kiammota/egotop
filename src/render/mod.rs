@@ -11,9 +11,12 @@ pub mod encoder;
 pub mod field;
 pub mod kernel;
 pub mod math;
+pub mod mesh;
 pub mod noise;
 pub mod points;
+pub mod scene3d;
 pub mod surface;
+pub mod volume;
 
 pub const RENDER_API_VERSION: u32 = 2;
 
@@ -29,9 +32,14 @@ pub use encoder::{
 pub use field::{Field, FieldAddress, FieldFilter, FieldReduceOp, FieldSnapshot};
 pub use kernel::{CompiledKernel, KernelBuilder, KernelContext, KernelOutput, UniformVal, ValType};
 pub use math::{Mat3, Mat4, Quat, Vec2, Vec3, Vec4};
+pub use mesh::{Mesh, Vertex};
 pub use noise::Pcg32;
 pub use points::{
     BoundsMode, PointCoordSpace, PointEmitSpec, PointShape, Points, PointsRenderOpts,
     PointsStepOpts,
 };
+pub use scene3d::{
+    Camera3D, DrawCall3D, FogSpec, Light3D, LightKind, Material3D, ReflectionPlane, Scene3D,
+};
 pub use surface::{BlendMode, ClipRect, GradientFillKind, Surface, SurfaceChannelsSpec};
+pub use volume::{RaymarchParams, RaymarchResult, VolumeMarchParams};

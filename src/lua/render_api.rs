@@ -994,5 +994,6 @@ pub fn register_render_v2_api(lua: &Lua, egotop: &Table) -> LuaResult<()> {
     crate::lua::render_surface::register_surface_api(lua, egotop)?;
     crate::lua::render_kernel::register_kernel_api(lua, egotop)?;
     crate::lua::render_sim::register_sim_api(lua, egotop)?;
+    crate::lua::render_3d::register_3d_api(lua, egotop)?;
     Ok(())
 }
