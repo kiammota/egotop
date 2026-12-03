@@ -1,4 +1,6 @@
-use egotop::cli::selector::PackageSelectorState;
+use egotop::cli::selector::{
+    ConfirmChoice, ConfirmPrompt, InstalledPackageStatus, PackageSelectorState,
+};
 use egotop::packages::{
     ConfigRegistry, ConflictResolution, DependenciesSection, EgotopSection, OriginKind,
     PackageManifest, PackagePaths, PackageSection, ParsedRemoteSource, SilentProgress,
@@ -439,6 +441,70 @@ fn selector_state_machine_operations() {
         sel.format_summary_line(1, 100)
             .contains("[ ]  2. beta 2.0.0 by B, C")
     );
+}
+
+#[test]
+fn selector_installed_comparison_and_repair_or_abort_state_machine() {
+    let sb = TestSandbox::new("selector_installed");
+    write_minimal_package(
+        &sb.base.join("alpha"),
+        "alpha",
+        "1.0.0",
+        &["A"],
+        "egotop.config({})\n",
+    );
+    write_minimal_package(
+        &sb.base.join("beta"),
+        "beta",
+        "2.0.0",
+        &["B"],
+        "egotop.config({})\n",
+    );
+    let discovered = discover_packages_in_dir(&sb.base, None).unwrap();
+    let installed_statuses = vec![
+        Some(InstalledPackageStatus {
+            installed_version: "1.0.0".to_string(),
+            installed_hash: "aaaa1111bbbb2222".to_string(),
+            is_modified: false,
+        }),
+        None,
+    ];
+
+    let mut sel = PackageSelectorState::from_packages_with_installed(&discovered, &installed_statuses);
+    assert!(sel.has_installed());
+    assert_eq!(sel.installed_count(), 1);
+    assert!(
+        sel.format_summary_line(0, 100)
+            .contains("(already installed)")
+    );
+    assert!(!sel.format_summary_line(1, 100).contains("already installed"));
+
+    // Clicking / toggling an already-installed package opens the Reinstall confirmation prompt.
+    assert!(sel.activate_index(0, true));
+    assert!(matches!(
+        sel.confirm,
+        Some(ConfirmPrompt::ReinstallItem { index: 0, .. })
+    ));
+
+    // Choosing Abort cancels reinstall and keeps the item unchecked.
+    sel.confirm_set_choice(ConfirmChoice::Abort);
+    assert!(sel.apply_confirm_choice().is_none());
+    assert!(!sel.items[0].selected);
+
+    // Selecting it again and confirming Reinstall returns a force-reinstall outcome.
+    assert!(sel.activate_index(0, true));
+    sel.confirm_set_choice(ConfirmChoice::ReinstallOrRepair);
+    let outcome = sel.apply_confirm_choice().expect("should confirm reinstall");
+    assert_eq!(outcome.selections, vec![(0, true)]);
+
+    // Selecting Repair action opens RepairOrAbort prompt and confirms cleanly.
+    assert!(sel.open_repair_prompt());
+    assert!(matches!(
+        sel.confirm,
+        Some(ConfirmPrompt::RepairOrAbort { .. })
+    ));
+    let repaired = sel.apply_confirm_choice().expect("repair should proceed");
+    assert_eq!(repaired.selections, vec![(0, true)]);
 }
 
 struct MockHttpServer {
@@ -1033,11 +1099,105 @@ fn pty_interactive_selector_multi_package_install_and_cancel() {
 }
 
 #[cfg(unix)]
+#[test]
+fn pty_selector_resize_no_duplicate_headers_and_reinstall_prompt() {
+    let sb = TestSandbox::new("pty_selector_resize");
+    let bare = sb.base.join("multi.git");
+    git_cmd(None, &["init", "--bare", bare.to_str().unwrap()]);
+    let clone_tmp = sb.base.join("multi_clone");
+    git_cmd(
+        None,
+        &["clone", bare.to_str().unwrap(), clone_tmp.to_str().unwrap()],
+    );
+    write_minimal_package(
+        &clone_tmp.join("one"),
+        "one",
+        "1.0.0",
+        &["Alice"],
+        "egotop.config({ name = 'one' })\n",
+    );
+    write_minimal_package(
+        &clone_tmp.join("two"),
+        "two",
+        "1.0.0",
+        &["Bob"],
+        "egotop.config({ name = 'two' })\n",
+    );
+    git_cmd(Some(&clone_tmp), &["add", "-A"]);
+    git_cmd(Some(&clone_tmp), &["commit", "-m", "multi"]);
+    git_cmd(Some(&clone_tmp), &["push", "origin", "main"]);
+    let url = file_url(&bare);
+
+    // Install `one` first, then corrupt a managed file locally to verify Repair restores it.
+    let (code_init, _) = run_in_pty(
+        env!("CARGO_BIN_EXE_egotop"),
+        &["-i", &url],
+        &sb.base,
+        &[(" ", 300), ("\r", 150)],
+    );
+    assert_eq!(code_init, 0);
+    let (installed, _) = list_installed_configs(&sb.paths).unwrap();
+    assert_eq!(installed.len(), 1);
+    let one_cfg = sb.paths.packages_dir.join(&installed[0].dir_name).join("egotop.lua");
+    fs::write(&one_cfg, "egotop.config({ name = 'corrupted' })\n").unwrap();
+
+    // Open `-i <url>` interactively again:
+    // 1. Wait 600ms without events (verifying idle poll doesn't spam headers),
+    // 2. Trigger one resize (90x28),
+    // 3. Toggle item 1 (`one`) -> triggers Reinstall prompt,
+    // 4. Press 'n' (cancel prompt), then 'r' (Repair), then 'y' (confirm Repair / Reinstall).
+    let (code_re, pty_out) = run_in_pty_with_resizes(
+        env!("CARGO_BIN_EXE_egotop"),
+        &["-i", &url],
+        &sb.base,
+        &[(" ", 700), ("n", 850), ("r", 1000), ("y", 1150)],
+        &[(90, 28, 350)],
+    );
+    assert_eq!(code_re, 0, "PTY output:\n{pty_out}");
+    assert!(
+        pty_out.contains("(already installed"),
+        "Expected (already installed) marker in PTY output:\n{pty_out}"
+    );
+    assert!(
+        pty_out.contains("Do you want to reinstall the same package?"),
+        "Expected reinstall confirmation prompt in PTY output:\n{pty_out}"
+    );
+    let header_count = pty_out
+        .matches("We found multiple Egotop packages in this repository.")
+        .count();
+    // Initial + 1 resize + 4 key events = at most 6 event-driven renders inside alternate screen.
+    assert!(
+        header_count <= 6,
+        "Expected event-driven redraws only (got {header_count}):\n{pty_out}"
+    );
+    // Verify alternate screen was entered so resizing never leaks stacked headers into scrollback
+    assert!(
+        pty_out.contains("\x1b[?1049h") && pty_out.contains("\x1b[?1049l"),
+        "Expected alternate screen open/close sequences:\n{pty_out}"
+    );
+
+    // Repair restored clean upstream `one/egotop.lua`.
+    let repaired_src = fs::read_to_string(&one_cfg).unwrap();
+    assert_eq!(repaired_src, "egotop.config({ name = 'one' })\n");
+}
+
+#[cfg(unix)]
 fn run_in_pty(
     bin: &str,
     args: &[&str],
     sandbox_base: &Path,
     keys: &[(&str, u64)],
+) -> (i32, String) {
+    run_in_pty_with_resizes(bin, args, sandbox_base, keys, &[])
+}
+
+#[cfg(unix)]
+fn run_in_pty_with_resizes(
+    bin: &str,
+    args: &[&str],
+    sandbox_base: &Path,
+    keys: &[(&str, u64)],
+    resizes: &[(u16, u16, u64)],
 ) -> (i32, String) {
     unsafe {
         let mut master: libc::c_int = -1;
@@ -1098,6 +1258,7 @@ fn run_in_pty(
 
         let mut output = Vec::new();
         let mut key_idx = 0usize;
+        let mut resize_idx = 0usize;
         let deadline = Instant::now() + Duration::from_secs(10);
         let start = Instant::now();
         let mut buf = [0u8; 4096];
@@ -1106,6 +1267,22 @@ fn run_in_pty(
             let n = libc::read(master, buf.as_mut_ptr() as *mut libc::c_void, buf.len());
             if n > 0 {
                 output.extend_from_slice(&buf[..n as usize]);
+            }
+
+            if resize_idx < resizes.len()
+                && !output.is_empty()
+                && start.elapsed() >= Duration::from_millis(resizes[resize_idx].2)
+            {
+                let (cols, rows, _) = resizes[resize_idx];
+                let new_ws = libc::winsize {
+                    ws_row: rows,
+                    ws_col: cols,
+                    ws_xpixel: 0,
+                    ws_ypixel: 0,
+                };
+                libc::ioctl(master, libc::TIOCSWINSZ as _, &new_ws);
+                libc::kill(pid, libc::SIGWINCH);
+                resize_idx += 1;
             }
 
             if key_idx < keys.len()

@@ -1,14 +1,19 @@
-use crate::cli::selector::prompt_select_packages;
+use crate::cli::selector::{
+    InstalledPackageStatus, prompt_select_packages_with_installed,
+};
 use crate::cli::target::{TargetKind, classify_install_target};
 use crate::cli::ui::{CliLogger, writeln_stderr, writeln_stdout};
 use crate::packages::{
-    DiscoveredPackage, FetchedPayload, InstallOutcome, InstallResolution, OriginKind,
-    PackageOrigin, PackagePaths, PublishedPackageSummary, VersionPin, activate_configuration,
-    discover_packages_in_dir, fetch_remote_source, install_from_directory_with_origin,
-    install_from_zip_path_with_origin, is_remote_target, list_published_archives,
-    normalize_metadata, short_identity, update_installed_configuration,
+    DiscoveredPackage, FetchedPayload, InstallOutcome, InstallResolution, InstalledConfigRecord,
+    OriginKind, PackageOrigin, PackagePaths, PublishedPackageSummary, VersionPin,
+    activate_configuration, discover_packages_in_dir, fetch_remote_source,
+    inspect_local_modifications, install_from_directory_with_origin,
+    install_from_zip_path_with_origin, is_remote_target, list_installed_configs,
+    list_published_archives, normalize_metadata, save_origin_metadata, short_identity,
+    update_installed_configuration,
 };
 use anyhow::Result;
+use std::io::{self, BufRead, IsTerminal, Write};
 use std::path::Path;
 
 fn match_published_archives(
@@ -179,6 +184,124 @@ struct InstallFlags {
     non_interactive: bool,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum SingleConflictAction {
+    RepairOrReinstall,
+    Abort,
+}
+
+fn find_installed_match<'a>(
+    installed: &'a [InstalledConfigRecord],
+    package_name: &str,
+) -> Option<&'a InstalledConfigRecord> {
+    let norm = normalize_metadata(package_name);
+    installed
+        .iter()
+        .find(|r| !r.is_fork() && normalize_metadata(&r.name) == norm)
+}
+
+fn installed_status_for_record(
+    paths: &PackagePaths,
+    rec: &InstalledConfigRecord,
+) -> InstalledPackageStatus {
+    let install_dir = paths.packages_dir.join(&rec.dir_name);
+    let is_modified = install_dir.is_dir()
+        && inspect_local_modifications(&install_dir, Some(rec))
+            .map(|st| st.is_edited)
+            .unwrap_or(false);
+    InstalledPackageStatus {
+        installed_version: rec.version.clone(),
+        installed_hash: rec.package_hash.clone(),
+        is_modified,
+    }
+}
+
+fn installed_statuses_for_discovered(
+    paths: &PackagePaths,
+    discovered: &[DiscoveredPackage],
+) -> Vec<Option<InstalledPackageStatus>> {
+    let installed = list_installed_configs(paths)
+        .map(|(recs, _)| recs)
+        .unwrap_or_default();
+    discovered
+        .iter()
+        .map(|pkg| {
+            find_installed_match(&installed, &pkg.manifest.package.name)
+                .map(|rec| installed_status_for_record(paths, rec))
+        })
+        .collect()
+}
+
+fn can_prompt_interactive(flags: InstallFlags) -> bool {
+    !flags.force && !flags.non_interactive && io::stdin().is_terminal() && io::stderr().is_terminal()
+}
+
+fn prompt_single_repair_or_abort(
+    ui: &CliLogger,
+    name: &str,
+    version: &str,
+    status: &InstalledPackageStatus,
+) -> Result<SingleConflictAction> {
+    let edit_note = if status.is_modified {
+        " [EDITED — local modifications will be overwritten]"
+    } else {
+        ""
+    };
+    ui.step_warn(&format!(
+        "Package {}@{} ({}) is already installed (already installed: v{}){edit_note}.",
+        name,
+        version,
+        short_identity(&status.installed_hash),
+        status.installed_version
+    ));
+    writeln_stderr("\n  Choose how to proceed:");
+    writeln_stderr("    [1] Repair / Reinstall — reinstall clean copy from source");
+    writeln_stderr("    [2] Abort — keep existing package untouched\n");
+
+    let stdin = io::stdin();
+    let mut reader = stdin.lock();
+    let mut stderr = io::stderr();
+
+    loop {
+        let _ = write!(stderr, "  Enter choice [1/2] (or repair/abort): ");
+        let _ = stderr.flush();
+        let mut line = String::new();
+        reader
+            .read_line(&mut line)
+            .map_err(|e| format!("Failed reading install choice: {e}"))
+            .map_err(anyhow::Error::msg)?;
+        match line.trim().to_ascii_lowercase().as_str() {
+            "1" | "r" | "repair" | "reinstall" | "y" | "yes" => {
+                return Ok(SingleConflictAction::RepairOrReinstall);
+            }
+            "" | "2" | "a" | "abort" | "n" | "no" | "q" | "cancel" => {
+                return Ok(SingleConflictAction::Abort);
+            }
+            _ => {
+                writeln_stderr("  Invalid option. Enter 1 (repair/reinstall) or 2 (abort).");
+            }
+        }
+    }
+}
+
+fn reinstall_with_origin(
+    paths: &PackagePaths,
+    source: &Path,
+    origin: Option<&PackageOrigin>,
+) -> Result<InstallResolution, String> {
+    update_installed_configuration(paths, source, true).map(|mut outcome| {
+        if let Some(base_origin) = origin {
+            let mut stored = base_origin.clone();
+            if stored.upstream_package_hash.is_none() {
+                stored.upstream_package_hash = Some(outcome.record.package_hash.clone());
+            }
+            let _ = save_origin_metadata(&outcome.install_dir, &stored);
+            outcome.record.origin = Some(stored);
+        }
+        InstallResolution::Installed(outcome)
+    })
+}
+
 fn install_discovered_list(
     ui: &CliLogger,
     paths: &PackagePaths,
@@ -188,11 +311,37 @@ fn install_discovered_list(
     require_hash_file: bool,
     flags: InstallFlags,
 ) -> Result<bool> {
-    let selected_indices = if discovered.len() == 1 {
-        vec![0]
+    let statuses = installed_statuses_for_discovered(paths, discovered);
+
+    let selections: Vec<(usize, bool)> = if discovered.len() == 1 {
+        let mut should_force = flags.force;
+        if let Some(status) = statuses.first().and_then(|s| s.as_ref())
+            && can_prompt_interactive(flags)
+        {
+            match prompt_single_repair_or_abort(
+                ui,
+                &discovered[0].manifest.package.name,
+                &discovered[0].manifest.package.version,
+                status,
+            )? {
+                SingleConflictAction::RepairOrReinstall => {
+                    should_force = true;
+                }
+                SingleConflictAction::Abort => {
+                    ui.note("Installation aborted by user; existing package untouched.");
+                    return Ok(true);
+                }
+            }
+        }
+        vec![(0, should_force)]
     } else {
-        match prompt_select_packages(discovered, ui.color_enabled(), flags.non_interactive) {
-            Ok(indices) => indices,
+        match prompt_select_packages_with_installed(
+            discovered,
+            &statuses,
+            ui.color_enabled(),
+            flags.non_interactive,
+        ) {
+            Ok(outcome) => outcome.selections,
             Err(err) => {
                 ui.error(&err);
                 return Ok(false);
@@ -200,20 +349,12 @@ fn install_discovered_list(
         }
     };
 
-    for &idx in &selected_indices {
+    for (idx, reinstall) in selections {
         let pkg = &discovered[idx];
         let pkg_origin = origin_for_discovered(base_origin, pkg);
         let has_hash = pkg.abs_dir.join("hash.egotop").is_file();
-        let res = if flags.force {
-            update_installed_configuration(paths, &pkg.abs_dir, true).map(|mut outcome| {
-                let mut stored = pkg_origin.clone();
-                if stored.upstream_package_hash.is_none() {
-                    stored.upstream_package_hash = Some(outcome.record.package_hash.clone());
-                }
-                let _ = crate::packages::save_origin_metadata(&outcome.install_dir, &stored);
-                outcome.record.origin = Some(stored);
-                InstallResolution::Installed(outcome)
-            })
+        let res = if flags.force || reinstall {
+            reinstall_with_origin(paths, &pkg.abs_dir, Some(&pkg_origin))
         } else {
             install_from_directory_with_origin(
                 paths,
@@ -235,6 +376,67 @@ fn install_discovered_list(
     }
 
     Ok(true)
+}
+
+struct SingleSourceSpec<'a> {
+    target_label: &'a str,
+    source_path: &'a Path,
+    origin: Option<&'a PackageOrigin>,
+    is_zip: bool,
+    require_hash_file: bool,
+    verified_via_hash_file: bool,
+}
+
+fn install_single_source_with_conflict_prompt(
+    ui: &CliLogger,
+    paths: &PackagePaths,
+    spec: SingleSourceSpec<'_>,
+    flags: InstallFlags,
+) -> Result<bool> {
+    let res = if flags.force {
+        reinstall_with_origin(paths, spec.source_path, spec.origin)
+    } else if spec.is_zip {
+        install_from_zip_path_with_origin(paths, spec.source_path, spec.origin)
+    } else {
+        install_from_directory_with_origin(
+            paths,
+            spec.source_path,
+            spec.origin,
+            spec.require_hash_file,
+        )
+    };
+
+    if let Ok(InstallResolution::AlreadyInstalled(ref rec)) = res
+        && can_prompt_interactive(flags)
+    {
+        let status = installed_status_for_record(paths, rec);
+        match prompt_single_repair_or_abort(ui, &rec.name, &rec.version, &status)? {
+            SingleConflictAction::RepairOrReinstall => {
+                let rep = reinstall_with_origin(paths, spec.source_path, spec.origin);
+                return handle_resolution(
+                    ui,
+                    paths,
+                    spec.target_label,
+                    rep,
+                    flags.no_activate,
+                    spec.verified_via_hash_file,
+                );
+            }
+            SingleConflictAction::Abort => {
+                ui.note("Installation aborted by user; existing package untouched.");
+                return Ok(true);
+            }
+        }
+    }
+
+    handle_resolution(
+        ui,
+        paths,
+        spec.target_label,
+        res,
+        flags.no_activate,
+        spec.verified_via_hash_file,
+    )
 }
 
 pub fn install_command(
@@ -273,28 +475,19 @@ pub fn install_command(
             };
             match &fetched.payload {
                 FetchedPayload::ZipArchive { zip_path } => {
-                    let res = if force {
-                        update_installed_configuration(&paths, zip_path, true).map(|mut outcome| {
-                            let mut stored = fetched.origin_template.clone();
-                            if stored.upstream_package_hash.is_none() {
-                                stored.upstream_package_hash =
-                                    Some(outcome.record.package_hash.clone());
-                            }
-                            let _ = crate::packages::save_origin_metadata(
-                                &outcome.install_dir,
-                                &stored,
-                            );
-                            outcome.record.origin = Some(stored);
-                            InstallResolution::Installed(outcome)
-                        })
-                    } else {
-                        install_from_zip_path_with_origin(
-                            &paths,
-                            zip_path,
-                            Some(&fetched.origin_template),
-                        )
-                    };
-                    if !handle_resolution(ui, &paths, trimmed, res, no_activate, true)? {
+                    if !install_single_source_with_conflict_prompt(
+                        ui,
+                        &paths,
+                        SingleSourceSpec {
+                            target_label: trimmed,
+                            source_path: zip_path,
+                            origin: Some(&fetched.origin_template),
+                            is_zip: true,
+                            require_hash_file: true,
+                            verified_via_hash_file: true,
+                        },
+                        flags,
+                    )? {
                         return Ok(1);
                     }
                 }
@@ -346,18 +539,19 @@ pub fn install_command(
                     };
                     if path.join("manifest.toml").is_file() {
                         let has_hash = path.join("hash.egotop").is_file();
-                        let res = if force {
-                            update_installed_configuration(&paths, path, true)
-                                .map(InstallResolution::Installed)
-                        } else {
-                            install_from_directory_with_origin(
-                                &paths,
-                                path,
-                                Some(&local_origin),
-                                false,
-                            )
-                        };
-                        if !handle_resolution(ui, &paths, trimmed, res, no_activate, has_hash)? {
+                        if !install_single_source_with_conflict_prompt(
+                            ui,
+                            &paths,
+                            SingleSourceSpec {
+                                target_label: trimmed,
+                                source_path: path,
+                                origin: Some(&local_origin),
+                                is_zip: false,
+                                require_hash_file: false,
+                                verified_via_hash_file: has_hash,
+                            },
+                            flags,
+                        )? {
                             return Ok(1);
                         }
                     } else {
@@ -396,13 +590,19 @@ pub fn install_command(
                         upstream_package_hash: None,
                         fork: None,
                     };
-                    let res = if force {
-                        update_installed_configuration(&paths, path, true)
-                            .map(InstallResolution::Installed)
-                    } else {
-                        install_from_zip_path_with_origin(&paths, path, Some(&local_origin))
-                    };
-                    if !handle_resolution(ui, &paths, trimmed, res, no_activate, true)? {
+                    if !install_single_source_with_conflict_prompt(
+                        ui,
+                        &paths,
+                        SingleSourceSpec {
+                            target_label: trimmed,
+                            source_path: path,
+                            origin: Some(&local_origin),
+                            is_zip: true,
+                            require_hash_file: true,
+                            verified_via_hash_file: true,
+                        },
+                        flags,
+                    )? {
                         return Ok(1);
                     }
                 }
@@ -416,8 +616,19 @@ pub fn install_command(
                     }
                 };
                 let matches = match_published_archives(&candidates, trimmed);
-                let res = match matches.len() {
-                    0 => Ok(InstallResolution::NotFound(trimmed.to_string())),
+                match matches.len() {
+                    0 => {
+                        if !handle_resolution(
+                            ui,
+                            &paths,
+                            trimmed,
+                            Ok(InstallResolution::NotFound(trimmed.to_string())),
+                            no_activate,
+                            true,
+                        )? {
+                            return Ok(1);
+                        }
+                    }
                     1 => {
                         let archive = &matches[0].archive_path;
                         let pub_origin = PackageOrigin {
@@ -431,17 +642,34 @@ pub fn install_command(
                             upstream_package_hash: None,
                             fork: None,
                         };
-                        if force {
-                            update_installed_configuration(&paths, archive, true)
-                                .map(InstallResolution::Installed)
-                        } else {
-                            install_from_zip_path_with_origin(&paths, archive, Some(&pub_origin))
+                        if !install_single_source_with_conflict_prompt(
+                            ui,
+                            &paths,
+                            SingleSourceSpec {
+                                target_label: trimmed,
+                                source_path: archive,
+                                origin: Some(&pub_origin),
+                                is_zip: true,
+                                require_hash_file: true,
+                                verified_via_hash_file: true,
+                            },
+                            flags,
+                        )? {
+                            return Ok(1);
                         }
                     }
-                    _ => Ok(InstallResolution::Ambiguous(matches)),
-                };
-                if !handle_resolution(ui, &paths, trimmed, res, no_activate, true)? {
-                    return Ok(1);
+                    _ => {
+                        if !handle_resolution(
+                            ui,
+                            &paths,
+                            trimmed,
+                            Ok(InstallResolution::Ambiguous(matches)),
+                            no_activate,
+                            true,
+                        )? {
+                            return Ok(1);
+                        }
+                    }
                 }
             }
         }
